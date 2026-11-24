@@ -130,6 +130,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let memories = store.memories()?;
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .finish("daily_wrapup", &log, WRAPUP_INSTRUCTIONS)
         };
         let run_id = format!("wrapup-{}", Uuid::new_v4().simple());

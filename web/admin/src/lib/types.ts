@@ -24,6 +24,7 @@ export type PageKey =
   | 'skills'
   | 'character'
   | 'expressions'
+  | 'thinking'
   | 'connections'
   | 'browser'
   | 'safety'

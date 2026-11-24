@@ -30,6 +30,10 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=RUST_LOG=info,rmcp=warn
 UMask=0077
 NoNewPrivileges=yes
+# 멈출 때 종료 신호(SIGTERM)는 데몬에만 보낸다. 데몬이 자식(브라우저 CDP 통로인 `sbx exec`, 실행 중인 claude 등)을
+# 스스로 정리한 뒤 끝나면 남은 것만 systemd가 끝낸다. control-group이면 자식이 동시에 끊겨, 닫기 전에 세션 쿠키를
+# 남기지 못했다(결정 0069, 2026-11-24 재시작에서 "CDP 연결이 끊겼다").
+KillMode=mixed
 
 [Install]
 WantedBy=default.target

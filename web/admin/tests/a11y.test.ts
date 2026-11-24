@@ -454,7 +454,8 @@ describe('마크업: 모든 화면에 같은 기준', () => {
       }
       if (checked === 0) return ctx.skip();
       if (groups.size > 0) throw new Error(failMessage(`[${rule.id}] 규칙 위반`, groups));
-    });
+      // 첫 규칙이 모든 화면을 그려 둔다(뒤 규칙은 그 결과를 쓴다). 화면이 늘면 기본 시간(20초)을 넘긴다.
+    }, 90_000);
   }
 
   it('검사한 화면이 있다(자리 표시 화면만 있어 아무것도 안 본 채로 통과하지 않는다)', (ctx) => {

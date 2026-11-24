@@ -343,6 +343,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .unwrap_or_default();
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .skills(&skills)
                 .block(&crate::delegation::context_block(&store, now))
                 .block(&crate::goals::context_block(&store, now, tz))

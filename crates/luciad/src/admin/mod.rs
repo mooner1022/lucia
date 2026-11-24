@@ -17,6 +17,7 @@ mod snapshot;
 mod spa;
 #[cfg(test)]
 mod tests;
+mod thinking;
 
 pub use spa::{built as ui_built, missing_assets as ui_missing_assets};
 
@@ -5470,6 +5471,11 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/watch-settings", post(watch_settings))
         .route("/security/mode", post(security_mode))
         .route("/code-mode", post(code_mode))
+        .route("/thinking", get(thinking::page))
+        .route("/thinking/settings", post(thinking::settings))
+        .route("/thinking/{tid}/label", post(thinking::label))
+        .route("/situation/{iid}/resolve", post(thinking::resolve))
+        .route("/situation/{iid}/discard", post(thinking::discard))
         .route("/totp/start", post(totp_start))
         .route("/totp/confirm", post(totp_confirm))
         .route("/totp/disable", post(totp_disable))

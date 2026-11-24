@@ -251,6 +251,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             };
             ContextBuilder::new(self.cfg.timezone, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, self.cfg.timezone))
                 .skills(&skills)
                 .block(&crate::delegation::context_block(&store, now))
                 .finish(kind, &body, &instructions)

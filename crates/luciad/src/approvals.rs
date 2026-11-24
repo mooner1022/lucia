@@ -1646,6 +1646,7 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .register(TaskDoneKind)
             .register(crate::approvals::kinds::GoalDoneKind)
             .register(crate::attention::FeedbackKind)
+            .register(crate::thought_card::ThoughtFeedbackKind)
             .register(crate::attention::NudgeKind)
             .register(SkillReviewKind)
             .register(WatchReviewKind)

@@ -1127,3 +1127,206 @@ export interface ExtraSkillsList {
   }>;
   view: string;
 }
+
+/** `extra`: thinking_thinking */
+export interface ExtraThinkingThinking {
+  closed: Array<{
+    closable: boolean;
+    discardable: boolean;
+    expires: string | null;
+    id: string;
+    kind: string;
+    kind_label: string;
+    links: Array<string>;
+    review: string | null;
+    score: number | null;
+    source_kind: string;
+    source_label: string;
+    starts: string | null;
+    status: string;
+    status_label: string;
+    summary: string;
+    tainted: boolean;
+    thoughts: Array<number>;
+    updated: string;
+  }>;
+  criteria: Array<{
+    key: string;
+    label: string;
+  }>;
+  kinds: Array<{
+    items: Array<{
+      closable: boolean;
+      discardable: boolean;
+      expires: string | null;
+      id: string;
+      kind: string;
+      kind_label: string;
+      links: Array<string>;
+      review: string | null;
+      score: number | null;
+      source_kind: string;
+      source_label: string;
+      starts: string | null;
+      status: string;
+      status_label: string;
+      summary: string;
+      tainted: boolean;
+      thoughts: Array<number>;
+      updated: string;
+    }>;
+    kind: string;
+    label: string;
+  }>;
+  labels: Array<{
+    label: string;
+    value: string;
+  }>;
+  limits: {
+    daily_calls: Array<number>;
+    daily_cost_usd: Array<number>;
+    daily_dos: Array<number>;
+    daily_says: Array<number>;
+    interval_minutes: Array<number>;
+    theta: Array<number>;
+    weight: Array<number>;
+  };
+  live_note: string;
+  mode: string;
+  mode_label: string;
+  modes: Array<{
+    label: string;
+    value: string;
+  }>;
+  now: string;
+  open_count: number;
+  params: {
+    daily_calls: number;
+    daily_cost_usd: number | null;
+    daily_dos: number;
+    daily_says: number;
+    idle_prep: boolean;
+    interval_minutes: number;
+    mode: string;
+    pickup: boolean;
+    replace_signals: boolean;
+    theta_hold: number;
+    theta_say: number;
+    theta_urgent: number;
+    w_effect: number;
+    w_gap: number;
+    w_relevance: number;
+    w_urgency: number;
+  };
+  prepared: {
+    date: string;
+    text: string;
+  } | null;
+  replay: {
+    changed: number;
+    disagree_after: number;
+    disagree_before: number;
+    labeled: number;
+    params: {
+      daily_calls: number;
+      daily_cost_usd: number;
+      daily_dos: number;
+      daily_says: number;
+      idle_prep: boolean;
+      interval_minutes: number;
+      mode: string;
+      pickup: boolean;
+      replace_signals: boolean;
+      theta_hold: number;
+      theta_say: number;
+      theta_urgent: number;
+      w_effect: number;
+      w_gap: number;
+      w_relevance: number;
+      w_urgency: number;
+    };
+    rows: Array<{
+      after: string;
+      after_label: string;
+      at: string;
+      before: string;
+      before_label: string;
+      id: number;
+      label_text: string | null;
+      score_after: number;
+      score_before: number;
+      text: string;
+    }>;
+    total: number;
+  } | null;
+  signals: {
+    discord_presence: boolean;
+    gateway: boolean;
+    pc_label: string;
+    presence: {
+      at: string;
+      game: string;
+      status: string;
+      status_label: string;
+    } | null;
+    presence_note: string;
+    presence_refused: boolean;
+    presence_refused_text: string | null;
+    zone_label: string | null;
+  };
+  thoughts: Array<{
+    at: string;
+    bonus: number;
+    calls: number;
+    candidates: Array<{
+      action: string | null;
+      action_label: string | null;
+      evaluated: boolean;
+      rank: number | null;
+      said_before: boolean;
+      score: number | null;
+      scores: Array<{
+        hold: string | null;
+        key: string;
+        label: string;
+        say: string | null;
+        score: number | null;
+      }>;
+      stimulus: Array<string>;
+      text: string;
+    }>;
+    cost_usd: number;
+    decision: string;
+    decision_label: string;
+    decision_reason: string;
+    decision_tone: string;
+    deliver_label: string | null;
+    delivered_at: string | null;
+    delivery: string | null;
+    delivery_label: string;
+    delivery_note: string | null;
+    diff: string;
+    id: number;
+    items: Array<string>;
+    label: string | null;
+    label_text: string | null;
+    level_label: string | null;
+    mode: string;
+    reason_texts: Array<string>;
+    reasons: Array<string>;
+    score: number | null;
+    user_state: string;
+    user_state_label: string;
+  }>;
+  today: {
+    calls: number;
+    capped: boolean;
+    cost_usd: number;
+    ticks: number;
+  };
+  user_state: {
+    label: string;
+    state: string;
+  };
+  view: string;
+}

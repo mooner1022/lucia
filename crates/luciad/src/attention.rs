@@ -27,7 +27,7 @@ pub const FEEDBACK_HOURS: i64 = 12;
 pub fn quiet_expiry(kind: &str) -> bool {
     matches!(
         kind,
-        FEEDBACK_KIND | NUDGE_KIND | crate::reports::SUGGESTION_KIND
+        FEEDBACK_KIND | NUDGE_KIND | crate::reports::SUGGESTION_KIND | crate::thought_card::KIND
     )
 }
 

@@ -44,6 +44,8 @@ pub enum Page {
     Character,
     /// 앱 이모지·스티커(결정 0045).
     Expressions,
+    /// 생각 틱과 상황판(결정 0071).
+    Thinking,
     Connections,
     Browser,
     /// 설정: 안전과 한도.
@@ -58,7 +60,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::Overview,
         Page::Work,
         Page::Automation,
@@ -67,6 +69,7 @@ impl Page {
         Page::Skills,
         Page::Character,
         Page::Expressions,
+        Page::Thinking,
         Page::Connections,
         Page::Browser,
         Page::Safety,
@@ -89,6 +92,7 @@ impl Page {
             Self::Skills => "/skills",
             Self::Character => "/character",
             Self::Expressions => "/expressions",
+            Self::Thinking => "/thinking",
             Self::Connections => "/connections",
             Self::Browser => "/browser",
             Self::Safety => "/settings",
@@ -110,6 +114,7 @@ impl Page {
             Self::Skills => "스킬",
             Self::Character => "캐릭터",
             Self::Expressions => "이모지·스티커",
+            Self::Thinking => "생각",
             Self::Connections => "연결",
             Self::Browser => "브라우저",
             Self::Safety => "설정 · 안전",

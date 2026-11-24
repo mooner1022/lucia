@@ -48,6 +48,7 @@ export const ICONS: Record<string, string> = {
   "trash": "<path d=\"M4 7h16\"/><path d=\"M9 7V4h6v3\"/><path d=\"M6 7l1 13h10l1-13\"/>",
   "edit": "<path d=\"M4 20h4L19 9l-4-4L4 16z\"/><path d=\"m13.5 6.5 4 4\"/>",
   "chevron-down": "<path d=\"m6 9 6 6 6-6\"/>",
+  "bulb": "<path d=\"M9 18h6\"/><path d=\"M10 21.5h4\"/><path d=\"M12 2.5a6.5 6.5 0 0 0-3.9 11.7c.6.5.9 1.1.9 1.9v.4h6v-.4c0-.8.3-1.4.9-1.9A6.5 6.5 0 0 0 12 2.5z\"/>",
   "arrow-left": "<path d=\"M19 12H5\"/><path d=\"m11 18-6-6 6-6\"/>",
 };
 export const ICON_FALLBACK = "<circle cx=\"12\" cy=\"12\" r=\"3\"/>";

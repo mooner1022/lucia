@@ -63,6 +63,8 @@ pub struct DiscordControl {
     /// Discord가 메시지 내용 intent를 거절했다(4014). 관리 페이지에서 다시 저장할 때까지 그 intent 없이
     /// 붙는다(서버에서는 멘션한 말만 내용이 온다, 결정 0024).
     content_refused: AtomicBool,
+    /// Discord가 상태 intent(`GUILD_PRESENCES`)를 거절했다(4014, 결정 0071). 다시 켤 때까지 그것 없이 붙는다.
+    presence_refused: AtomicBool,
     /// 봇이 들어간 서버 목록(잠깐 기억한다).
     servers: Mutex<Option<(std::time::Instant, Vec<Server>)>>,
 }
@@ -86,6 +88,7 @@ impl DiscordControl {
             stopped: Mutex::new(None),
             generation: std::sync::atomic::AtomicU64::new(0),
             content_refused: AtomicBool::new(false),
+            presence_refused: AtomicBool::new(false),
             servers: Mutex::new(None),
         })
     }
@@ -107,6 +110,28 @@ impl DiscordControl {
     /// Discord가 메시지 내용 intent를 거절해 그것 없이 붙어 있는가(관리 페이지 안내용).
     pub fn content_refused(&self) -> bool {
         self.content_refused.load(Ordering::SeqCst)
+    }
+
+    /// 소유자의 Discord 상태를 받기로 했나(관리 화면 "생각", 결정 0071).
+    pub fn presence_wanted(&self) -> bool {
+        let store = self.store.lock().expect("store lock");
+        store.setting(PRESENCE_KEY).ok().flatten().as_deref() == Some("on")
+    }
+
+    /// Discord가 상태 intent를 거절해 그것 없이 붙어 있는가.
+    pub fn presence_refused(&self) -> bool {
+        self.presence_refused.load(Ordering::SeqCst)
+    }
+
+    /// 상태 받기를 바꿨다: 거절 표시를 지우고 다시 붙는다(관리 화면).
+    pub async fn retry_presence(self: &Arc<Self>) -> anyhow::Result<()> {
+        self.presence_refused.store(false, Ordering::SeqCst);
+        self.start_from_credentials().await
+    }
+
+    /// 소유자의 마지막 Discord 상태(봇과 같은 서버에 있고 상태 받기를 켰을 때만).
+    pub fn owner_presence(&self) -> Option<lucia_channel::discord::OwnerPresence> {
+        self.filter.owner_presence()
     }
 
     /// 서버 메시지를 받는가(작업 채널을 정했거나 다른 서버에서 부르기를 켰다).
@@ -285,8 +310,10 @@ impl DiscordControl {
         // 작업 채널을 정했거나 다른 서버에서 부르기를 켰으면 서버 채널의 말과 버튼도 받는다(결정 0014·0024).
         let guild = self.guild_wanted();
         let content = guild && !self.content_refused.load(Ordering::SeqCst);
+        let presence = self.presence_wanted() && !self.presence_refused.load(Ordering::SeqCst);
         self.filter.set_guild(guild);
         self.filter.set_content(content);
+        self.filter.set_presence(presence);
         self.filter.set_bot(bot.id);
         self.apply_settings();
         let api = adapter.api_handle();
@@ -327,6 +354,17 @@ impl DiscordControl {
                 }
                 // 메시지 내용 intent를 Discord가 거절했으면(4014) 그것만 빼고 다시 붙고 알린다. 서버에서는
                 // 멘션한 말만 내용이 온다(작업 스레드의 보통 말, 머리말, 다른 서버 기록 읽기는 안 된다).
+                // 상태 intent를 함께 요청했으면 그것을 먼저 뺀다(어느 특권 intent가 거절됐는지 코드로는 모른다).
+                if presence && reason.contains("코드 4014") {
+                    this.presence_refused.store(true, Ordering::SeqCst);
+                    let text = "Discord가 상태(presence) intent를 거절해(4014) 그것 없이 다시 붙었습니다. 사용자 상태에 Discord 상태를 쓰려면 Discord 개발자 포털(봇 → Privileged Gateway Intents)에서 Presence Intent를 켠 뒤, 관리 화면 \"생각\"에서 다시 저장하세요.";
+                    if let Ok(store) = this.store.lock() {
+                        let _ = store.add_alert(text, false, Utc::now());
+                    }
+                    tracing::warn!("{text}");
+                    this.start(token_for_retry, bot_for_retry);
+                    return;
+                }
                 if content && reason.contains("코드 4014") {
                     this.content_refused.store(true, Ordering::SeqCst);
                     let text = "Discord가 메시지 내용 intent를 거절해(4014) 그것 없이 다시 붙었습니다. 서버에서는 Lucia를 멘션한 말만 받고, 작업 스레드의 보통 말·머리말로 부르기·다른 서버 대화 읽기는 되지 않습니다. 쓰려면 Discord 개발자 포털(봇 → Privileged Gateway Intents)에서 Message Content Intent를 켠 뒤, 관리 페이지 \"Discord 서버\"나 \"작업 스레드\"에서 다시 저장하세요.";
@@ -440,6 +478,9 @@ impl DiscordControl {
 }
 
 /// 다른 서버에서 부르기를 켰는가(결정 0024).
+/// 소유자의 Discord 상태 받기(결정 0071, 기본 꺼짐): "on"이면 켠다.
+pub const PRESENCE_KEY: &str = "user_state.discord_presence";
+
 pub fn guild_calls_on(store: &Store) -> bool {
     store
         .setting(keys::DISCORD_GUILD_CALLS)

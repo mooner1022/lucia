@@ -532,8 +532,26 @@ struct LateCall {
 }
 
 /// 접속 API. 연결을 받고, 앱 대화로 가는 글을 그 연결로 보낸다.
+/// 기기·앱이 알린 사용자 활동(결정 0071). 데몬 메모리에만 둔다.
+#[derive(Debug, Clone, Default)]
+struct ActivitySignal {
+    /// (PC를 쓰는 중인가, 알린 때).
+    pc: Option<(bool, Instant)>,
+    /// (구역, 알린 때).
+    zone: Option<(crate::situation::Zone, Instant)>,
+}
+
+/// PC 신호를 믿는 시간(기기가 이보다 자주 알린다고 본다).
+const PC_FRESH: Duration = Duration::from_secs(10 * 60);
+/// 구역 신호를 믿는 시간.
+const ZONE_FRESH: Duration = Duration::from_secs(2 * 60 * 60);
+/// 마지막 입력이 이 안이면 PC를 쓰는 중이다.
+const PC_ACTIVE_SECS: u64 = 5 * 60;
+
 pub struct Gateway {
     store: Arc<Mutex<Store>>,
+    /// 사용자 활동 신호(결정 0071): 클라이언트 → 마지막 신호.
+    activity: Mutex<HashMap<String, ActivitySignal>>,
     inbound: mpsc::Sender<Inbound>,
     presses: mpsc::Sender<ButtonPress>,
     conns: Mutex<HashMap<String, Conn>>,
@@ -607,6 +625,7 @@ impl Gateway {
             push_ready: AtomicBool::new(false),
             methods: Mutex::new(HashMap::new()),
             pending: Mutex::new(HashMap::new()),
+            activity: Mutex::new(HashMap::new()),
             expressions: OnceLock::new(),
             profile: OnceLock::new(),
             handover: OnceLock::new(),
@@ -847,6 +866,76 @@ impl Gateway {
             },
         );
         (id, rx)
+    }
+
+    /// 활동 신호 하나를 받는다. 값이 틀리면 까닭을 돌려준다.
+    fn take_activity(
+        &self,
+        client_id: &str,
+        pc: Option<&str>,
+        idle_seconds: Option<u64>,
+        zone: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let pc = match pc {
+            None => None,
+            Some("active") => Some(idle_seconds.is_none_or(|s| s <= PC_ACTIVE_SECS)),
+            Some("idle" | "off") => Some(false),
+            Some(_) => return Err("pc는 active, idle, off"),
+        };
+        let zone = match zone {
+            None => None,
+            Some(z) => Some(
+                crate::situation::Zone::parse(z).ok_or("zone은 home, school, work, moving, out")?,
+            ),
+        };
+        if pc.is_none() && zone.is_none() {
+            return Err("pc나 zone 가운데 하나는 준다");
+        }
+        let now = Instant::now();
+        let mut map = self.activity.lock().expect("activity lock");
+        let entry = map.entry(client_id.to_owned()).or_default();
+        if let Some(pc) = pc {
+            entry.pc = Some((pc, now));
+        }
+        if let Some(z) = zone {
+            entry.zone = Some((z, now));
+        }
+        Ok(())
+    }
+
+    /// 지금 믿을 만한 활동 신호: (PC를 쓰는 중인가, 구역). 오래된 신호는 버린다.
+    pub fn activity_now(&self) -> (Option<bool>, Option<crate::situation::Zone>) {
+        let map = self.activity.lock().expect("activity lock");
+        let pc = map
+            .values()
+            .filter_map(|a| a.pc.filter(|(_, at)| at.elapsed() <= PC_FRESH))
+            .max_by_key(|(active, at)| (*active, *at))
+            .map(|(active, _)| active);
+        let zone = map
+            .values()
+            .filter_map(|a| a.zone.filter(|(_, at)| at.elapsed() <= ZONE_FRESH))
+            .max_by_key(|(_, at)| *at)
+            .map(|(z, _)| z);
+        (pc, zone)
+    }
+
+    /// 연결된 앱의 자리 가운데 가장 가까운 것(생각 틱의 사용자 상태, 결정 0071).
+    pub fn best_presence(&self) -> Option<crate::situation::AppPresence> {
+        self.conns
+            .lock()
+            .expect("conns lock")
+            .values()
+            .filter(|c| !c.tx.is_closed())
+            .map(|c| match c.presence {
+                Presence::Foreground => crate::situation::AppPresence::Foreground,
+                Presence::Background => crate::situation::AppPresence::Background,
+                Presence::Away => crate::situation::AppPresence::Away,
+            })
+            .min_by_key(|p| match p {
+                crate::situation::AppPresence::Foreground => 0,
+                crate::situation::AppPresence::Background => 1,
+                crate::situation::AppPresence::Away => 2,
+            })
     }
 
     /// 시험용: 실제 소켓 없이 연결을 등록한다.
@@ -1799,6 +1888,19 @@ enum ClientFrame {
     Presence {
         state: String,
     },
+    /// 사용자 활동 신호(결정 0071, 기기·앱 모두): PC가 켜져 있고 마지막 입력이 몇 초 전인지, 휴대폰의 구역.
+    /// 좌표 같은 다른 값은 받지 않는다(모르는 필드는 버리고 아무것도 저장하지 않는다).
+    Activity {
+        /// `active` | `idle` | `off`.
+        #[serde(default)]
+        pc: Option<String>,
+        /// 마지막 입력 뒤 지난 초.
+        #[serde(default)]
+        idle_seconds: Option<u64>,
+        /// `home` | `school` | `work` | `moving` | `out`.
+        #[serde(default)]
+        zone: Option<String>,
+    },
     /// 책상 상태(결정 0066): 화면을 보여 줄 수 있는가, 입력을 넣어 줄 수 있는가, 언제 끝나는가.
     Desk {
         #[serde(default)]
@@ -2190,6 +2292,7 @@ fn welcome_frame(
             "tool_timeout": true,
             "desk": true,
             "presence_away": true,
+            "activity": true,
             "message_context": true,
             "seen": true,
             // 앱은 기기가 여럿이어도 한 대화(결정 0067): `sent` 프레임, 모든 앱의 기록.
@@ -2223,7 +2326,7 @@ async fn serve_device(
         "client": client.id,
         "name": client.name,
         "role": client.role,
-        "capabilities": { "events": true, "max_event_chars": crate::events::EVENT_TEXT_MAX },
+        "capabilities": { "events": true, "max_event_chars": crate::events::EVENT_TEXT_MAX, "activity": true },
     });
     if sink.send(send(welcome)).await.is_err() {
         return;
@@ -2262,6 +2365,12 @@ async fn serve_device(
                     Ok(ClientFrame::Ping) => json!({"type": "pong"}),
                     Ok(ClientFrame::Event { key, text }) => {
                         take_event(gw, &mut budget, &client.name, key.as_deref(), &text)
+                    }
+                    Ok(ClientFrame::Activity { pc, idle_seconds, zone }) => {
+                        match gw.take_activity(&client.id, pc.as_deref(), idle_seconds, zone.as_deref()) {
+                            Ok(()) => json!({"type": "activity_ok"}),
+                            Err(why) => error_frame("bad_frame", why),
+                        }
                     }
                     Ok(_) => error_frame("forbidden", "기기는 이벤트만 보낸다"),
                     Err(_) => error_frame("bad_frame", "모르는 프레임"),
@@ -2348,6 +2457,14 @@ async fn handle_frame(
             gw.seen(client_id, seq);
             None
         }
+        ClientFrame::Activity {
+            pc,
+            idle_seconds,
+            zone,
+        } => match gw.take_activity(client_id, pc.as_deref(), idle_seconds, zone.as_deref()) {
+            Ok(()) => None,
+            Err(why) => Some(error_frame("bad_frame", why)),
+        },
         ClientFrame::Event { key, text } => {
             // 앱의 연동(휴대폰 알림 등)이 보내는 이벤트: 소유자의 앱이어도 글은 외부 데이터다.
             Some(take_event(gw, budget, &client.name, key.as_deref(), &text))

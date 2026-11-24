@@ -969,6 +969,8 @@ mod tests {
             remember.iter().all(|t| t.contains("memory_")
                 // 책상 메모 도구(결정 0066)는 기억과 같은 갈래라 함께 열린다.
                 || t.contains("__note_")
+                // 상황판 도구(결정 0071)도 기억 갈래다.
+                || t.contains("__situation_")
                 || t.ends_with("report_result")
                 || t.ends_with("__tool_search")
                 || t.ends_with("__tool_call")),

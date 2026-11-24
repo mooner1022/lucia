@@ -487,5 +487,34 @@ pub fn run_checks(cfg: &Config) -> Vec<Check> {
             format!("틀이 가리키는 파일이 없다: {}", missing.join(", "))
         },
     ));
+    // 임베딩 서버(결정 0071): 설정했을 때만 본다. 없어도 생각 틱은 낱말 겹침으로 돈다.
+    if let Some(url) = cfg
+        .embedding
+        .url
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+    {
+        let reach = match crate::embed::HttpEmbedder::from_config(&cfg.embedding) {
+            Err(why) => Err(why),
+            Ok(_) => reqwest::Url::parse(url)
+                .ok()
+                .and_then(|u| u.socket_addrs(|| None).ok())
+                .and_then(|a| a.into_iter().next())
+                .ok_or_else(|| "주소를 풀지 못했다".to_owned())
+                .and_then(|addr| {
+                    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2))
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                }),
+        };
+        checks.push(check(
+            "임베딩 서버",
+            reach.is_ok(),
+            match reach {
+                Ok(()) => format!("{url}에 닿는다"),
+                Err(why) => format!("{why} (생각 틱은 낱말 겹침으로 찾는다)"),
+            },
+        ));
+    }
     checks
 }

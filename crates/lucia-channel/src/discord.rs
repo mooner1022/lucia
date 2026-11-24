@@ -749,6 +749,41 @@ pub struct InboundFilter {
     listen: RwLock<Option<ListenFn>>,
     /// 서버·채널 이름(장소 표시). 바뀌는 일이 드물어 오래 둔다.
     names: Mutex<HashMap<u64, String>>,
+    /// 소유자의 Discord 상태를 받는다(특권 `GUILD_PRESENCES`, 소유자가 켰을 때만). 게이트웨이를 다시 붙여야 바뀐다.
+    presence: AtomicBool,
+    /// 소유자의 마지막 Discord 상태(봇과 같은 서버에 있을 때만 온다).
+    owner_presence: Mutex<Option<OwnerPresence>>,
+}
+
+/// 소유자의 Discord 상태(결정 0071 사용자 상태). 글이나 다른 사람의 상태는 담지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerPresence {
+    /// `online` | `idle` | `dnd` | `offline`.
+    pub status: String,
+    /// 하고 있는 게임(활동 종류가 "Playing"인 것의 이름).
+    pub game: Option<String>,
+    pub at: chrono::DateTime<chrono::Utc>,
+}
+
+/// twilight의 상태를 소유자 것만 골라 짧게 옮긴다.
+fn owner_presence_of(p: &twilight_model::gateway::presence::Presence) -> OwnerPresence {
+    use twilight_model::gateway::presence::{ActivityType, Status};
+    let status = match p.status {
+        Status::Online => "online",
+        Status::Idle => "idle",
+        Status::DoNotDisturb => "dnd",
+        _ => "offline",
+    };
+    let game = p
+        .activities
+        .iter()
+        .find(|a| a.kind == ActivityType::Playing)
+        .map(|a| a.name.chars().take(80).collect());
+    OwnerPresence {
+        status: status.to_owned(),
+        game,
+        at: chrono::Utc::now(),
+    }
 }
 
 impl InboundFilter {
@@ -771,6 +806,32 @@ impl InboundFilter {
 
     pub fn content(&self) -> bool {
         self.content.load(Ordering::SeqCst)
+    }
+
+    /// 소유자의 Discord 상태를 받을지(결정 0071).
+    pub fn set_presence(&self, on: bool) {
+        self.presence.store(on, Ordering::SeqCst);
+        if !on {
+            *self.owner_presence.lock().expect("presence lock") = None;
+        }
+    }
+
+    pub fn presence(&self) -> bool {
+        self.presence.load(Ordering::SeqCst)
+    }
+
+    /// 마지막으로 받은 소유자의 상태.
+    pub fn owner_presence(&self) -> Option<OwnerPresence> {
+        self.owner_presence.lock().expect("presence lock").clone()
+    }
+
+    /// 상태 하나를 받는다. 소유자 것이 아니면 버린다(다른 사람의 상태는 남기지 않는다).
+    fn take_presence(&self, p: &twilight_model::gateway::presence::Presence) {
+        let owner = self.owner_id.load(Ordering::SeqCst);
+        if owner == 0 || p.user.id().get() != owner || !self.presence() {
+            return;
+        }
+        *self.owner_presence.lock().expect("presence lock") = Some(owner_presence_of(p));
     }
 
     pub fn set_calls(&self, on: bool) {
@@ -1405,13 +1466,19 @@ pub fn modal_value(
 /// 요청할 intent. 서버 채널(작업 스레드, 다른 서버에서 부르기)을 켰으면 서버 메시지도, `content`면 그 내용
 /// intent도 요청한다. MESSAGE_CONTENT는 특권 intent라 개발자 포털에서 켜 두지 않으면 게이트웨이가 4014로
 /// 닫힌다. 그때 데몬은 내용 intent만 빼고 다시 붙는다(멘션한 말은 내용 없이도 온다: 공식 문서의 예외).
-pub fn intents_for(guild: bool, content: bool) -> Intents {
-    match (guild, content) {
+/// `presence`면 소유자의 상태를 받으려고 서버 목록(`GUILDS`)과 특권 `GUILD_PRESENCES`도 요청한다(결정 0071).
+pub fn intents_for(guild: bool, content: bool, presence: bool) -> Intents {
+    let base = match (guild, content) {
         (false, _) => Intents::DIRECT_MESSAGES,
         (true, false) => Intents::DIRECT_MESSAGES | Intents::GUILD_MESSAGES,
         (true, true) => {
             Intents::DIRECT_MESSAGES | Intents::GUILD_MESSAGES | Intents::MESSAGE_CONTENT
         }
+    };
+    if presence {
+        base | Intents::GUILDS | Intents::GUILD_PRESENCES
+    } else {
+        base
     }
 }
 
@@ -1436,12 +1503,15 @@ pub async fn run_gateway<A: DiscordApi>(
     connected: Arc<AtomicBool>,
     cancel: tokio_util::sync::CancellationToken,
 ) -> GatewayExit {
-    let intents = intents_for(filter.guild(), filter.content());
+    let intents = intents_for(filter.guild(), filter.content(), filter.presence());
     let mut shard = Shard::new(ShardId::ONE, token, intents);
-    let wanted = EventTypeFlags::READY
+    let mut wanted = EventTypeFlags::READY
         | EventTypeFlags::RESUMED
         | EventTypeFlags::MESSAGE_CREATE
         | EventTypeFlags::INTERACTION_CREATE;
+    if filter.presence() {
+        wanted |= EventTypeFlags::PRESENCE_UPDATE | EventTypeFlags::GUILD_CREATE;
+    }
     // 닫힘(Close) 메시지는 늘 `Event::GatewayClose`로 온다(twilight `next_event` 문서).
     let presses = presses.map(Arc::new);
     // Discord가 닫은 마지막 코드(예: 4014 허용되지 않은 intent). 치명적 종료의 까닭으로 넘긴다.
@@ -1560,6 +1630,17 @@ pub async fn run_gateway<A: DiscordApi>(
                     custom_id: data.custom_id.clone(),
                 };
                 tokio::spawn(async move { handle_press(&sink, info).await });
+            }
+            // 소유자의 상태(결정 0071): 서버에 들어올 때 한 번, 바뀔 때마다.
+            Some(Ok(Event::PresenceUpdate(p))) => filter.take_presence(&p),
+            Some(Ok(Event::GuildCreate(g))) => {
+                if let twilight_model::gateway::payload::incoming::GuildCreate::Available(g) =
+                    g.as_ref()
+                {
+                    for p in &g.presences {
+                        filter.take_presence(p);
+                    }
+                }
             }
             Some(Ok(Event::GatewayClose(frame))) => {
                 connected.store(false, Ordering::SeqCst);
@@ -2465,12 +2546,52 @@ mod tests {
         assert!(got.venue.is_none() && got.reply_to.is_some());
     }
 
+    /// 소유자의 상태만 받고(다른 사람 것은 버린다), 끄면 지운다(결정 0071).
+    #[test]
+    fn only_the_owners_presence_is_kept() {
+        let presence = |user: u64, status: &str, game: Option<&str>| {
+            let activities = game
+                .map(|g| serde_json::json!([{"type": 0, "name": g}]))
+                .unwrap_or_else(|| serde_json::json!([]));
+            serde_json::from_value::<twilight_model::gateway::presence::Presence>(
+                serde_json::json!({
+                    "activities": activities,
+                    "client_status": {},
+                    "guild_id": "1",
+                    "status": status,
+                    "user": {"id": user.to_string()},
+                }),
+            )
+            .unwrap()
+        };
+        let f = InboundFilter::default();
+        f.set_owner(Some(7));
+        f.take_presence(&presence(7, "online", None));
+        assert!(f.owner_presence().is_none(), "켜지 않았으면 받지 않는다");
+        f.set_presence(true);
+        f.take_presence(&presence(8, "dnd", None));
+        assert!(f.owner_presence().is_none(), "다른 사람의 상태");
+        f.take_presence(&presence(7, "dnd", Some("어떤 게임")));
+        let p = f.owner_presence().unwrap();
+        assert_eq!(
+            (p.status.as_str(), p.game.as_deref()),
+            ("dnd", Some("어떤 게임"))
+        );
+        f.set_presence(false);
+        assert!(f.owner_presence().is_none());
+    }
+
     #[test]
     fn intents_follow_the_switches() {
-        assert_eq!(intents_for(false, true), Intents::DIRECT_MESSAGES);
-        assert!(!intents_for(true, false).contains(Intents::MESSAGE_CONTENT));
-        assert!(intents_for(true, false).contains(Intents::GUILD_MESSAGES));
-        assert!(intents_for(true, true).contains(Intents::MESSAGE_CONTENT));
+        assert_eq!(intents_for(false, true, false), Intents::DIRECT_MESSAGES);
+        assert!(!intents_for(true, false, false).contains(Intents::MESSAGE_CONTENT));
+        assert!(intents_for(true, false, false).contains(Intents::GUILD_MESSAGES));
+        assert!(intents_for(true, true, false).contains(Intents::MESSAGE_CONTENT));
+        // 소유자의 상태(결정 0071)는 켰을 때만 특권 intent를 요청한다.
+        assert!(!intents_for(true, true, false).contains(Intents::GUILD_PRESENCES));
+        assert!(
+            intents_for(false, false, true).contains(Intents::GUILD_PRESENCES | Intents::GUILDS)
+        );
     }
 
     /// 슬래시 명령(결정 0040): 등록하는 명령은 Discord 규칙을 지키고, 받는 쪽의 답으로 응답한다. 받을 곳이 없거나

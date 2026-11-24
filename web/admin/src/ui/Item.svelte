@@ -9,6 +9,7 @@
   // 앞자리에 아이콘 대신 그림을 두려면 `media`에 `<Picture size="sm">`를 준다(제목 안에 넣으면 아래 글의 왼쪽 선이 어긋난다).
   // 줄 아래 덧붙임(extra)은 제목의 왼쪽 선에 맞춰 들여 쓴다(좁은 화면에서는 줄 전체 너비를 쓴다).
   let {
+    id,
     title,
     heading,
     icon,
@@ -19,6 +20,8 @@
     extra,
     children,
   }: {
+    /** 화면 안 건너뛰기(`#…`)의 과녁. 화면 안에서 유일해야 한다. */
+    id?: string;
     title?: string;
     heading?: Snippet;
     icon?: string;
@@ -41,20 +44,24 @@
 {/snippet}
 
 {#if href}
-  <li class="linked">
+  <li class="linked" {id}>
     <a class="row" {href}>
       {@render body()}
       <span class="go"><Icon name="chevron" /></span>
     </a>
   </li>
 {:else}
-  <li class="row" class:led={!!icon && !media} class:pictured={!!media}>
+  <li class="row" {id} class:led={!!icon && !media} class:pictured={!!media}>
     {@render body()}
     {#if extra}<div class="extra">{@render extra()}</div>{/if}
   </li>
 {/if}
 
 <style>
+  /* 건너뛴 줄이 좁은 화면의 위 막대에 가리지 않게(Section과 같은 값). */
+  li[id] {
+    scroll-margin-top: 6rem;
+  }
   .row {
     display: flex;
     flex-wrap: wrap;

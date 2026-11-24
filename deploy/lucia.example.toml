@@ -112,3 +112,12 @@ routine_timeout_secs = 120
 # 사설·내부 주소 거르기)를 거친다. 스크립트 샌드박스는 이 포트 하나만 허용한다(데몬이 뜰 때 규칙을 확인한다).
 # net = true
 # proxy_bind = "127.0.0.1:47812"
+
+[embedding]
+# 생각 틱(결정 0071)이 기억과 보류한 생각을 꺼낼 때 쓰는 임베딩 서버. OpenAI 호환 /v1/embeddings(llama.cpp의
+# llama-server --embeddings 등). 비우거나 서버가 응답하지 않으면 낱말 겹침으로 찾는다. 집 안 주소만 받는다.
+# url = "http://127.0.0.1:8080"
+# model = "embeddinggemma"
+# EmbeddingGemma가 아니면 앞말을 비운다.
+# query_prefix = "task: search result | query: "
+# document_prefix = "title: none | text: "

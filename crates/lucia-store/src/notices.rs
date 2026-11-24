@@ -66,6 +66,39 @@ impl Store {
         Ok(out)
     }
 
+    /// `id` 뒤에 쌓인 소식(보냈든 아니든, 오래된 것부터). 상황판에 비추는 데 쓴다(결정 0071).
+    pub fn notices_after(&self, id: i64, limit: usize) -> Result<Vec<Notice>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, created_at, kind, body FROM notices WHERE id > ?1 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![id, limit as i64], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, at, kind, body) = row?;
+            out.push(Notice {
+                id,
+                created_at: parse_ts(&at)?,
+                kind,
+                body,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 지금까지의 마지막 소식 번호.
+    pub fn last_notice_id(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM notices", [], |r| r.get(0))?)
+    }
+
     pub fn mark_notices_sent(&self, ids: &[i64], now: DateTime<Utc>) -> Result<()> {
         for id in ids {
             self.conn.execute(

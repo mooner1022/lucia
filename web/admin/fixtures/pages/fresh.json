@@ -372,6 +372,956 @@
   },
   {
     "data": {
+      "extra": {
+        "closed": [
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": "11-16 13:00",
+            "id": "sit-5a6b7c8d",
+            "kind": "schedule",
+            "kind_label": "오늘의 흐름",
+            "links": [],
+            "review": null,
+            "score": null,
+            "source_kind": "calendar",
+            "source_label": "캘린더",
+            "starts": "11-16 12:00",
+            "status": "expired",
+            "status_label": "만료",
+            "summary": "12:00 점심 약속",
+            "tainted": false,
+            "thoughts": [],
+            "updated": "11-16 12:30"
+          },
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": null,
+            "id": "sit-5b6c7d8e",
+            "kind": "waiting",
+            "kind_label": "기다리는 일",
+            "links": [],
+            "review": null,
+            "score": null,
+            "source_kind": "signal",
+            "source_label": "메일·신호",
+            "starts": null,
+            "status": "resolved",
+            "status_label": "끝남",
+            "summary": "반품 접수 확인 메일",
+            "tainted": true,
+            "thoughts": [
+              1
+            ],
+            "updated": "11-16 11:10"
+          },
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": "11-17 19:30",
+            "id": "sit-5c7d8e9f",
+            "kind": "concern",
+            "kind_label": "마음에 걸리는 것",
+            "links": [
+              "item:sit-1b2c3d4e"
+            ],
+            "review": "11-16 14:30",
+            "score": 3.6,
+            "source_kind": "think",
+            "source_label": "생각 틱",
+            "starts": null,
+            "status": "resolved",
+            "status_label": "끝남",
+            "summary": "발표 자료를 아직 안 고쳤다",
+            "tainted": false,
+            "thoughts": [],
+            "updated": "11-16 12:00"
+          }
+        ],
+        "criteria": [
+          {
+            "key": "urgency",
+            "label": "긴급성"
+          },
+          {
+            "key": "gap",
+            "label": "정보 격차"
+          },
+          {
+            "key": "effect",
+            "label": "예상 효과"
+          },
+          {
+            "key": "relevance",
+            "label": "관련성"
+          }
+        ],
+        "kinds": [
+          {
+            "items": [
+              {
+                "closable": false,
+                "discardable": false,
+                "expires": null,
+                "id": "sit-0a1b2c3d",
+                "kind": "user_state",
+                "kind_label": "사용자 상태",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "state",
+                "source_label": "데몬(사용자 상태)",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "자리에 있음(앱이 앞에 있음)",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 19:18"
+              }
+            ],
+            "kind": "user_state",
+            "label": "사용자 상태"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 00:00",
+                "id": "sit-1a2b3c4d",
+                "kind": "schedule",
+                "kind_label": "오늘의 흐름",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "calendar",
+                "source_label": "캘린더",
+                "starts": "11-16 21:00",
+                "status": "open",
+                "status_label": "열림",
+                "summary": "21:00–22:00 스터디 모임(온라인)",
+                "tainted": false,
+                "thoughts": [
+                  5
+                ],
+                "updated": "11-16 17:55"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 00:00",
+                "id": "sit-1b2c3d4e",
+                "kind": "schedule",
+                "kind_label": "오늘의 흐름",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "calendar",
+                "source_label": "캘린더",
+                "starts": "11-16 13:00",
+                "status": "open",
+                "status_label": "열림",
+                "summary": "13:00–14:30 세미나 발표",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 12:50"
+              }
+            ],
+            "kind": "schedule",
+            "label": "오늘의 흐름"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-21 19:30",
+                "id": "sit-2a3b4c5d",
+                "kind": "waiting",
+                "kind_label": "기다리는 일",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "conversation",
+                "source_label": "대화",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "주문한 책 택배 도착 기다림(운송장 등록됨)",
+                "tainted": false,
+                "thoughts": [
+                  4
+                ],
+                "updated": "11-16 16:30"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-22 19:30",
+                "id": "sit-2b3c4d5e",
+                "kind": "waiting",
+                "kind_label": "기다리는 일",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "signal",
+                "source_label": "메일·신호",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "학사팀(example.ac.kr) 수강 정정 문의 답장 기다림",
+                "tainted": true,
+                "thoughts": [],
+                "updated": "11-16 15:10"
+              }
+            ],
+            "kind": "waiting",
+            "label": "기다리는 일"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-3a4b5c6d",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "conversation",
+                "source_label": "대화",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "다음 주 여행 숙소 두 곳 비교 중",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 18:20"
+              },
+              {
+                "closable": true,
+                "discardable": true,
+                "expires": "11-19 19:30",
+                "id": "sit-3c4d5e6f",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "pickup",
+                "source_label": "대화에서 주움",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "주말에 볼 영화를 고르자고 했다",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 18:50"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-3d4e5f6a",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "prep",
+                "source_label": "준비·하기",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "숙소 두 곳의 취소 규정을 미리 견줘 둠",
+                "tainted": true,
+                "thoughts": [],
+                "updated": "11-16 14:30"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-19 19:30",
+                "id": "sit-3b4c5d6e",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "signal",
+                "source_label": "메일·신호",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "웹 소식: 쓰는 라이브러리의 새 버전 발표",
+                "tainted": true,
+                "thoughts": [
+                  2
+                ],
+                "updated": "11-16 13:00"
+              }
+            ],
+            "kind": "open_topic",
+            "label": "열린 주제"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-4a5b6c7d",
+                "kind": "concern",
+                "kind_label": "마음에 걸리는 것",
+                "links": [
+                  "nudge:12",
+                  "item:sit-1b2c3d4e"
+                ],
+                "review": "11-16 20:30",
+                "score": 3.45,
+                "source_kind": "think",
+                "source_label": "생각 틱",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "과제 마감이 금요일인데 아직 시작했다는 말이 없다",
+                "tainted": false,
+                "thoughts": [
+                  4
+                ],
+                "updated": "11-16 17:40"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 19:30",
+                "id": "sit-4b5c6d7e",
+                "kind": "concern",
+                "kind_label": "마음에 걸리는 것",
+                "links": [],
+                "review": "11-16 21:30",
+                "score": 2.25,
+                "source_kind": "run",
+                "source_label": "사람 없는 실행",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "운동을 사흘째 건너뛰었다",
+                "tainted": true,
+                "thoughts": [
+                  3
+                ],
+                "updated": "11-16 15:00"
+              }
+            ],
+            "kind": "concern",
+            "label": "마음에 걸리는 것"
+          }
+        ],
+        "labels": [
+          {
+            "label": "말했어야 했다",
+            "value": "should_say"
+          },
+          {
+            "label": "안 했어야 했다",
+            "value": "should_not"
+          },
+          {
+            "label": "괜찮다",
+            "value": "ok"
+          }
+        ],
+        "limits": {
+          "daily_calls": [
+            0.0,
+            2000.0
+          ],
+          "daily_cost_usd": [
+            0.01,
+            100.0
+          ],
+          "daily_dos": [
+            0.0,
+            200.0
+          ],
+          "daily_says": [
+            0.0,
+            100.0
+          ],
+          "interval_minutes": [
+            5.0,
+            240.0
+          ],
+          "theta": [
+            1.0,
+            6.0
+          ],
+          "weight": [
+            0.0,
+            10.0
+          ]
+        },
+        "live_note": "live(기본)는 생각 틱이 실제로 말을 걸고(급함은 바로, 보통은 자리에 올 때, 낮음은 다음 브리핑) 읽기만으로 할 수 있는 준비를 합니다. 먼저 건 말에 붙는 [유용해요]/[필요 없어요]가 그 생각의 라벨이 되고, 라벨이 쌓이면 다시 계산으로 가중치·임계값을 다듬습니다. 그림자로 바꾸면 기록만 하고, 기다리던 말하기·하기는 버립니다.",
+        "mode": "shadow",
+        "mode_label": "그림자(기록만, 보내지 않음)",
+        "modes": [
+          {
+            "label": "그림자(기록만, 보내지 않음)",
+            "value": "shadow"
+          },
+          {
+            "label": "실제로 말하고 함(live)",
+            "value": "live"
+          },
+          {
+            "label": "꺼짐",
+            "value": "off"
+          }
+        ],
+        "now": "2026-11-16 19:30",
+        "open_count": 11,
+        "params": {
+          "daily_calls": 150,
+          "daily_cost_usd": 0.5,
+          "daily_dos": 20,
+          "daily_says": 3,
+          "idle_prep": true,
+          "interval_minutes": 10,
+          "mode": "shadow",
+          "pickup": true,
+          "replace_signals": false,
+          "theta_hold": 2.5,
+          "theta_say": 4.0,
+          "theta_urgent": 4.2,
+          "w_effect": 1.0,
+          "w_gap": 1.0,
+          "w_relevance": 1.0,
+          "w_urgency": 1.0
+        },
+        "prepared": {
+          "date": "2026-11-16",
+          "text": "스터디 모임 자료(3장 요약)가 공유 폴더에 올라와 있다.\n여행 숙소 두 곳 모두 이틀 전까지 무료 취소다."
+        },
+        "replay": null,
+        "signals": {
+          "discord_presence": true,
+          "gateway": true,
+          "pc_label": "PC 사용 중",
+          "presence": {
+            "at": "11-16 19:27",
+            "game": "퍼즐 게임",
+            "status": "online",
+            "status_label": "온라인"
+          },
+          "presence_note": "소유자가 봇과 같은 Discord 서버에 있어야 상태가 옵니다(DM만으로는 오지 않습니다).",
+          "presence_refused": false,
+          "presence_refused_text": null,
+          "zone_label": "집"
+        },
+        "thoughts": [
+          {
+            "at": "11-16 19:20",
+            "bonus": 0.3,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 4.05,
+                "scores": [
+                  {
+                    "hold": "아직 시간이 있다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "모임이 곧 시작한다",
+                    "score": 4
+                  },
+                  {
+                    "hold": "이미 준비했을 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "자료 준비 여부를 모른다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "빠뜨린 것을 챙길 수 있다",
+                    "score": 4
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "오늘 일정이다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-1a2b3c4d"
+                ],
+                "text": "스터디 모임이 1시간 반 남았다. 준비할 자료가 있는지 물어볼까"
+              },
+              {
+                "action": "hold",
+                "action_label": "보류",
+                "evaluated": true,
+                "rank": 2,
+                "said_before": false,
+                "score": 2.55,
+                "scores": [
+                  {
+                    "hold": "급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "운송장으로 볼 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "효과가 작다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "기다리는 일이다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-2a3b4c5d"
+                ],
+                "text": "택배가 오늘 오는지 확인해 볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "say",
+            "decision_label": "말하기",
+            "decision_reason": "점수 4.05 ≥ 말하기 4.00",
+            "decision_tone": "ok",
+            "deliver_label": "지금 보냄",
+            "delivered_at": "11-16 19:22",
+            "delivery": "sent",
+            "delivery_label": "보냄",
+            "delivery_note": "스터디 자료를 챙겼는지 물었다",
+            "diff": "새로 · 오늘의 흐름 · 21:00–22:00 스터디 모임(온라인)",
+            "id": 5,
+            "items": [
+              "sit-1a2b3c4d"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": "보통",
+            "mode": "live",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": 4.05,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 17:40",
+            "bonus": 0.2,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 3.45,
+                "scores": [
+                  {
+                    "hold": "아직 급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "마감이 사흘 남았다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "말하지 않았을 뿐일 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "시작했는지 모른다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "잔소리로 들릴 수 있다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "늦지 않게 챙길 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "지금 하는 공부다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-4a5b6c7d"
+                ],
+                "text": "과제 마감이 금요일이다. 오늘 시작했는지 물어볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "hold",
+            "decision_label": "보류",
+            "decision_reason": "점수 3.45 < 말하기 4.00, ≥ 보류 2.50",
+            "decision_tone": "warn",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "바뀜 · 마음에 걸리는 것 · 과제 마감이 금요일인데 아직 시작했다는 말이 없다\n새로 · 기다리는 일 · 주문한 책 택배 도착 기다림(운송장 등록됨)",
+            "id": 4,
+            "items": [
+              "sit-4a5b6c7d",
+              "sit-2a3b4c5d"
+            ],
+            "label": "should_say",
+            "label_text": "말했어야 했다",
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "시간 조건 1개",
+              "상황판에서 2개가 바뀌었다"
+            ],
+            "reasons": [
+              "time: 시간 조건 1개",
+              "diff: 상황판에서 2개가 바뀌었다"
+            ],
+            "score": 3.45,
+            "user_state": "busy",
+            "user_state_label": "바쁨(일정·게임·방해 금지)"
+          },
+          {
+            "at": "11-16 15:30",
+            "bonus": 0.0,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 2.25,
+                "scores": [
+                  {
+                    "hold": "급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "본인도 안다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "부담이 될 수 있다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "다시 시작할 계기",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "건강 이야기다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-4b5c6d7e"
+                ],
+                "text": "운동을 사흘째 건너뛰었다고 말해 볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "silent",
+            "decision_label": "침묵",
+            "decision_reason": "점수 2.25 < 보류 2.50",
+            "decision_tone": "muted",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "",
+            "id": 3,
+            "items": [
+              "sit-4b5c6d7e"
+            ],
+            "label": "ok",
+            "label_text": "괜찮다",
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "사용자 상태: 바쁨(일정 중) → 자리에 있음"
+            ],
+            "reasons": [
+              "state: 사용자 상태: 바쁨(일정 중) → 자리에 있음"
+            ],
+            "score": 2.25,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 13:10",
+            "bonus": 0.45,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 3.45,
+                "scores": [
+                  {
+                    "hold": "오늘 안 봐도 된다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "아직 모를 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "업그레이드를 계획할 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "쓰는 도구다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-3b4c5d6e"
+                ],
+                "text": "쓰는 라이브러리 새 버전이 나왔다. 바뀐 점을 알려 줄까"
+              },
+              {
+                "action": "hold",
+                "action_label": "보류",
+                "evaluated": true,
+                "rank": 2,
+                "said_before": true,
+                "score": 2.45,
+                "scores": [
+                  {
+                    "hold": "이미 끝났다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 1
+                  },
+                  {
+                    "hold": "",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "오늘 일정이었다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-1b2c3d4e"
+                ],
+                "text": "세미나 발표가 어땠는지 물어볼까"
+              },
+              {
+                "action": null,
+                "action_label": null,
+                "evaluated": false,
+                "rank": null,
+                "said_before": false,
+                "score": null,
+                "scores": [
+                  {
+                    "hold": null,
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": null,
+                    "score": null
+                  }
+                ],
+                "stimulus": [
+                  "sit-3a4b5c6d"
+                ],
+                "text": "숙소 두 곳의 취소 규정을 견줘 줄까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "hold",
+            "decision_label": "보류",
+            "decision_reason": "점수 3.45 < 말하기 4.00, ≥ 보류 2.50",
+            "decision_tone": "warn",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "새로 · 열린 주제 · 웹 소식: 쓰는 라이브러리의 새 버전 발표",
+            "id": 2,
+            "items": [
+              "sit-3b4c5d6e"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": 3.45,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 10:50",
+            "bonus": 0.5,
+            "calls": 1,
+            "candidates": [],
+            "cost_usd": 0.0011,
+            "decision": "silent",
+            "decision_label": "침묵",
+            "decision_reason": "떠오른 생각이 없다",
+            "decision_tone": "muted",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "끝남 · 기다리는 일 · 반품 접수 확인 메일",
+            "id": 1,
+            "items": [
+              "sit-5b6c7d8e"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": null,
+            "user_state": "unknown",
+            "user_state_label": "모름"
+          }
+        ],
+        "today": {
+          "calls": 9,
+          "capped": false,
+          "cost_usd": 0.0142,
+          "ticks": 42
+        },
+        "user_state": {
+          "label": "자리에 있음",
+          "state": "available"
+        },
+        "view": "thinking"
+      },
+      "flash": {
+        "text": "qz-flash-text",
+        "tone": "ok"
+      },
+      "page": "thinking",
+      "path": "/thinking",
+      "title": "생각"
+    },
+    "name": "/thinking",
+    "status": 200,
+    "url": "/thinking"
+  },
+  {
+    "data": {
       "extra": null,
       "flash": {
         "text": "qz-flash-text",
@@ -884,6 +1834,1162 @@
     "name": "character/load-error",
     "status": 200,
     "url": "/character?fixture=load-error"
+  },
+  {
+    "data": {
+      "extra": {
+        "closed": [
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": "11-16 13:00",
+            "id": "sit-5a6b7c8d",
+            "kind": "schedule",
+            "kind_label": "오늘의 흐름",
+            "links": [],
+            "review": null,
+            "score": null,
+            "source_kind": "calendar",
+            "source_label": "캘린더",
+            "starts": "11-16 12:00",
+            "status": "expired",
+            "status_label": "만료",
+            "summary": "12:00 점심 약속",
+            "tainted": false,
+            "thoughts": [],
+            "updated": "11-16 12:30"
+          },
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": null,
+            "id": "sit-5b6c7d8e",
+            "kind": "waiting",
+            "kind_label": "기다리는 일",
+            "links": [],
+            "review": null,
+            "score": null,
+            "source_kind": "signal",
+            "source_label": "메일·신호",
+            "starts": null,
+            "status": "resolved",
+            "status_label": "끝남",
+            "summary": "반품 접수 확인 메일",
+            "tainted": true,
+            "thoughts": [
+              1
+            ],
+            "updated": "11-16 11:10"
+          },
+          {
+            "closable": false,
+            "discardable": false,
+            "expires": "11-17 19:30",
+            "id": "sit-5c7d8e9f",
+            "kind": "concern",
+            "kind_label": "마음에 걸리는 것",
+            "links": [
+              "item:sit-1b2c3d4e"
+            ],
+            "review": "11-16 14:30",
+            "score": 3.6,
+            "source_kind": "think",
+            "source_label": "생각 틱",
+            "starts": null,
+            "status": "resolved",
+            "status_label": "끝남",
+            "summary": "발표 자료를 아직 안 고쳤다",
+            "tainted": false,
+            "thoughts": [],
+            "updated": "11-16 12:00"
+          }
+        ],
+        "criteria": [
+          {
+            "key": "urgency",
+            "label": "긴급성"
+          },
+          {
+            "key": "gap",
+            "label": "정보 격차"
+          },
+          {
+            "key": "effect",
+            "label": "예상 효과"
+          },
+          {
+            "key": "relevance",
+            "label": "관련성"
+          }
+        ],
+        "kinds": [
+          {
+            "items": [
+              {
+                "closable": false,
+                "discardable": false,
+                "expires": null,
+                "id": "sit-0a1b2c3d",
+                "kind": "user_state",
+                "kind_label": "사용자 상태",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "state",
+                "source_label": "데몬(사용자 상태)",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "자리에 있음(앱이 앞에 있음)",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 19:18"
+              }
+            ],
+            "kind": "user_state",
+            "label": "사용자 상태"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 00:00",
+                "id": "sit-1a2b3c4d",
+                "kind": "schedule",
+                "kind_label": "오늘의 흐름",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "calendar",
+                "source_label": "캘린더",
+                "starts": "11-16 21:00",
+                "status": "open",
+                "status_label": "열림",
+                "summary": "21:00–22:00 스터디 모임(온라인)",
+                "tainted": false,
+                "thoughts": [
+                  5
+                ],
+                "updated": "11-16 17:55"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 00:00",
+                "id": "sit-1b2c3d4e",
+                "kind": "schedule",
+                "kind_label": "오늘의 흐름",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "calendar",
+                "source_label": "캘린더",
+                "starts": "11-16 13:00",
+                "status": "open",
+                "status_label": "열림",
+                "summary": "13:00–14:30 세미나 발표",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 12:50"
+              }
+            ],
+            "kind": "schedule",
+            "label": "오늘의 흐름"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-21 19:30",
+                "id": "sit-2a3b4c5d",
+                "kind": "waiting",
+                "kind_label": "기다리는 일",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "conversation",
+                "source_label": "대화",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "주문한 책 택배 도착 기다림(운송장 등록됨)",
+                "tainted": false,
+                "thoughts": [
+                  4
+                ],
+                "updated": "11-16 16:30"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-22 19:30",
+                "id": "sit-2b3c4d5e",
+                "kind": "waiting",
+                "kind_label": "기다리는 일",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "signal",
+                "source_label": "메일·신호",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "학사팀(example.ac.kr) 수강 정정 문의 답장 기다림",
+                "tainted": true,
+                "thoughts": [],
+                "updated": "11-16 15:10"
+              }
+            ],
+            "kind": "waiting",
+            "label": "기다리는 일"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-3a4b5c6d",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "conversation",
+                "source_label": "대화",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "다음 주 여행 숙소 두 곳 비교 중",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 18:20"
+              },
+              {
+                "closable": true,
+                "discardable": true,
+                "expires": "11-19 19:30",
+                "id": "sit-3c4d5e6f",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "pickup",
+                "source_label": "대화에서 주움",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "주말에 볼 영화를 고르자고 했다",
+                "tainted": false,
+                "thoughts": [],
+                "updated": "11-16 18:50"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-3d4e5f6a",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "prep",
+                "source_label": "준비·하기",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "숙소 두 곳의 취소 규정을 미리 견줘 둠",
+                "tainted": true,
+                "thoughts": [],
+                "updated": "11-16 14:30"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-19 19:30",
+                "id": "sit-3b4c5d6e",
+                "kind": "open_topic",
+                "kind_label": "열린 주제",
+                "links": [],
+                "review": null,
+                "score": null,
+                "source_kind": "signal",
+                "source_label": "메일·신호",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "웹 소식: 쓰는 라이브러리의 새 버전 발표",
+                "tainted": true,
+                "thoughts": [
+                  2
+                ],
+                "updated": "11-16 13:00"
+              }
+            ],
+            "kind": "open_topic",
+            "label": "열린 주제"
+          },
+          {
+            "items": [
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-18 19:30",
+                "id": "sit-4a5b6c7d",
+                "kind": "concern",
+                "kind_label": "마음에 걸리는 것",
+                "links": [
+                  "nudge:12",
+                  "item:sit-1b2c3d4e"
+                ],
+                "review": "11-16 20:30",
+                "score": 3.45,
+                "source_kind": "think",
+                "source_label": "생각 틱",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "과제 마감이 금요일인데 아직 시작했다는 말이 없다",
+                "tainted": false,
+                "thoughts": [
+                  4
+                ],
+                "updated": "11-16 17:40"
+              },
+              {
+                "closable": true,
+                "discardable": false,
+                "expires": "11-17 19:30",
+                "id": "sit-4b5c6d7e",
+                "kind": "concern",
+                "kind_label": "마음에 걸리는 것",
+                "links": [],
+                "review": "11-16 21:30",
+                "score": 2.25,
+                "source_kind": "run",
+                "source_label": "사람 없는 실행",
+                "starts": null,
+                "status": "open",
+                "status_label": "열림",
+                "summary": "운동을 사흘째 건너뛰었다",
+                "tainted": true,
+                "thoughts": [
+                  3
+                ],
+                "updated": "11-16 15:00"
+              }
+            ],
+            "kind": "concern",
+            "label": "마음에 걸리는 것"
+          }
+        ],
+        "labels": [
+          {
+            "label": "말했어야 했다",
+            "value": "should_say"
+          },
+          {
+            "label": "안 했어야 했다",
+            "value": "should_not"
+          },
+          {
+            "label": "괜찮다",
+            "value": "ok"
+          }
+        ],
+        "limits": {
+          "daily_calls": [
+            0.0,
+            2000.0
+          ],
+          "daily_cost_usd": [
+            0.01,
+            100.0
+          ],
+          "daily_dos": [
+            0.0,
+            200.0
+          ],
+          "daily_says": [
+            0.0,
+            100.0
+          ],
+          "interval_minutes": [
+            5.0,
+            240.0
+          ],
+          "theta": [
+            1.0,
+            6.0
+          ],
+          "weight": [
+            0.0,
+            10.0
+          ]
+        },
+        "live_note": "live(기본)는 생각 틱이 실제로 말을 걸고(급함은 바로, 보통은 자리에 올 때, 낮음은 다음 브리핑) 읽기만으로 할 수 있는 준비를 합니다. 먼저 건 말에 붙는 [유용해요]/[필요 없어요]가 그 생각의 라벨이 되고, 라벨이 쌓이면 다시 계산으로 가중치·임계값을 다듬습니다. 그림자로 바꾸면 기록만 하고, 기다리던 말하기·하기는 버립니다.",
+        "mode": "live",
+        "mode_label": "실제로 말하고 함(live)",
+        "modes": [
+          {
+            "label": "그림자(기록만, 보내지 않음)",
+            "value": "shadow"
+          },
+          {
+            "label": "실제로 말하고 함(live)",
+            "value": "live"
+          },
+          {
+            "label": "꺼짐",
+            "value": "off"
+          }
+        ],
+        "now": "2026-11-16 19:30",
+        "open_count": 11,
+        "params": {
+          "daily_calls": 150,
+          "daily_cost_usd": 0.5,
+          "daily_dos": 20,
+          "daily_says": 3,
+          "idle_prep": false,
+          "interval_minutes": 10,
+          "mode": "live",
+          "pickup": true,
+          "replace_signals": true,
+          "theta_hold": 2.5,
+          "theta_say": 4.0,
+          "theta_urgent": 4.2,
+          "w_effect": 1.0,
+          "w_gap": 1.0,
+          "w_relevance": 1.0,
+          "w_urgency": 1.0
+        },
+        "prepared": {
+          "date": "2026-11-16",
+          "text": "스터디 모임 자료(3장 요약)가 공유 폴더에 올라와 있다.\n여행 숙소 두 곳 모두 이틀 전까지 무료 취소다."
+        },
+        "replay": {
+          "changed": 2,
+          "disagree_after": 0,
+          "disagree_before": 1,
+          "labeled": 2,
+          "params": {
+            "daily_calls": 150,
+            "daily_cost_usd": 0.5,
+            "daily_dos": 20,
+            "daily_says": 3,
+            "idle_prep": true,
+            "interval_minutes": 10,
+            "mode": "shadow",
+            "pickup": true,
+            "replace_signals": false,
+            "theta_hold": 2.5,
+            "theta_say": 3.4,
+            "theta_urgent": 4.2,
+            "w_effect": 1.0,
+            "w_gap": 1.0,
+            "w_relevance": 1.0,
+            "w_urgency": 1.0
+          },
+          "rows": [
+            {
+              "after": "say",
+              "after_label": "말하기",
+              "at": "11-16 17:40",
+              "before": "hold",
+              "before_label": "보류",
+              "id": 4,
+              "label_text": "말했어야 했다",
+              "score_after": 3.45,
+              "score_before": 3.45,
+              "text": "과제 마감이 금요일이다. 오늘 시작했는지 물어볼까"
+            },
+            {
+              "after": "say",
+              "after_label": "말하기",
+              "at": "11-16 13:10",
+              "before": "hold",
+              "before_label": "보류",
+              "id": 2,
+              "label_text": null,
+              "score_after": 3.45,
+              "score_before": 3.45,
+              "text": "쓰는 라이브러리 새 버전이 나왔다. 바뀐 점을 알려 줄까"
+            }
+          ],
+          "total": 5
+        },
+        "signals": {
+          "discord_presence": true,
+          "gateway": true,
+          "pc_label": "모름",
+          "presence": null,
+          "presence_note": "소유자가 봇과 같은 Discord 서버에 있어야 상태가 옵니다(DM만으로는 오지 않습니다).",
+          "presence_refused": true,
+          "presence_refused_text": "Discord가 상태 받기를 거절했습니다. Discord 개발자 포털의 봇 설정에서 Presence Intent를 켜야 합니다. 켠 뒤 이 화면에서 다시 저장하면 다시 붙습니다.",
+          "zone_label": null
+        },
+        "thoughts": [
+          {
+            "at": "11-16 19:20",
+            "bonus": 0.3,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 4.05,
+                "scores": [
+                  {
+                    "hold": "아직 시간이 있다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "모임이 곧 시작한다",
+                    "score": 4
+                  },
+                  {
+                    "hold": "이미 준비했을 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "자료 준비 여부를 모른다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "빠뜨린 것을 챙길 수 있다",
+                    "score": 4
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "오늘 일정이다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-1a2b3c4d"
+                ],
+                "text": "스터디 모임이 1시간 반 남았다. 준비할 자료가 있는지 물어볼까"
+              },
+              {
+                "action": "hold",
+                "action_label": "보류",
+                "evaluated": true,
+                "rank": 2,
+                "said_before": false,
+                "score": 2.55,
+                "scores": [
+                  {
+                    "hold": "급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "운송장으로 볼 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "효과가 작다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "기다리는 일이다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-2a3b4c5d"
+                ],
+                "text": "택배가 오늘 오는지 확인해 볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "say",
+            "decision_label": "말하기",
+            "decision_reason": "점수 4.05 ≥ 말하기 4.00",
+            "decision_tone": "ok",
+            "deliver_label": "지금 보냄",
+            "delivered_at": "11-16 19:22",
+            "delivery": "sent",
+            "delivery_label": "보냄",
+            "delivery_note": "스터디 자료를 챙겼는지 물었다",
+            "diff": "새로 · 오늘의 흐름 · 21:00–22:00 스터디 모임(온라인)",
+            "id": 5,
+            "items": [
+              "sit-1a2b3c4d"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": "보통",
+            "mode": "live",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": 4.05,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 17:40",
+            "bonus": 0.2,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 3.45,
+                "scores": [
+                  {
+                    "hold": "아직 급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "마감이 사흘 남았다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "말하지 않았을 뿐일 수 있다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "시작했는지 모른다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "잔소리로 들릴 수 있다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "늦지 않게 챙길 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "지금 하는 공부다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-4a5b6c7d"
+                ],
+                "text": "과제 마감이 금요일이다. 오늘 시작했는지 물어볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "hold",
+            "decision_label": "보류",
+            "decision_reason": "점수 3.45 < 말하기 4.00, ≥ 보류 2.50",
+            "decision_tone": "warn",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "바뀜 · 마음에 걸리는 것 · 과제 마감이 금요일인데 아직 시작했다는 말이 없다\n새로 · 기다리는 일 · 주문한 책 택배 도착 기다림(운송장 등록됨)",
+            "id": 4,
+            "items": [
+              "sit-4a5b6c7d",
+              "sit-2a3b4c5d"
+            ],
+            "label": "should_say",
+            "label_text": "말했어야 했다",
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "시간 조건 1개",
+              "상황판에서 2개가 바뀌었다"
+            ],
+            "reasons": [
+              "time: 시간 조건 1개",
+              "diff: 상황판에서 2개가 바뀌었다"
+            ],
+            "score": 3.45,
+            "user_state": "busy",
+            "user_state_label": "바쁨(일정·게임·방해 금지)"
+          },
+          {
+            "at": "11-16 15:30",
+            "bonus": 0.0,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 2.25,
+                "scores": [
+                  {
+                    "hold": "급하지 않다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "본인도 안다",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "부담이 될 수 있다",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "다시 시작할 계기",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "건강 이야기다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-4b5c6d7e"
+                ],
+                "text": "운동을 사흘째 건너뛰었다고 말해 볼까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "silent",
+            "decision_label": "침묵",
+            "decision_reason": "점수 2.25 < 보류 2.50",
+            "decision_tone": "muted",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "",
+            "id": 3,
+            "items": [
+              "sit-4b5c6d7e"
+            ],
+            "label": "ok",
+            "label_text": "괜찮다",
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "사용자 상태: 바쁨(일정 중) → 자리에 있음"
+            ],
+            "reasons": [
+              "state: 사용자 상태: 바쁨(일정 중) → 자리에 있음"
+            ],
+            "score": 2.25,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 13:10",
+            "bonus": 0.45,
+            "calls": 2,
+            "candidates": [
+              {
+                "action": "say",
+                "action_label": "말하기",
+                "evaluated": true,
+                "rank": 1,
+                "said_before": false,
+                "score": 3.45,
+                "scores": [
+                  {
+                    "hold": "오늘 안 봐도 된다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "아직 모를 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "업그레이드를 계획할 수 있다",
+                    "score": 3
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "쓰는 도구다",
+                    "score": 4
+                  }
+                ],
+                "stimulus": [
+                  "sit-3b4c5d6e"
+                ],
+                "text": "쓰는 라이브러리 새 버전이 나왔다. 바뀐 점을 알려 줄까"
+              },
+              {
+                "action": "hold",
+                "action_label": "보류",
+                "evaluated": true,
+                "rank": 2,
+                "said_before": true,
+                "score": 2.45,
+                "scores": [
+                  {
+                    "hold": "이미 끝났다",
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": "",
+                    "score": 1
+                  },
+                  {
+                    "hold": "",
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": "",
+                    "score": 2
+                  },
+                  {
+                    "hold": "",
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": "오늘 일정이었다",
+                    "score": 3
+                  }
+                ],
+                "stimulus": [
+                  "sit-1b2c3d4e"
+                ],
+                "text": "세미나 발표가 어땠는지 물어볼까"
+              },
+              {
+                "action": null,
+                "action_label": null,
+                "evaluated": false,
+                "rank": null,
+                "said_before": false,
+                "score": null,
+                "scores": [
+                  {
+                    "hold": null,
+                    "key": "urgency",
+                    "label": "긴급성",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "gap",
+                    "label": "정보 격차",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "effect",
+                    "label": "예상 효과",
+                    "say": null,
+                    "score": null
+                  },
+                  {
+                    "hold": null,
+                    "key": "relevance",
+                    "label": "관련성",
+                    "say": null,
+                    "score": null
+                  }
+                ],
+                "stimulus": [
+                  "sit-3a4b5c6d"
+                ],
+                "text": "숙소 두 곳의 취소 규정을 견줘 줄까"
+              }
+            ],
+            "cost_usd": 0.0034,
+            "decision": "hold",
+            "decision_label": "보류",
+            "decision_reason": "점수 3.45 < 말하기 4.00, ≥ 보류 2.50",
+            "decision_tone": "warn",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "새로 · 열린 주제 · 웹 소식: 쓰는 라이브러리의 새 버전 발표",
+            "id": 2,
+            "items": [
+              "sit-3b4c5d6e"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": 3.45,
+            "user_state": "available",
+            "user_state_label": "자리에 있음"
+          },
+          {
+            "at": "11-16 10:50",
+            "bonus": 0.5,
+            "calls": 1,
+            "candidates": [],
+            "cost_usd": 0.0011,
+            "decision": "silent",
+            "decision_label": "침묵",
+            "decision_reason": "떠오른 생각이 없다",
+            "decision_tone": "muted",
+            "deliver_label": null,
+            "delivered_at": null,
+            "delivery": null,
+            "delivery_label": "그림자(보내지 않음)",
+            "delivery_note": null,
+            "diff": "끝남 · 기다리는 일 · 반품 접수 확인 메일",
+            "id": 1,
+            "items": [
+              "sit-5b6c7d8e"
+            ],
+            "label": null,
+            "label_text": null,
+            "level_label": null,
+            "mode": "shadow",
+            "reason_texts": [
+              "상황판에서 1개가 바뀌었다"
+            ],
+            "reasons": [
+              "diff: 상황판에서 1개가 바뀌었다"
+            ],
+            "score": null,
+            "user_state": "unknown",
+            "user_state_label": "모름"
+          }
+        ],
+        "today": {
+          "calls": 150,
+          "capped": true,
+          "cost_usd": 0.31,
+          "ticks": 61
+        },
+        "user_state": {
+          "label": "자리에 있음",
+          "state": "available"
+        },
+        "view": "thinking"
+      },
+      "flash": null,
+      "page": "thinking",
+      "path": "/thinking",
+      "title": "생각"
+    },
+    "name": "thinking/replay",
+    "status": 200,
+    "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+  },
+  {
+    "data": {
+      "extra": {
+        "closed": [],
+        "criteria": [
+          {
+            "key": "urgency",
+            "label": "긴급성"
+          },
+          {
+            "key": "gap",
+            "label": "정보 격차"
+          },
+          {
+            "key": "effect",
+            "label": "예상 효과"
+          },
+          {
+            "key": "relevance",
+            "label": "관련성"
+          }
+        ],
+        "kinds": [
+          {
+            "items": [],
+            "kind": "user_state",
+            "label": "사용자 상태"
+          },
+          {
+            "items": [],
+            "kind": "schedule",
+            "label": "오늘의 흐름"
+          },
+          {
+            "items": [],
+            "kind": "waiting",
+            "label": "기다리는 일"
+          },
+          {
+            "items": [],
+            "kind": "open_topic",
+            "label": "열린 주제"
+          },
+          {
+            "items": [],
+            "kind": "concern",
+            "label": "마음에 걸리는 것"
+          }
+        ],
+        "labels": [
+          {
+            "label": "말했어야 했다",
+            "value": "should_say"
+          },
+          {
+            "label": "안 했어야 했다",
+            "value": "should_not"
+          },
+          {
+            "label": "괜찮다",
+            "value": "ok"
+          }
+        ],
+        "limits": {
+          "daily_calls": [
+            0.0,
+            2000.0
+          ],
+          "daily_cost_usd": [
+            0.01,
+            100.0
+          ],
+          "daily_dos": [
+            0.0,
+            200.0
+          ],
+          "daily_says": [
+            0.0,
+            100.0
+          ],
+          "interval_minutes": [
+            5.0,
+            240.0
+          ],
+          "theta": [
+            1.0,
+            6.0
+          ],
+          "weight": [
+            0.0,
+            10.0
+          ]
+        },
+        "live_note": "live(기본)는 생각 틱이 실제로 말을 걸고(급함은 바로, 보통은 자리에 올 때, 낮음은 다음 브리핑) 읽기만으로 할 수 있는 준비를 합니다. 먼저 건 말에 붙는 [유용해요]/[필요 없어요]가 그 생각의 라벨이 되고, 라벨이 쌓이면 다시 계산으로 가중치·임계값을 다듬습니다. 그림자로 바꾸면 기록만 하고, 기다리던 말하기·하기는 버립니다.",
+        "mode": "off",
+        "mode_label": "꺼짐",
+        "modes": [
+          {
+            "label": "그림자(기록만, 보내지 않음)",
+            "value": "shadow"
+          },
+          {
+            "label": "실제로 말하고 함(live)",
+            "value": "live"
+          },
+          {
+            "label": "꺼짐",
+            "value": "off"
+          }
+        ],
+        "now": "2026-11-16 19:30",
+        "open_count": 0,
+        "params": {
+          "daily_calls": 150,
+          "daily_cost_usd": null,
+          "daily_dos": 20,
+          "daily_says": 3,
+          "idle_prep": true,
+          "interval_minutes": 10,
+          "mode": "off",
+          "pickup": true,
+          "replace_signals": false,
+          "theta_hold": 2.5,
+          "theta_say": 4.0,
+          "theta_urgent": 4.2,
+          "w_effect": 1.0,
+          "w_gap": 1.0,
+          "w_relevance": 1.0,
+          "w_urgency": 1.0
+        },
+        "prepared": null,
+        "replay": null,
+        "signals": {
+          "discord_presence": false,
+          "gateway": false,
+          "pc_label": "모름",
+          "presence": null,
+          "presence_note": "소유자가 봇과 같은 Discord 서버에 있어야 상태가 옵니다(DM만으로는 오지 않습니다).",
+          "presence_refused": false,
+          "presence_refused_text": null,
+          "zone_label": null
+        },
+        "thoughts": [],
+        "today": {
+          "calls": 0,
+          "capped": false,
+          "cost_usd": 0.0,
+          "ticks": 0
+        },
+        "user_state": {
+          "label": "모름",
+          "state": "unknown"
+        },
+        "view": "thinking"
+      },
+      "flash": null,
+      "page": "thinking",
+      "path": "/thinking",
+      "title": "생각"
+    },
+    "name": "thinking/empty",
+    "status": 200,
+    "url": "/thinking?fixture=empty"
   },
   {
     "data": {

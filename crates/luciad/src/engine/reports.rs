@@ -109,6 +109,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let open = store.open_followups()?;
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .progress(&open)
                 .finish_with(purpose, request, block, instructions)
         };

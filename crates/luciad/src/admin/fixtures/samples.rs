@@ -1642,3 +1642,661 @@ pub(super) fn skill_samples() -> Vec<lucia_store::Skill> {
         skill("sk-archived", S::Archived, false, false),
     ]
 }
+
+// ---------- 생각 화면(결정 0071) ----------
+
+/// 생각 화면의 모습: 기본(다시 계산 없음), 다시 계산을 넣은 것(상한에도 닿았다), 막 켠 빈 상황판(꺼짐).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ThinkingShape {
+    Plain,
+    Replay,
+    Empty,
+}
+
+/// 다시 계산 표본에 넣는 값(말하기 임계값만 낮춰 보류 둘이 말하기로 바뀐다). 질의 순서는 화면의 폼과 같다.
+pub(super) const THINKING_REPLAY_QUERY: &str =
+    "w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5";
+
+/// 생각 화면의 표본. 모두 지어낸 내용이다. 표지를 심는 상태(`full`·`alt`·`open`)이면 글 앞에 표지를 붙인다
+/// (배치 검사의 `stress`가 표지 붙은 글을 길게 늘인다).
+pub(super) fn thinking(s: &Snapshot, shape: ThinkingShape) -> crate::admin::thinking::ThinkingData {
+    use crate::admin::thinking::{ThinkingData, replay};
+    use crate::situation::UserState;
+    use crate::thinking::{self as th, Candidate, Evaluation, Mode, Params};
+    use lucia_store::{SituationItem, Thought};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let now = s.now;
+    let marked = s.profile.name.starts_with("qz-");
+    let t = |key: &str, text: &str| -> String {
+        if marked {
+            format!("{} {text}", q(key))
+        } else {
+            text.to_owned()
+        }
+    };
+    let ago = |m: i64| now - Duration::minutes(m);
+    // 기본 표본은 그림자 모드(운영 기본은 live다). live 모습은 다시 계산 표본이 보인다.
+    let mut params = Params {
+        daily_cost: Some(0.5),
+        mode: Mode::Shadow,
+        replace_signals: false,
+        ..Params::default()
+    };
+    if shape == ThinkingShape::Empty {
+        params.mode = Mode::Off;
+        params.daily_cost = None;
+        return ThinkingData {
+            tz: s.tz,
+            now,
+            params,
+            today: th::Day::default(),
+            state: UserState::Unknown,
+            open: Vec::new(),
+            closed: Vec::new(),
+            thoughts: Vec::new(),
+            replay: None,
+            prepared: None,
+            signals: Default::default(),
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    let item = |id: &str,
+                kind: &str,
+                summary: String,
+                source: &str,
+                tainted: bool,
+                status: &str,
+                updated: i64,
+                expires: Option<DateTime<Utc>>,
+                starts: Option<DateTime<Utc>>,
+                review: Option<DateTime<Utc>>,
+                score: Option<f64>| SituationItem {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        summary,
+        source_kind: source.to_owned(),
+        source_ref: None,
+        tainted,
+        links: Vec::new(),
+        status: status.to_owned(),
+        run_id: None,
+        created_at: ago(updated + 30),
+        updated_at: ago(updated),
+        expires_at: expires,
+        starts_at: starts,
+        ends_at: starts.map(|t| t + Duration::hours(1)),
+        review_at: review,
+        score,
+    };
+    let midnight = kst(17, 0, 0);
+    let mut open = vec![
+        item(
+            "sit-0a1b2c3d",
+            "user_state",
+            t("sit-state", "자리에 있음(앱이 앞에 있음)"),
+            "state",
+            false,
+            "open",
+            12,
+            None,
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-1a2b3c4d",
+            "schedule",
+            t("sit-sched-1", "21:00–22:00 스터디 모임(온라인)"),
+            "calendar",
+            false,
+            "open",
+            95,
+            Some(midnight),
+            Some(kst(16, 21, 0)),
+            None,
+            None,
+        ),
+        item(
+            "sit-1b2c3d4e",
+            "schedule",
+            t("sit-sched-2", "13:00–14:30 세미나 발표"),
+            "calendar",
+            false,
+            "open",
+            400,
+            Some(midnight),
+            Some(kst(16, 13, 0)),
+            None,
+            None,
+        ),
+        item(
+            "sit-2a3b4c5d",
+            "waiting",
+            t("sit-wait-1", "주문한 책 택배 도착 기다림(운송장 등록됨)"),
+            "conversation",
+            false,
+            "open",
+            180,
+            Some(now + Duration::days(5)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-2b3c4d5e",
+            "waiting",
+            t(
+                "sit-wait-2",
+                "학사팀(example.ac.kr) 수강 정정 문의 답장 기다림",
+            ),
+            "signal",
+            true,
+            "open",
+            260,
+            Some(now + Duration::days(6)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-3a4b5c6d",
+            "open_topic",
+            t("sit-topic-1", "다음 주 여행 숙소 두 곳 비교 중"),
+            "conversation",
+            false,
+            "open",
+            70,
+            Some(now + Duration::days(2)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-3c4d5e6f",
+            "open_topic",
+            t("sit-topic-3", "주말에 볼 영화를 고르자고 했다"),
+            "pickup",
+            false,
+            "open",
+            40,
+            Some(now + Duration::days(3)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-3d4e5f6a",
+            "open_topic",
+            t("sit-topic-4", "숙소 두 곳의 취소 규정을 미리 견줘 둠"),
+            "prep",
+            true,
+            "open",
+            300,
+            Some(now + Duration::days(2)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-3b4c5d6e",
+            "open_topic",
+            t("sit-topic-2", "웹 소식: 쓰는 라이브러리의 새 버전 발표"),
+            "signal",
+            true,
+            "open",
+            390,
+            Some(now + Duration::days(3)),
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-4a5b6c7d",
+            "concern",
+            t(
+                "sit-concern-1",
+                "과제 마감이 금요일인데 아직 시작했다는 말이 없다",
+            ),
+            "think",
+            false,
+            "open",
+            110,
+            Some(now + Duration::days(2)),
+            None,
+            Some(now + Duration::hours(1)),
+            Some(3.45),
+        ),
+        item(
+            "sit-4b5c6d7e",
+            "concern",
+            t("sit-concern-2", "운동을 사흘째 건너뛰었다"),
+            "run",
+            true,
+            "open",
+            270,
+            Some(now + Duration::days(1)),
+            None,
+            Some(now + Duration::hours(2)),
+            Some(2.25),
+        ),
+    ];
+    // 마음에 걸리는 것은 마감·다른 항목에 이어진다.
+    open[9].links = vec!["nudge:12".into(), "item:sit-1b2c3d4e".into()];
+    let mut closed = vec![
+        item(
+            "sit-5a6b7c8d",
+            "schedule",
+            t("sit-closed-1", "12:00 점심 약속"),
+            "calendar",
+            false,
+            "expired",
+            420,
+            Some(kst(16, 13, 0)),
+            Some(kst(16, 12, 0)),
+            None,
+            None,
+        ),
+        item(
+            "sit-5b6c7d8e",
+            "waiting",
+            t("sit-closed-2", "반품 접수 확인 메일"),
+            "signal",
+            true,
+            "resolved",
+            500,
+            None,
+            None,
+            None,
+            None,
+        ),
+        item(
+            "sit-5c7d8e9f",
+            "concern",
+            t("sit-closed-3", "발표 자료를 아직 안 고쳤다"),
+            "think",
+            false,
+            "resolved",
+            450,
+            Some(now + Duration::days(1)),
+            None,
+            Some(ago(300)),
+            Some(3.6),
+        ),
+    ];
+    closed[2].links = vec!["item:sit-1b2c3d4e".into()];
+
+    // 생각 하나: 후보·평가는 데몬의 결정 함수로 낸다(저장된 점수와 결정이 어긋나지 않게).
+    let eval = |scores: [u8; 4], rank: u32, action: &str, why: [(&str, &str); 4], key: &str| {
+        let mut n = 0;
+        let why = why.map(|(say, hold)| {
+            n += 1;
+            let mark = |side: &str, text: &str| {
+                if text.is_empty() {
+                    String::new()
+                } else {
+                    t(&format!("{key}-{side}-{n}"), text)
+                }
+            };
+            (mark("say", say), mark("hold", hold))
+        });
+        Evaluation {
+            scores,
+            why,
+            rank,
+            action: action.to_owned(),
+        }
+    };
+    #[allow(clippy::too_many_arguments)]
+    let thought = |id: i64,
+                   at: i64,
+                   reasons: &[&str],
+                   diff: String,
+                   state: UserState,
+                   cands: Vec<(Candidate, Option<Evaluation>, bool)>,
+                   bonus: f64,
+                   items: &[&str],
+                   label: Option<&str>| {
+        let list: Vec<Candidate> = cands.iter().map(|c| c.0.clone()).collect();
+        let evals: BTreeMap<usize, Evaluation> = cands
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.1.clone().map(|e| (i + 1, e)))
+            .collect();
+        let said: Vec<bool> = cands.iter().map(|c| c.2).collect();
+        let judged: Vec<Option<th::Judged<'_>>> = cands
+            .iter()
+            .map(|c| {
+                c.1.as_ref().map(|eval| th::Judged {
+                    eval,
+                    said_before: c.2,
+                })
+            })
+            .collect();
+        let d = if cands.is_empty() {
+            None
+        } else {
+            Some(th::decide(&params, &judged, bonus, state))
+        };
+        Thought {
+            id,
+            at: ago(at),
+            mode: "shadow".into(),
+            reasons: json!(reasons),
+            diff,
+            user_state: state.as_str().into(),
+            candidates: th::candidates_json(
+                &params,
+                &list,
+                &evals,
+                &said,
+                bonus,
+                d.as_ref().and_then(|d| d.top),
+            ),
+            decision: d.as_ref().map_or("silent", |d| d.decision).into(),
+            decision_reason: d
+                .as_ref()
+                .map_or_else(|| "떠오른 생각이 없다".to_owned(), |d| d.reason.clone()),
+            level: d.as_ref().and_then(|d| d.level).map(str::to_owned),
+            deliver: d.as_ref().and_then(|d| d.deliver).map(str::to_owned),
+            score: d.as_ref().and_then(|d| d.score),
+            bonus,
+            stimulus: json!(
+                d.as_ref()
+                    .and_then(|d| d.top)
+                    .map(|i| list[i].stimulus.clone())
+                    .unwrap_or_default()
+            ),
+            items: json!(items),
+            calls: if cands.is_empty() { 1 } else { 2 },
+            cost_usd: if cands.is_empty() { 0.0011 } else { 0.0034 },
+            label: label.map(str::to_owned),
+            labeled_at: label.map(|_| ago(at - 10)),
+            // 그림자에서 남긴 생각은 실제 전달이 없다.
+            delivery: None,
+            delivered_at: None,
+            delivery_note: None,
+        }
+    };
+    let cand = |key: &str, text: &str, stim: &[&str]| Candidate {
+        text: t(key, text),
+        stimulus: stim.iter().map(|x| (*x).to_owned()).collect(),
+    };
+    // 새것부터(저장소의 `recent_thoughts`와 같은 순서).
+    let thoughts = vec![
+        thought(
+            5,
+            10,
+            &["diff: 상황판에서 1개가 바뀌었다"],
+            t(
+                "think-5-diff",
+                "새로 · 오늘의 흐름 · 21:00–22:00 스터디 모임(온라인)",
+            ),
+            UserState::Available,
+            vec![
+                (
+                    cand(
+                        "think-5-a",
+                        "스터디 모임이 1시간 반 남았다. 준비할 자료가 있는지 물어볼까",
+                        &["sit-1a2b3c4d"],
+                    ),
+                    Some(eval(
+                        [4, 3, 4, 4],
+                        1,
+                        "say",
+                        [
+                            ("모임이 곧 시작한다", "아직 시간이 있다"),
+                            ("자료 준비 여부를 모른다", "이미 준비했을 수 있다"),
+                            ("빠뜨린 것을 챙길 수 있다", ""),
+                            ("오늘 일정이다", ""),
+                        ],
+                        "think-5-a",
+                    )),
+                    false,
+                ),
+                (
+                    cand(
+                        "think-5-b",
+                        "택배가 오늘 오는지 확인해 볼까",
+                        &["sit-2a3b4c5d"],
+                    ),
+                    Some(eval(
+                        [2, 2, 2, 3],
+                        2,
+                        "hold",
+                        [
+                            ("", "급하지 않다"),
+                            ("", "운송장으로 볼 수 있다"),
+                            ("", "효과가 작다"),
+                            ("기다리는 일이다", ""),
+                        ],
+                        "think-5-b",
+                    )),
+                    false,
+                ),
+            ],
+            0.3,
+            &["sit-1a2b3c4d"],
+            None,
+        ),
+        thought(
+            4,
+            110,
+            &["time: 시간 조건 1개", "diff: 상황판에서 2개가 바뀌었다"],
+            t(
+                "think-4-diff",
+                "바뀜 · 마음에 걸리는 것 · 과제 마감이 금요일인데 아직 시작했다는 말이 없다\n새로 · 기다리는 일 · 주문한 책 택배 도착 기다림(운송장 등록됨)",
+            ),
+            UserState::Busy,
+            vec![(
+                cand(
+                    "think-4-a",
+                    "과제 마감이 금요일이다. 오늘 시작했는지 물어볼까",
+                    &["sit-4a5b6c7d"],
+                ),
+                Some(eval(
+                    [3, 3, 3, 4],
+                    1,
+                    "say",
+                    [
+                        ("마감이 사흘 남았다", "아직 급하지 않다"),
+                        ("시작했는지 모른다", "말하지 않았을 뿐일 수 있다"),
+                        ("늦지 않게 챙길 수 있다", "잔소리로 들릴 수 있다"),
+                        ("지금 하는 공부다", ""),
+                    ],
+                    "think-4-a",
+                )),
+                false,
+            )],
+            0.2,
+            &["sit-4a5b6c7d", "sit-2a3b4c5d"],
+            Some("should_say"),
+        ),
+        thought(
+            3,
+            240,
+            &["state: 사용자 상태: 바쁨(일정 중) → 자리에 있음"],
+            String::new(),
+            UserState::Available,
+            vec![(
+                cand(
+                    "think-3-a",
+                    "운동을 사흘째 건너뛰었다고 말해 볼까",
+                    &["sit-4b5c6d7e"],
+                ),
+                Some(eval(
+                    [2, 2, 2, 3],
+                    1,
+                    "say",
+                    [
+                        ("", "급하지 않다"),
+                        ("", "본인도 안다"),
+                        ("다시 시작할 계기", "부담이 될 수 있다"),
+                        ("건강 이야기다", ""),
+                    ],
+                    "think-3-a",
+                )),
+                false,
+            )],
+            0.0,
+            &["sit-4b5c6d7e"],
+            Some("ok"),
+        ),
+        thought(
+            2,
+            380,
+            &["diff: 상황판에서 1개가 바뀌었다"],
+            t(
+                "think-2-diff",
+                "새로 · 열린 주제 · 웹 소식: 쓰는 라이브러리의 새 버전 발표",
+            ),
+            UserState::Available,
+            vec![
+                (
+                    cand(
+                        "think-2-a",
+                        "쓰는 라이브러리 새 버전이 나왔다. 바뀐 점을 알려 줄까",
+                        &["sit-3b4c5d6e"],
+                    ),
+                    Some(eval(
+                        [2, 3, 3, 4],
+                        1,
+                        "say",
+                        [
+                            ("", "오늘 안 봐도 된다"),
+                            ("아직 모를 수 있다", ""),
+                            ("업그레이드를 계획할 수 있다", ""),
+                            ("쓰는 도구다", ""),
+                        ],
+                        "think-2-a",
+                    )),
+                    false,
+                ),
+                (
+                    cand(
+                        "think-2-b",
+                        "세미나 발표가 어땠는지 물어볼까",
+                        &["sit-1b2c3d4e"],
+                    ),
+                    Some(eval(
+                        [1, 2, 2, 3],
+                        2,
+                        "hold",
+                        [
+                            ("", "이미 끝났다"),
+                            ("", ""),
+                            ("", ""),
+                            ("오늘 일정이었다", ""),
+                        ],
+                        "think-2-b",
+                    )),
+                    true,
+                ),
+                // 평가가 빠진 후보(모델이 답하지 않았다): 결정에 쓰지 않는다.
+                (
+                    cand(
+                        "think-2-c",
+                        "숙소 두 곳의 취소 규정을 견줘 줄까",
+                        &["sit-3a4b5c6d"],
+                    ),
+                    None,
+                    false,
+                ),
+            ],
+            0.45,
+            &["sit-3b4c5d6e"],
+            None,
+        ),
+        thought(
+            1,
+            520,
+            &["diff: 상황판에서 1개가 바뀌었다"],
+            t("think-1-diff", "끝남 · 기다리는 일 · 반품 접수 확인 메일"),
+            UserState::Unknown,
+            Vec::new(),
+            0.5,
+            &["sit-5b6c7d8e"],
+            None,
+        ),
+    ];
+
+    // 가장 새 생각은 live에서 실제로 보냈다(전달 상태가 있는 모습).
+    let mut thoughts = thoughts;
+    thoughts[0].mode = "live".into();
+    thoughts[0].delivery = Some("sent".into());
+    thoughts[0].delivered_at = Some(ago(8));
+    thoughts[0].delivery_note = Some(t("think-5-note", "스터디 자료를 챙겼는지 물었다"));
+    let replayed = (shape == ThinkingShape::Replay).then(|| {
+        let wanted: BTreeMap<String, String> = THINKING_REPLAY_QUERY
+            .split('&')
+            .filter_map(|kv| kv.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        let mut oldest_first = thoughts.clone();
+        oldest_first.reverse();
+        replay(&params, &params.with_overrides(&wanted), &oldest_first)
+    });
+    let today = if shape == ThinkingShape::Replay {
+        th::Day {
+            ticks: 61,
+            calls: 150,
+            cost_usd: 0.31,
+            alerted: true,
+        }
+    } else {
+        th::Day {
+            ticks: 42,
+            calls: 9,
+            cost_usd: 0.0142,
+            alerted: false,
+        }
+    };
+    // 다시 계산 표본은 live를 켠 모습이기도 하다(이벤트는 입력, 준비 끔).
+    if shape == ThinkingShape::Replay {
+        params.mode = Mode::Live;
+        params.replace_signals = true;
+        params.idle_prep = false;
+    }
+    ThinkingData {
+        tz: s.tz,
+        now,
+        params,
+        today,
+        state: UserState::Available,
+        open,
+        closed,
+        thoughts,
+        replay: replayed,
+        // 기본은 상태 받기를 켜고 받은 모습, 다시 계산 표본은 Discord가 거절한 모습(기기 신호 모름).
+        signals: if shape == ThinkingShape::Replay {
+            crate::admin::thinking::Signals {
+                discord_presence: true,
+                presence_refused: true,
+                gateway: true,
+                ..Default::default()
+            }
+        } else {
+            crate::admin::thinking::Signals {
+                discord_presence: true,
+                presence_refused: false,
+                owner_presence: Some(lucia_channel::discord::OwnerPresence {
+                    status: "online".into(),
+                    game: Some(t("think-presence-game", "퍼즐 게임")),
+                    at: ago(3),
+                }),
+                gateway: true,
+                pc: Some(true),
+                zone: Some(crate::situation::Zone::Home),
+            }
+        },
+        prepared: Some(th::Prepared {
+            date: "2026-11-16".into(),
+            text: t(
+                "think-prepared",
+                "스터디 모임 자료(3장 요약)가 공유 폴더에 올라와 있다.\n여행 숙소 두 곳 모두 이틀 전까지 무료 취소다.",
+            ),
+        }),
+    }
+}

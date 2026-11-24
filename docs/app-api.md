@@ -291,6 +291,7 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 | `capabilities.tool_timeout` | 불 | `hello.tools[].timeout`을 지키고 `invoke`에 `timeout`을 싣는다(7.1, 7.2) |
 | `capabilities.desk` | 불 | `desk` 프레임을 받는다(5.6) |
 | `capabilities.presence_away` | 불 | `presence`의 `away`를 받는다(5.6) |
+| `capabilities.activity` | 불 | `activity` 프레임을 받는다(5.6, 결정 0071) |
 | `capabilities.message_context` | 불 | `message.context`를 받는다(5.6) |
 | `capabilities.seen` | 불 | `seen`·`alert` 프레임을 주고받는다(5.5, 5.6, 11.1) |
 | `capabilities.shared_conversation` | 불 | 앱이 기기가 여럿이어도 한 대화다(결정 0067): 다른 앱에서 한 말이 `sent`(5.5)로 오고, `history`의 `scope: "app"`이 모든 앱 대화(6.2)다. 이 필드가 없으면 앱마다 따로 대화하는 예전 데몬이다. |
@@ -495,6 +496,23 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 - `away`는 울릴 곳을 가르는 데도 쓰인다. `away`가 되면 그 앱이 울려 놓고 보지 않은 알림이 바로 푸시를 받는 앱으로 넘어간다(11.1).
 - 다시 앞으로 오면 `foreground`를 보낸다. `away`에서 돌아올 때는 `foreground`나 `background`를 보낸다(`away`는 저절로 풀리지 않는다).
 - 새 연결은 늘 `foreground`로 시작한다. 다시 붙었는데 이미 뒤에 있거나 자리를 비웠으면 `welcome` 뒤에 지금 상태를 보낸다.
+
+**`activity`**: 사용자 활동 신호(결정 0071). Lucia가 먼저 말을 걸 때를 고르는 사용자 상태(자리에 있음·바쁨·이동 중·자는 시간)에 쓴다. 답 없음. 값이 틀리면 `bad_frame`. `capabilities.activity`가 있을 때만 보낸다.
+
+```json
+{"type": "activity", "pc": "active", "idle_seconds": 40}
+{"type": "activity", "zone": "moving"}
+```
+
+| 필드 | 값 | 뜻 |
+|---|---|---|
+| `pc` | `active` \| `idle` \| `off` | 이 컴퓨터를 쓰는 중인가. `active`이고 `idle_seconds`가 300초를 넘으면 쓰지 않는 것으로 본다 |
+| `idle_seconds` | 수(선택) | 마지막 키보드·마우스 입력 뒤 지난 초 |
+| `zone` | `home` \| `school` \| `work` \| `moving` \| `out` | 휴대폰이 아는 구역. `moving`이면 이동 중이다 |
+
+- 둘 가운데 하나 이상을 준다. **좌표는 보내지 않는다.** 데몬은 구역 이름만 받고, 모르는 필드는 버린다.
+- 데몬 메모리에만 둔다. PC 신호는 10분, 구역은 2시간 동안 믿는다. 그래서 바뀔 때와 함께 PC는 5분쯤마다 다시 보낸다.
+- 다시 뜬 데몬은 다음 신호까지 모른다.
 
 **`desk`**: 책상 상태. 사용자가 기기에서 "화면 보여 주기"나 "동행"(Lucia가 컴퓨터를 움직이기)을 켜고 끈 것을 알린다(결정 0066). 번호 없는 프레임이고 답은 없다. `capabilities.desk`가 있을 때만 보낸다.
 
@@ -1770,7 +1788,7 @@ Content-Type: application/json
  "capabilities": {"events": true, "max_event_chars": 1000}}
 ```
 
-- 받는 프레임은 `event`(5.6과 같은 규칙, 연결마다 한 시간 60개)와 `ping`뿐이다. 그 밖의 프레임은 `forbidden`이다.
+- 받는 프레임은 `event`(5.6과 같은 규칙, 연결마다 한 시간 60개), `activity`(5.6, 결정 0071: PC 활동 데몬·매크로패드가 보낸다, 답 `{"type":"activity_ok"}`), `ping`뿐이다. 그 밖의 프레임은 `forbidden`이다. `welcome.capabilities.activity`가 있을 때만 `activity`를 보낸다.
 - 번호 붙는 프레임, 카드, 메서드, HTTP API는 없다.
 - 이벤트 입구가 없는 데몬은 기기 연결을 `unsupported_role`로 거절한다.
 

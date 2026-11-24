@@ -596,6 +596,39 @@ async fn devices_send_events_only() {
         "기기의 글은 사람의 말로 들어가지 않는다"
     );
     assert!(!gw.online("cl-d"), "앱 대화로 붙지 않는다");
+
+    // 활동 신호(결정 0071): PC 사용과 구역만, 좌표 같은 다른 값은 버린다.
+    assert_eq!(welcome["capabilities"]["activity"], true);
+    assert_eq!(gw.activity_now(), (None, None));
+    say(
+        &mut ws,
+        json!({"type": "activity", "pc": "active", "idle_seconds": 30}),
+    )
+    .await;
+    assert_eq!(hear(&mut ws).await["type"], "activity_ok");
+    assert_eq!(gw.activity_now().0, Some(true));
+    say(
+        &mut ws,
+        json!({"type": "activity", "pc": "active", "idle_seconds": 900}),
+    )
+    .await;
+    assert_eq!(hear(&mut ws).await["type"], "activity_ok");
+    assert_eq!(
+        gw.activity_now().0,
+        Some(false),
+        "오래 손대지 않았으면 쓰지 않는 중"
+    );
+    say(
+        &mut ws,
+        json!({"type": "activity", "zone": "moving", "lat": 37.5, "lng": 127.0}),
+    )
+    .await;
+    assert_eq!(hear(&mut ws).await["type"], "activity_ok");
+    assert_eq!(gw.activity_now().1, Some(crate::situation::Zone::Moving));
+    say(&mut ws, json!({"type": "activity", "zone": "37.5,127.0"})).await;
+    assert_eq!(hear(&mut ws).await["code"], "bad_frame");
+    say(&mut ws, json!({"type": "activity"})).await;
+    assert_eq!(hear(&mut ws).await["code"], "bad_frame");
 }
 
 // ---------- 판 2(결정 0043) ----------

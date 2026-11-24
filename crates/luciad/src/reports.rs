@@ -160,6 +160,27 @@ pub fn weekly_stats(store: &Store, now: DateTime<Utc>, tz: Tz) -> String {
         out.push_str("- 막힘·만료 카드 없음\n");
     }
 
+    // 생각 틱(결정 0071): 그림자 모드면 실제로 보낸 것은 없다.
+    if let Some(line) = crate::thinking::weekly_line(store, since, tz) {
+        out.push_str("## 생각 틱\n");
+        let _ = writeln!(out, "- {}", e(&line));
+    }
+
+    // 대화에서 주운 떡밥(결정 0071 E): 관리 화면 "생각"에서 버릴 수 있다.
+    let picked: Vec<_> = store
+        .open_situation()
+        .unwrap_or_default()
+        .into_iter()
+        .chain(store.closed_situation(100).unwrap_or_default())
+        .filter(|i| i.source_kind == crate::situation::source::PICKUP && i.created_at >= since)
+        .collect();
+    if !picked.is_empty() {
+        out.push_str("## 대화에서 주운 것(버리려면 관리 화면 \"생각\")\n");
+        for i in picked.iter().take(15) {
+            let _ = writeln!(out, "- {} ({})", e(&i.summary), i.status);
+        }
+    }
+
     out.push_str("## 비용(API 환산)\n");
     let total = store.spend_between(since, now).ok();
     if let Some(t) = &total {

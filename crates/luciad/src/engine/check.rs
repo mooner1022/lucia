@@ -77,6 +77,23 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let items = self.check_items(now)?;
         let store = self.store();
         let mut added = 0;
+        // 이벤트는 입력(개선안 P1): 소식으로 보내지 않고 상황판에 올려 생각 틱이 말할지 정한다.
+        if crate::thinking::Params::load(&store).takes_signals() {
+            for item in items {
+                if crate::situation::from_event(
+                    &store,
+                    "점검",
+                    &item.key,
+                    &item.text,
+                    false,
+                    RENOTIFY_HOURS,
+                    now,
+                ) {
+                    added += 1;
+                }
+            }
+            return Ok(added);
+        }
         for item in items {
             if store.add_notice(
                 "periodic_check",

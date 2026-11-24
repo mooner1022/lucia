@@ -28,6 +28,7 @@ mod dev;
 mod discord_ctl;
 mod discord_tools;
 mod downloads;
+mod embed;
 mod engine;
 mod events;
 mod expressions;
@@ -60,11 +61,14 @@ mod security;
 mod segments;
 mod session;
 mod signals;
+mod situation;
 mod skills;
 mod sources;
 mod stickers;
 mod store_cli;
 mod tasks;
+mod thinking;
+mod thought_card;
 mod tools;
 mod toolsearch;
 mod totp;
@@ -132,7 +136,7 @@ enum Command {
     },
     /// 개발용: 아침 브리핑 한 번(바뀐 게 없으면 모델 없이 끝난다).
     Briefing(ConfigArg),
-    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, compact, periodic_check, retro, signals:sample, goal:<목표 ID>). 결과를 출력한다.
+    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, compact, periodic_check, retro, signals:sample, think, think:sample, pickup, pickup:sample, idle_prep, goal:<목표 ID>). 결과를 출력한다.
     Routine {
         #[command(flatten)]
         config: ConfigArg,
@@ -521,6 +525,110 @@ async fn async_main() -> anyhow::Result<()> {
                     }
                     println!("지금 {n}건");
                     println!("깨우기: {:?}", runtime.engine.wake_signals().await?);
+                }
+                // 생각 틱(결정 0071) 하나를 지금(간격을 무시한다). `think:sample`은 시험용 상황판 항목을 먼저 넣는다.
+                "think" | "think:sample" => {
+                    {
+                        let store = runtime.store.lock().expect("store lock");
+                        let now = chrono::Utc::now();
+                        if action == "think:sample" {
+                            let tz = cfg.tz().unwrap_or(chrono_tz::Asia::Seoul);
+                            let put = |kind: &str, summary: &str, source: &str, tainted: bool, starts: Option<chrono::DateTime<chrono::Utc>>| {
+                                let id = situation::new_id();
+                                let new = lucia_store::NewSituationItem {
+                                    id: &id,
+                                    kind,
+                                    summary,
+                                    source_kind: source,
+                                    tainted,
+                                    expires_at: situation::default_expiry(kind, now, tz),
+                                    starts_at: starts,
+                                    ends_at: starts.map(|t| t + chrono::Duration::hours(1)),
+                                    ..lucia_store::NewSituationItem::default()
+                                };
+                                store.put_situation(&new, now).map(|_| id)
+                            };
+                            put(
+                                "schedule",
+                                "팀 프로젝트 회의(발표 자료 공유 예정, 아직 자료 없음)",
+                                "conversation",
+                                false,
+                                Some(now + chrono::Duration::minutes(90)),
+                            )?;
+                            put(
+                                "waiting",
+                                "온라인으로 주문한 키보드 배송 기다림(어제 출고)",
+                                "conversation",
+                                false,
+                                None,
+                            )?;
+                            put(
+                                "open_topic",
+                                "📨 학과 사무실 — [안내] 기말 발표 순서가 바뀌었습니다 (소식 묶음으로 감)",
+                                "signal",
+                                true,
+                                None,
+                            )?;
+                        }
+                        let _ = store.delete_setting(thinking::keys::LAST_TICK);
+                    }
+                    let out = runtime.engine.think_tick().await?;
+                    println!("틱: {out:?}");
+                    let store = runtime.store.lock().expect("store lock");
+                    for t in store.recent_thoughts(1)? {
+                        println!("이유: {}", t.reasons);
+                        println!(
+                            "결정: {} ({}) 수준 {:?} 때 {:?} 점수 {:?}",
+                            t.decision, t.decision_reason, t.level, t.deliver, t.score
+                        );
+                        println!("후보: {}", serde_json::to_string_pretty(&t.candidates)?);
+                    }
+                    for i in store.open_situation()? {
+                        println!(
+                            "상황판: [{}] {} · {}{}",
+                            i.id,
+                            i.kind,
+                            i.summary,
+                            if i.tainted { " (외부 글)" } else { "" }
+                        );
+                    }
+                }
+                // 떡밥 줍기(결정 0071 E) 한 번. `pickup:sample`은 시험용 말을 먼저 넣는다.
+                "pickup" | "pickup:sample" => {
+                    if action == "pickup:sample" {
+                        let store = runtime.store.lock().expect("store lock");
+                        let at = chrono::Utc::now() - chrono::Duration::minutes(20);
+                        for text in [
+                            "노트북 배터리가 요즘 너무 빨리 닳네. 나중에 교체 비용 알아봐야지",
+                            "택배 언제 오지, 어제 출고됐다던데",
+                            "점심 맛있었다",
+                        ] {
+                            store.add_episode(&lucia_store::NewEpisode::user(
+                                "dev-sample",
+                                text,
+                                at,
+                            ))?;
+                        }
+                        let _ = store.delete_setting(thinking::keys::PICKUP_AT);
+                    }
+                    println!("주움: {}개", runtime.engine.pickup().await?);
+                    let store = runtime.store.lock().expect("store lock");
+                    for i in store
+                        .open_situation()?
+                        .iter()
+                        .filter(|i| i.source_kind == "pickup")
+                    {
+                        println!("상황판: [{}] {} · {}", i.id, i.kind, i.summary);
+                    }
+                }
+                // 유휴 시간 준비(결정 0071 F)를 지금(때를 보지 않는다). 결과는 아침 브리핑의 "준비해 둔 것".
+                "idle_prep" => {
+                    println!("했음: {}", runtime.engine.idle_prep().await?);
+                    let store = runtime.store.lock().expect("store lock");
+                    match thinking::prepared(&store, chrono::Utc::now()) {
+                        Some(p) => println!("준비해 둔 것:\n{}", p.text),
+                        None => println!("준비해 둔 것 없음"),
+                    }
                 }
                 worker::actions::PERIODIC_CHECK => {
                     let n = runtime.engine.periodic_check()?;

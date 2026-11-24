@@ -29,6 +29,7 @@ mod schedules;
 mod sessions;
 mod signals;
 mod site_grants;
+mod situation;
 mod skills;
 mod sources;
 mod tasks;
@@ -82,6 +83,9 @@ pub use attention::{MAX_OPEN_NUDGES, NoticeRule, Nudge};
 pub use calendar::CalendarEdit;
 pub use goals::{Goal, GoalChild, GoalLog, GoalStatus, MAX_OPEN_GOALS, NewGoal};
 pub use signals::{NewSignal, Signal, verdict as signal_verdict};
+pub use situation::{
+    NewSituationItem, NewThought, SituationChange, SituationEdit, SituationItem, Thought,
+};
 pub use sources::{NewSourceChange, SourceChange, SourceState};
 pub use tasks::{NewTask, Task, TaskEvent};
 pub use watches::{
@@ -122,6 +126,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0029_kept_files.sql"),
     include_str!("../migrations/0030_desk_api.sql"),
     include_str!("../migrations/0031_repl_programs.sql"),
+    include_str!("../migrations/0032_situation.sql"),
+    include_str!("../migrations/0033_thought_delivery.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]

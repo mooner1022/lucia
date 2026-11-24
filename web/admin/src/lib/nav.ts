@@ -25,6 +25,7 @@ export const NAV: { title: string; pages: NavPage[] }[] = [
     pages: [
       { key: 'memory', path: '/memory', label: '기억', icon: 'memory' },
       { key: 'skills', path: '/skills', label: '스킬', icon: 'spark' },
+      { key: 'thinking', path: '/thinking', label: '생각', icon: 'bulb' },
       { key: 'character', path: '/character', label: '캐릭터', icon: 'chat' },
       { key: 'expressions', path: '/expressions', label: '이모지·스티커', icon: 'smile' },
     ],

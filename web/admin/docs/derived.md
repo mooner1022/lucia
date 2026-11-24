@@ -448,3 +448,92 @@
 
 - 시각은 `started_at`을 화면이 `Time`으로 적는다.
 - 켜기·끄기는 `POST /code-mode`(`enabled=on|off`, 처음 켤 때 `confirm=1`)다.
+
+## 16. 생각 (새 화면, 결정 0071)
+
+예전 화면 코드에 없던 화면이라 "바꾼 호출" 칸이 없다(13장의 집계에도 넣지 않았다). 값은 `admin/thinking.rs`의 `extra`가 싣는다(스냅숏에는 넣지 않는다). 화면은 `src/pages/Thinking.svelte`, 타입은 `ExtraThinkingThinking`이다.
+
+### 화면 전체
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.mode`, `.mode_label` | `"shadow" \| "live" \| "off"`와 그 이름. 그림자면 "실제로 보내지 않고 기록만 한다", live면 `live_note`를 경고로, 꺼짐이면 켜는 곳을 알린다 |
+| `extra.modes[]` | `{ value, label }[]`, 그림자·live·꺼짐 순. 값 설정의 모드 고르기 선택지 |
+| `extra.live_note` | `string`. live를 고르기 전에 읽을 안내(그림자 기간의 라벨로 값을 정한 뒤 켠다). 모드 고르기의 도움말과 live일 때의 경고 |
+| `extra.params` | 지금 값: `mode`, `interval_minutes`, `w_urgency`·`w_gap`·`w_effect`·`w_relevance`, `theta_say`·`theta_urgent`·`theta_hold`, `daily_calls`, `daily_cost_usd`(`number \| null`, 비면 끔), `replace_signals`·`pickup`·`idle_prep`(`boolean`), `daily_says`·`daily_dos`. 값 설정 폼의 값이고 다시 계산 폼의 기본값이다 |
+| `extra.limits` | `{ interval_minutes, weight, theta, daily_calls, daily_cost_usd, daily_says, daily_dos }`, 저마다 `[min, max]`. 저장 검사(`save_settings`)와 같은 상수라 입력의 `min`·`max`에 그대로 쓴다 |
+| `extra.criteria[]` | `{ key, label }[]`. 기준 넷(`urgency` 긴급성, `gap` 정보 격차, `effect` 예상 효과, `relevance` 관련성). 가중치 입력의 이름은 `w_<key>`로 고정이고 라벨만 여기서 찾는다 |
+| `extra.labels[]` | `{ value, label }[]`. 라벨 단추 셋(`should_say` 말했어야 했다, `should_not` 안 했어야 했다, `ok` 괜찮다) |
+| `extra.today` | `{ ticks, calls, cost_usd, capped }`. 오늘의 틱 수(모델을 부르지 않은 틱도 센다), 모델 호출 수, 비용, 상한에 닿았나 |
+| `extra.user_state` | `{ state, label }`. 지금 사용자 상태("자리에 있음", "바쁨(일정 중)", "이동 중", "자는 시간", "모름". 이름은 `UserState::label()`) |
+| `extra.signals` | 사용자 상태의 신호원(결정 0071 C). 아래 표 |
+| `extra.prepared` | `{ date, text } \| null`. 유휴 시간 준비의 결과(다음 아침 브리핑이 보낸 뒤 지운다). `text`는 줄마다 문단이다 |
+| `extra.now` | `string`. 데몬 시간대의 지금("YYYY-MM-DD HH:MM") |
+
+시각 칸(`updated`, `expires`, `starts`, `review`, `at`, `delivered_at`)은 데몬 시간대로 적은 글("MM-DD HH:MM")이라 `Time`을 쓰지 않고 그대로 적는다.
+
+### 사용자 상태의 신호원 `extra.signals`
+
+`admin/thinking.rs`의 `extra()`는 순수 함수다. 저장소 밖의 값(Discord, 접속 API)은 처리기 `page`가 `ThinkingData.signals`에 채우고, 시험 데이터는 표본이 채운다.
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `discord_presence` | `boolean`. 소유자의 Discord 상태 받기를 켰나(설정 `user_state.discord_presence`가 `"on"`). 값 설정 폼의 체크 칸 `discord_presence`의 값 |
+| `presence_refused`, `presence_refused_text` | Discord가 상태 intent를 거절했나와 그 안내(개발자 포털에서 Presence Intent를 켜야 한다, 거절되지 않았으면 `null`) |
+| `presence` | `{ status, status_label, game, at } \| null`. 마지막으로 받은 소유자의 상태. `status_label`은 "온라인", "자리 비움", "방해 금지", "오프라인". `game`은 `string \| null` |
+| `presence_note` | `string`. 봇과 같은 서버에 있어야 상태가 온다는 안내 |
+| `gateway` | `boolean`. 접속 API에 닿는가. 거짓이면 아래 두 칸을 적지 않는다 |
+| `pc_label`, `zone_label` | 앱이 알린 지금 신호: "PC 사용 중"·"PC 쓰지 않음"·"모름", 구역 이름("집", "학교", "일터", "이동 중", "밖", 모르면 `null`) |
+
+### 상황판 항목 `extra.kinds[i].items[j]`, `extra.closed[j]`
+
+`kinds[]`는 `{ kind, label, items }[]`, 사용자 상태·오늘의 흐름·기다리는 일·열린 주제·마음에 걸리는 것 순이다. `open_count`는 열린 항목 수, `closed`는 최근 닫힌 20개다.
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id` | `"sit-…"`. 화면은 이 값을 줄의 `id`로 써 생각 로그의 "관련 항목"이 건너뛸 수 있게 한다 |
+| `summary`, `kind_label`, `status_label` | 그대로 적는 글. `status_label`은 "열림", "끝남", "만료" |
+| `source_label` | 출처 이름: "대화", "사람 없는 실행", "캘린더", "메일·신호", "생각 틱", "데몬(사용자 상태)", "대화에서 주움", "준비·하기", 모르면 "기타" |
+| `tainted` | `boolean`. 외부 글에서 온 항목("외부 글" 배지) |
+| `links` | `string[]`. `goal:ID`, `nudge:ID`, `item:ID` 꼴의 잇기 |
+| `starts`, `expires`, `review`, `updated` | 시작(일정), 만료, 다시 볼 때(`concern`), 고친 때. 앞의 셋은 `null`이면 적지 않는다 |
+| `score` | `number \| null`. 보류로 남긴 `concern`의 점수 |
+| `thoughts` | `number[]`. 이 항목을 계기로 한 생각의 ID(보이는 생각 로그 안에서만). `#thought-{id}`로 잇는다 |
+| `closable` | `boolean`. 열려 있고 사용자 상태가 아니면 참. [닫기](`POST /situation/{id}/resolve`) |
+| `discardable` | `boolean`. 열려 있고 출처가 대화에서 주운 떡밥(`pickup`)이면 참. [버리기](`POST /situation/{id}/discard`): 닫고 같은 글을 90일 동안 다시 줍지 않는다 |
+
+### 생각 `extra.thoughts[i]`(새것부터 50개)
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id`, `at` | 줄의 `id`는 `thought-{id}`(라벨을 달면 데몬이 `/thinking#thought-{id}`로 돌려보낸다) |
+| `reason_texts` | `string[]`. 발동 이유에서 종류 이름(`diff:`·`time:`·`state:`)을 뗀 글. 원문은 `reasons` |
+| `diff` | `string`. 상황판 변화 요약, 줄마다 하나(비어 있을 수 있다) |
+| `user_state_label` | 그 틱의 사용자 상태 이름 |
+| `decision`, `decision_label`, `decision_tone` | `say`·`do`·`hold`·`silent`와 "말하기"·"하기"·"보류"·"침묵", 결(`ok`·`warn`·`muted`) |
+| `decision_reason` | 결정 까닭("점수 3.45 < 말하기 3.50, ≥ 보류 2.50" …) |
+| `level_label`, `deliver_label` | `string \| null`. 말하기·하기의 전달 수준("급함", "보통", "낮음")과 때("지금 보냄", "자리에 올 때 보냄", "다음 브리핑에 넣음"). 그림자에서는 "보냈을" 수준·때다 |
+| `delivery`, `delivery_label` | 실제 전달(`live`) 상태와 이름: `pending` 보낼 차례를 기다림, `sending` 보내는 중, `briefing` 다음 브리핑에 넣음, `sent` 보냄, `quiet` 확인해 보니 말하지 않음, `briefed` 브리핑에 넣었음, `dropped` 버림, `failed` 실패, `running` 하는 중, `done` 해 둠, `null`이면 "그림자(보내지 않음)" |
+| `delivered_at`, `delivery_note` | `string \| null`. 보낸 때와 덧붙인 말 |
+| `score`, `bonus` | 1위 후보의 점수(`number \| null`)와 그 안의 경과 가산 |
+| `items` | `string[]`. 관련 상황판 항목 ID. 화면에 그린 항목만 링크한다 |
+| `calls`, `cost_usd` | 이 틱의 모델 호출 수와 비용 |
+| `mode` | 그 틱의 모드(`modes[]`에서 이름을 찾는다) |
+| `label`, `label_text` | 단 라벨과 그 이름(`null`이면 없음). 라벨 단추는 `POST /thinking/{id}/label`(`label`, 빈 값이면 떼기) |
+| `candidates[]` | `{ text, stimulus[], said_before, score, rank, action, action_label, evaluated, scores[] }`. `evaluated`가 거짓이면 평가가 빠진 후보라 `score`·`rank`·`action*`이 `null`이다. `scores[]`는 기준마다 `{ key, label, score, say, hold }`(말할 이유·말하지 않을 이유) |
+
+### 다시 계산 `extra.replay`
+
+`GET /thinking`의 질의에 `w_*`·`theta_*`가 하나라도 있으면 실린다(없으면 `null`). 저장된 점수로 지난 30일의 결정을 다시 낸다(모델을 부르지 않는다).
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `params` | 넣어 본 값(모양은 `extra.params`). 다시 계산 폼은 이 값을 다시 보인다 |
+| `total`, `changed`, `labeled` | 다시 낸 결정 수, 달라진 수, 라벨이 달린 수 |
+| `disagree_before`, `disagree_after` | 라벨과 어긋나는 결정 수(지금 값 → 넣은 값) |
+| `rows[]` | 달라진 결정(새것부터 50개): `{ id, at, text, before, before_label, after, after_label, score_before, score_after, label_text }` |
+
+### 쓰기
+
+- 값 저장: `POST /thinking/settings`(`csrf`, `mode`, `interval_minutes`, `w_*`, `theta_*`, `daily_calls`, `daily_cost_usd`(비우면 끔), `daily_says`, `daily_dos`, 체크 칸 `discord_presence`·`replace_signals`·`pickup`·`idle_prep`(켜면 값이 오고, 끄면 칸이 오지 않는다)). Discord 상태 받기를 바꾸면 데몬이 Discord에 다시 붙고, 그러지 못하면 경고 안내에 까닭을 덧붙인다.
+- 라벨: `POST /thinking/{id}/label`. 닫기: `POST /situation/{id}/resolve`. 버리기: `POST /situation/{id}/discard`.

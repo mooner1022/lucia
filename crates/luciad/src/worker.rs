@@ -199,6 +199,11 @@ pub async fn run_worker<R, C, S, F>(
     engine.rearm_goals();
     // 재시작 복구(결정 0050): 남은 실행을 끝내고, 끊긴 일을 알리고, 기다리던 메시지와 끊긴 정기 작업을 먼저 한다.
     let recovered = engine.recover().await;
+    // live의 말하기·하기가 끊겼으면 닫는다(결정 0071).
+    let cut = engine.recover_thoughts();
+    if cut > 0 {
+        tracing::warn!(cut, "다시 떠서 끊긴 생각 전달을 닫았다");
+    }
     let mut retry_routine = recovered.routine.is_some();
     // 복구가 도는 동안 도착한 메시지는 받은 편지함과 큐 양쪽에 있다: 복구로 처리한 것은 큐에서 왔을 때 넘긴다.
     let mut recovered_keys: std::collections::HashSet<String> = recovered
@@ -333,11 +338,25 @@ pub async fn run_worker<R, C, S, F>(
                 engine.record_event(&ev);
                 Ok(())
             }
-            // 신호 분류가 끝났거나 감시가 새 변화를 남겼다(뒤의 루틴·분류 잇기는 아래에서).
-            Next::Signals => wake_signals(&engine).await,
+            // 신호 분류가 끝났거나 감시가 새 변화를 남겼거나 생각 틱이 끝났다(뒤의 루틴·분류 잇기는 아래에서).
+            Next::Signals => {
+                let done = wake_signals(&engine).await;
+                // 생각 틱이 신호를 맡았으면 곧 틱한다(간격을 비워 두었다).
+                spawn_think(&engine, &signal_tx);
+                deliver_thoughts(&engine).await;
+                done
+            }
             // 조용할 때: 일정 기반 방해 금지 구간을 읽고, 마감 독촉을 올리고, 미뤄 둔 "지금" 신호(방해 금지 끝)를 넘긴다.
             Next::Idle => {
                 engine.refresh_busy().await;
+                // 생각 틱과 떡밥 줍기(결정 0071): 때가 됐으면 큐 밖에서 한 번.
+                spawn_think(&engine, &signal_tx);
+                spawn_pickup(&engine);
+                // 유휴 시간 준비(밤에 하루 한 번)와 live의 말하기·하기 전달(큐 안).
+                if let Err(err) = engine.idle_prep_if_due().await {
+                    tracing::warn!(%err, "유휴 시간 준비 실패");
+                }
+                deliver_thoughts(&engine).await;
                 if let Err(err) = engine.escalate_nudges().await {
                     tracing::warn!(%err, "마감 독촉 실패");
                 }
@@ -406,6 +425,74 @@ where
             Err(err) => tracing::warn!(%err, "신호 분류 실패"),
         }
     });
+}
+
+/// 생각 틱을 큐 밖에서 돌린다(한 번에 하나, 결정 0071). 모드가 꺼졌거나 간격이 안 됐으면 아무것도 하지 않는다.
+fn spawn_think<R, C>(engine: &Arc<Engine<R, C>>, done: &mpsc::UnboundedSender<()>)
+where
+    R: AgentRunner + 'static,
+    C: ChannelAdapter + 'static,
+{
+    if !engine.begin_think() {
+        return;
+    }
+    let engine = engine.clone();
+    let done = done.clone();
+    tokio::spawn(async move {
+        let round = std::panic::AssertUnwindSafe(engine.think_tick());
+        let result = futures_util::FutureExt::catch_unwind(round).await;
+        engine.end_think();
+        match result {
+            Ok(Ok(outcome)) => {
+                // 생각을 남겼으면 큐로 알린다(live의 말하기·하기를 바로 전달한다).
+                if matches!(
+                    outcome,
+                    crate::engine::thinking::ThinkOutcome::Thought { .. }
+                ) {
+                    let _ = done.send(());
+                }
+                if !matches!(
+                    outcome,
+                    crate::engine::thinking::ThinkOutcome::Quiet
+                        | crate::engine::thinking::ThinkOutcome::Off
+                ) {
+                    tracing::info!(?outcome, "생각 틱");
+                }
+            }
+            Ok(Err(err)) => tracing::warn!(%err, "생각 틱 실패"),
+            Err(_) => tracing::error!("생각 틱 중 패닉"),
+        }
+    });
+}
+
+/// 떡밥 줍기를 큐 밖에서 돌린다(한 번에 하나, 결정 0071 E).
+fn spawn_pickup<R, C>(engine: &Arc<Engine<R, C>>)
+where
+    R: AgentRunner + 'static,
+    C: ChannelAdapter + 'static,
+{
+    if !engine.begin_pickup() {
+        return;
+    }
+    let engine = engine.clone();
+    tokio::spawn(async move {
+        let result = engine.pickup().await;
+        engine.end_pickup();
+        match result {
+            Ok(n) if n > 0 => tracing::info!(n, "대화에서 떡밥을 주웠다"),
+            Ok(_) => {}
+            Err(err) => tracing::warn!(%err, "떡밥 줍기 실패"),
+        }
+    });
+}
+
+/// live의 말하기·하기 하나(큐 안).
+async fn deliver_thoughts<R: AgentRunner, C: ChannelAdapter>(engine: &Engine<R, C>) {
+    match engine.deliver_thoughts().await {
+        Ok(crate::engine::continuity::Delivered::Nothing) => {}
+        Ok(outcome) => tracing::info!(?outcome, "생각 전달"),
+        Err(err) => tracing::warn!(%err, "생각 전달 실패"),
+    }
 }
 
 /// 신호 3단계(큐 안).
@@ -770,6 +857,15 @@ mod tests {
             )),
             clock,
         ));
+        // 이 시험은 작업 큐 안의 실행만 센다: 큐 밖에서 도는 떡밥 줍기·생각 틱(결정 0071)은 끈다.
+        {
+            let s = store.lock().unwrap();
+            let at = Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap();
+            s.set_setting(crate::thinking::keys::PICKUP, "off", at)
+                .unwrap();
+            s.set_setting(crate::thinking::keys::MODE, "off", at)
+                .unwrap();
+        }
         // 브리핑이 모델을 부르도록 사용자 말을 하나 남겨 둔다.
         store
             .lock()
@@ -858,6 +954,12 @@ mod tests {
             .lock()
             .unwrap()
             .commit_source_check(lucia_precheck::google::GMAIL_SOURCE, Some("h1"), &[], now)
+            .unwrap();
+        // 이 시험은 신호 흐름만 본다: 생각 틱(결정 0071)은 끈다.
+        store
+            .lock()
+            .unwrap()
+            .set_setting(crate::thinking::keys::MODE, "off", now)
             .unwrap();
         let runner = FakeRunner::default();
         runner.then(FakeRunner::reply("1 now 내일 마감 공지"));

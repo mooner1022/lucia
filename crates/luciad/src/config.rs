@@ -44,6 +44,9 @@ pub struct Config {
     pub public: PublicConfig,
     #[serde(default)]
     pub code_mode: CodeModeConfig,
+    /// 임베딩 서버(결정 0071): 생각 틱의 기억 꺼내기. 비우면 낱말 겹침으로 찾는다.
+    #[serde(default)]
+    pub embedding: EmbeddingConfig,
     /// 읽어 온 설정 파일의 경로(`load`가 채운다. 관리 화면의 초기 설정이 보여 준다). 파일에 적는 값이 아니다.
     #[serde(skip)]
     pub source: Option<PathBuf>,
@@ -58,6 +61,28 @@ pub struct CodeModeConfig {
     /// 비우면 관리 화면의 선택을 따른다.
     #[serde(default)]
     pub enabled: Option<bool>,
+}
+
+/// 임베딩 서버(결정 0071). OpenAI 호환 `POST {url}/v1/embeddings`(llama.cpp `llama-server --embeddings` 등).
+/// 비우거나 응답이 없으면 낱말 겹침 검색으로 돌아간다(모델 없이도 돈다).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmbeddingConfig {
+    /// 예: `http://127.0.0.1:8080`. 집 안(루프백·사설) 주소만 받는다(기억 글이 나간다).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// 요청에 싣는 모델 이름(서버가 하나만 들고 있으면 무엇이든 된다).
+    #[serde(default)]
+    pub model: Option<String>,
+    /// 질의·문서 앞에 붙이는 말. EmbeddingGemma는 기본값(`task: search result | query: `,
+    /// `title: none | text: `)을 쓴다. 다른 모델이면 빈 글로 둔다.
+    #[serde(default)]
+    pub query_prefix: Option<String>,
+    #[serde(default)]
+    pub document_prefix: Option<String>,
+    /// 요청 한도(밀리초, 기본 3000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
 }
 
 /// 외부 노출(결정 0043): 리버스 프록시(TLS를 맡는다) 뒤의 공개 주소. 비우면 예전처럼 집 LAN·VPN에서만 열린다.

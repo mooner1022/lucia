@@ -204,6 +204,13 @@
         "tab_label": "이모지·스티커"
       },
       {
+        "key": "thinking",
+        "label": "생각",
+        "nav_label": "생각",
+        "path": "/thinking",
+        "tab_label": "생각"
+      },
+      {
         "key": "connections",
         "label": "연결",
         "nav_label": "연결",

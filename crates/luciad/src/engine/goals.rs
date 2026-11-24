@@ -104,6 +104,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let block = rules::review_block(&store, &g, now, tz);
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::delegation::context_block(&store, now))
                 .progress(&open)
                 .finish_with(

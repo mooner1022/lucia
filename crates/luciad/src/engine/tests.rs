@@ -62,6 +62,13 @@ fn world_on(
     cfg: EngineConfig,
     files: Option<Arc<crate::files::FileStore>>,
 ) -> World {
+    // 운영 기본은 live(결정 0071)지만, 이 시험들은 예전 흐름(신호 3단계, 소식 묶음)을 본다. 생각 틱의 live 시험은
+    // 모드를 스스로 정한다.
+    store
+        .lock()
+        .unwrap()
+        .set_setting(crate::thinking::keys::MODE, "shadow", at)
+        .unwrap();
     let runner = FakeRunner::default();
     let (tx, rx) = mpsc::channel(8);
     let (adapter, channel) = MemoryChannel::new(2000, tx);
@@ -5533,4 +5540,956 @@ async fn code_mode_sessions_continue_only_while_code_mode_is_on() {
     assert!(!r4.code_mode && !r4.grants().allows("repl"));
     assert!(!r4.prompt.contains("이 세션은 Code mode다"));
     assert_eq!(notes(&w), vec![CLOSED_NOTICE.to_owned()]);
+}
+
+// ---------- 상황판과 생각 틱(결정 0071) ----------
+
+fn put_item(w: &World, kind: &str, summary: &str, source: &str, tainted: bool) -> String {
+    let id = crate::situation::new_id();
+    let now = w.clock.now();
+    w.store
+        .lock()
+        .unwrap()
+        .put_situation(
+            &lucia_store::NewSituationItem {
+                id: &id,
+                kind,
+                summary,
+                source_kind: source,
+                tainted,
+                expires_at: Some(now + chrono::Duration::days(3)),
+                ..lucia_store::NewSituationItem::default()
+            },
+            now,
+        )
+        .unwrap();
+    id
+}
+
+fn generate(thoughts: &[(&str, &[&str])]) -> AgentResponse {
+    let list: Vec<serde_json::Value> = thoughts
+        .iter()
+        .map(|(t, s)| serde_json::json!({"text": t, "stimulus": s}))
+        .collect();
+    FakeRunner::reply(&serde_json::json!({ "thoughts": list }).to_string())
+}
+
+fn evaluate(rows: &[([u8; 4], u32, &str)]) -> AgentResponse {
+    let list: Vec<serde_json::Value> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (s, rank, action))| {
+            let c = |n: u8| serde_json::json!({"say": "말할 이유", "hold": "말하지 않을 이유", "score": n});
+            serde_json::json!({
+                "id": i + 1,
+                "urgency": c(s[0]),
+                "gap": c(s[1]),
+                "effect": c(s[2]),
+                "relevance": c(s[3]),
+                "rank": rank,
+                "action": action,
+            })
+        })
+        .collect();
+    FakeRunner::reply(&serde_json::json!({ "evaluations": list }).to_string())
+}
+
+async fn tick(w: &World) -> crate::engine::thinking::ThinkOutcome {
+    assert!(w.engine.begin_think(), "틱할 때여야 한다");
+    let out = w.engine.think_tick().await.unwrap();
+    w.engine.end_think();
+    out
+}
+
+/// 시나리오 1·8: 변화 없는 틱은 모델 0번. 틱 간격 안에서는 다시 돌지 않는다. 그림자에서 보낸 것 0건.
+#[tokio::test]
+async fn quiet_tick_calls_no_model_and_respects_the_interval() {
+    use crate::engine::thinking::ThinkOutcome;
+    let w = world(kst(24, 9, 0));
+    assert_eq!(tick(&w).await, ThinkOutcome::Quiet);
+    assert_eq!(w.runner.calls(), 0);
+    assert!(!w.engine.begin_think(), "10분 안에는 다시 돌지 않는다");
+    w.clock.set(kst(24, 9, 10));
+    assert_eq!(tick(&w).await, ThinkOutcome::Quiet);
+    assert_eq!(w.runner.calls(), 0);
+    // 사용자 상태 항목만 생겼다(diff로 치지 않는다).
+    let open = w.store.lock().unwrap().open_situation().unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].kind, "user_state");
+    // 끄면 돌지 않는다.
+    w.store
+        .lock()
+        .unwrap()
+        .set_setting(crate::thinking::keys::MODE, "off", kst(24, 9, 10))
+        .unwrap();
+    w.clock.set(kst(24, 9, 30));
+    assert!(!w.engine.begin_think());
+    assert!(sent_bodies(&w).is_empty());
+}
+
+/// 시나리오 2·8·10: 메일 세 통은 상황판 항목 셋이 되고, 틱 한 번의 판단으로 묶인다. 틱의 모델은 새 세션·보고만·
+/// 외부 데이터 입력이다. 그림자라 말하기로 정해도 보낸 것이 없다.
+#[tokio::test]
+async fn three_mails_become_one_judgment_in_shadow() {
+    let w = world(kst(24, 10, 0));
+    let ids: Vec<i64> = {
+        let store = w.store.lock().unwrap();
+        ["과제 마감 변경", "세미나 장소 변경", "동아리 회비 안내"]
+            .iter()
+            .enumerate()
+            .map(|(i, subject)| {
+                store
+                    .add_signal(
+                        &lucia_store::NewSignal {
+                            source: lucia_precheck::google::GMAIL_SOURCE.into(),
+                            key: format!("msg:{i}"),
+                            summary: format!("새 메일: 학과 <office@example.ac.kr> — {subject}"),
+                            payload: serde_json::json!({}),
+                            interest: None,
+                            verdict: None,
+                        },
+                        kst(24, 9, 58),
+                    )
+                    .unwrap()
+                    .unwrap()
+            })
+            .collect()
+    };
+    assert!(w.engine.begin_classify());
+    w.runner.then(FakeRunner::reply(&format!(
+        "{} digest 마감\n{} digest 장소\n{} digest 회비",
+        ids[0], ids[1], ids[2]
+    )));
+    w.engine.classify_signals().await.unwrap();
+    w.engine.end_classify();
+    let items: Vec<lucia_store::SituationItem> = w
+        .store
+        .lock()
+        .unwrap()
+        .open_situation()
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.kind == "open_topic")
+        .collect();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|i| i.tainted && i.source_kind == "signal"));
+    let first = items
+        .iter()
+        .find(|i| i.summary.contains("과제 마감"))
+        .unwrap()
+        .id
+        .clone();
+
+    let before = w.runner.calls();
+    w.runner.then(generate(&[
+        ("과제 마감이 바뀌었으니 오늘 알려야 한다", &[first.as_str()]),
+        ("회비 안내는 급하지 않다", &[]),
+    ]));
+    w.runner.then(evaluate(&[
+        ([4, 4, 4, 4], 1, "say"),
+        ([1, 2, 1, 2], 2, "hold"),
+    ]));
+    let out = tick(&w).await;
+    assert!(
+        matches!(&out, crate::engine::thinking::ThinkOutcome::Thought { decision, .. } if decision == "say"),
+        "{out:?}"
+    );
+    assert_eq!(
+        w.runner.calls() - before,
+        2,
+        "생각 만들기 한 번, 평가 한 번"
+    );
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        for r in &reqs[reqs.len() - 2..] {
+            assert_eq!(r.profile, RunProfile::ReportOnly);
+            assert_eq!(r.model, "classify-model");
+            assert!(matches!(r.session, SessionStart::New(_)));
+            assert!(r.prompt.contains("<external_data"));
+            assert!(r.prompt.contains("(외부 글에서)"));
+        }
+        assert!(
+            reqs.last()
+                .unwrap()
+                .prompt
+                .contains("1. 과제 마감이 바뀌었으니")
+        );
+    }
+    let thoughts = w.store.lock().unwrap().recent_thoughts(5).unwrap();
+    assert_eq!(thoughts.len(), 1);
+    let t = &thoughts[0];
+    assert_eq!(t.mode, "shadow");
+    assert_eq!(t.decision, "say");
+    assert_eq!(t.deliver.as_deref(), Some("now"));
+    assert_eq!(t.calls, 2);
+    assert!(t.reasons[0].as_str().unwrap().contains("상황판에서 3개"));
+    assert!(
+        t.items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == &serde_json::json!(first))
+    );
+    assert!(sent_bodies(&w).is_empty(), "그림자에서는 보내지 않는다");
+    // 다음 틱: 바뀐 것이 없으면 모델 0번.
+    w.clock.set(kst(24, 10, 10));
+    let before = w.runner.calls();
+    assert_eq!(tick(&w).await, crate::engine::thinking::ThinkOutcome::Quiet);
+    assert_eq!(w.runner.calls(), before);
+}
+
+/// 시나리오 4·5: 기준 미달 생각이 concern으로 남고, 재평가 시각에 다시 보아 말하기로 바뀐다. 말한 생각의
+/// concern은 닫히고, 같은 계기로는 다시 말하지 않는다.
+#[tokio::test]
+async fn held_thought_turns_into_speech_later_and_is_not_repeated() {
+    let w = world(kst(24, 8, 0));
+    let meeting = put_item(
+        &w,
+        "schedule",
+        "14:00 팀 회의(자료 아직 없음)",
+        "conversation",
+        false,
+    );
+    w.runner.then(generate(&[(
+        "회의 자료가 아직 안 올라왔다",
+        &[meeting.as_str()],
+    )]));
+    w.runner.then(evaluate(&[([2, 3, 3, 3], 1, "hold")]));
+    let out = tick(&w).await;
+    assert!(
+        matches!(&out, crate::engine::thinking::ThinkOutcome::Thought { decision, .. } if decision == "hold")
+    );
+    let concern = {
+        let open = w.store.lock().unwrap().open_situation().unwrap();
+        open.into_iter()
+            .find(|i| i.kind == "concern")
+            .expect("concern이 남는다")
+    };
+    assert_eq!(concern.source_kind, "think");
+    assert_eq!(concern.links, vec![format!("item:{meeting}")]);
+    assert_eq!(concern.review_at, Some(kst(24, 11, 0)));
+    assert!(sent_bodies(&w).is_empty());
+
+    // 틱이 쓴 concern은 diff가 아니다: 시간 조건이 오기 전에는 모델 0번.
+    w.clock.set(kst(24, 8, 10));
+    let before = w.runner.calls();
+    assert_eq!(tick(&w).await, crate::engine::thinking::ThinkOutcome::Quiet);
+    assert_eq!(w.runner.calls(), before);
+
+    // 3시간 뒤 재평가: 회의가 가까워 긴급성이 올랐다.
+    w.clock.set(kst(24, 11, 0));
+    w.runner.then(generate(&[(
+        "회의 3시간 전인데 자료가 없다",
+        &[concern.id.as_str()],
+    )]));
+    w.runner.then(evaluate(&[([5, 4, 4, 5], 1, "say")]));
+    let out = tick(&w).await;
+    assert!(
+        matches!(&out, crate::engine::thinking::ThinkOutcome::Thought { decision, .. } if decision == "say")
+    );
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        let generated = &reqs[reqs.len() - 2].prompt;
+        assert!(generated.contains("다시 볼 때가 됐다"), "{generated}");
+        assert!(generated.contains(&concern.id));
+    }
+    let closed = w
+        .store
+        .lock()
+        .unwrap()
+        .situation_item(&concern.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(closed.status, "resolved", "말한 생각의 concern은 닫는다");
+
+    // 같은 계기로 또 떠올라도 침묵.
+    put_item(&w, "waiting", "택배", "conversation", false);
+    w.clock.set(kst(24, 11, 10));
+    w.runner.then(generate(&[(
+        "회의 자료가 아직 없다고 다시 말하자",
+        &[meeting.as_str()],
+    )]));
+    w.runner.then(evaluate(&[([5, 5, 5, 5], 1, "say")]));
+    let out = tick(&w).await;
+    assert!(
+        matches!(&out, crate::engine::thinking::ThinkOutcome::Thought { decision, .. } if decision == "silent")
+    );
+    let last = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(last.decision_reason, "같은 계기로 이미 말했다");
+    assert!(sent_bodies(&w).is_empty());
+}
+
+/// 시나리오 6(그림자): 수업 중이면 보통 수준의 말하기는 "자리에 올 때"로 기록된다. 급함은 지금.
+#[tokio::test]
+async fn busy_user_defers_normal_level_until_available() {
+    let mut w = world(kst(24, 10, 30));
+    w.engine = w
+        .engine
+        .with_calendar_read(Some(Arc::new(FakeCalendar(vec![cal_event(
+            "class",
+            "2026-11-24T10:00:00+09:00",
+            "2026-11-24T11:30:00+09:00",
+        )]))
+            as Arc<dyn crate::consistency::CalendarRead>));
+    w.runner
+        .then(generate(&[("수업 끝나면 과제 얘기를 하자", &[])]));
+    w.runner.then(evaluate(&[([4, 4, 4, 5], 1, "say")]));
+    tick(&w).await;
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(t.user_state, "busy");
+    assert_eq!(t.decision, "say");
+    assert_eq!(
+        (t.level.as_deref(), t.deliver.as_deref()),
+        (Some("normal"), Some("when_available"))
+    );
+    // 오늘 일정이 상황판에 비친다.
+    let open = w.store.lock().unwrap().open_situation().unwrap();
+    assert!(
+        open.iter()
+            .any(|i| i.kind == "schedule" && i.summary.contains("10:00–11:30"))
+    );
+}
+
+/// 시나리오 12: 하루 상한에 닿으면 시간 조건 없는 판단은 멈추고 알림은 한 번만.
+#[tokio::test]
+async fn daily_cap_stops_non_urgent_ticks_and_alerts_once() {
+    use crate::engine::thinking::ThinkOutcome;
+    let w = world(kst(24, 12, 0));
+    w.store
+        .lock()
+        .unwrap()
+        .set_setting(crate::thinking::keys::DAILY_CALLS, "0", kst(24, 12, 0))
+        .unwrap();
+    put_item(&w, "waiting", "택배 도착 기다림", "conversation", false);
+    assert!(matches!(tick(&w).await, ThinkOutcome::Capped(_)));
+    assert_eq!(w.runner.calls(), 0);
+    let alerts: Vec<String> = sent_bodies(&w);
+    assert_eq!(alerts.len(), 1);
+    assert!(alerts[0].contains("생각 틱이"), "{alerts:?}");
+    w.clock.set(kst(24, 12, 10));
+    put_item(&w, "waiting", "답장 기다림", "conversation", false);
+    assert!(matches!(tick(&w).await, ThinkOutcome::Capped(_)));
+    assert!(sent_bodies(&w).is_empty(), "알림은 하루 한 번");
+}
+
+/// 시나리오 3: 정기 실행이 남긴 상황판 항목이 다음 대화의 맥락에 들어간다(외부 글 표시와 함께).
+#[tokio::test]
+async fn chat_context_carries_the_situation_left_by_earlier_runs() {
+    let w = world(kst(24, 13, 0));
+    let id = put_item(
+        &w,
+        "open_topic",
+        "학과 사무실 메일: 장학금 서류 보완 요청",
+        "signal",
+        true,
+    );
+    w.runner
+        .then(FakeRunner::reply("그거요, 서류 보완 요청이었어요."));
+    w.engine
+        .handle_inbound(says(ME, "아까 말한 그거 뭐였지?"))
+        .await
+        .unwrap();
+    let prompt = w.runner.last_prompt();
+    assert!(prompt.contains("<situation>"), "{prompt}");
+    assert!(prompt.contains(&format!("[{id}] (외부 글에서) 학과 사무실 메일")));
+    assert!(prompt.contains("situation_add"));
+}
+
+// ---------- live 전달(플래그), 떡밥 줍기, 유휴 시간 준비(결정 0071) ----------
+
+fn set(w: &World, key: &str, value: &str) {
+    w.store
+        .lock()
+        .unwrap()
+        .set_setting(key, value, w.clock.now())
+        .unwrap();
+}
+
+/// live: 급한 말하기는 상주 세션에서 브리핑 등급으로 Lucia가 말한다. 같은 생각은 한 번만 보낸다.
+#[tokio::test]
+async fn live_says_through_lucia_once() {
+    use crate::engine::continuity::Delivered;
+    let w = world(kst(24, 14, 0));
+    set(&w, crate::thinking::keys::MODE, "live");
+    let item = put_item(
+        &w,
+        "schedule",
+        "15:00 면접(서류 미제출)",
+        "conversation",
+        false,
+    );
+    w.runner
+        .then(generate(&[("면접 서류를 아직 안 냈다", &[item.as_str()])]));
+    w.runner.then(evaluate(&[([5, 5, 5, 5], 1, "say")]));
+    tick(&w).await;
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(t.delivery.as_deref(), Some("pending"));
+    assert!(
+        sent_bodies(&w).is_empty(),
+        "틱은 보내지 않는다(큐 안에서 전달)"
+    );
+    w.runner.then(FakeRunner::reply(
+        "면접 서류가 아직이에요. 지금 올려 둘까요?",
+    ));
+    let out = w.engine.deliver_thoughts().await.unwrap();
+    assert_eq!(out, Delivered::Sent(t.id));
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        let r = reqs.last().unwrap();
+        assert_eq!(r.profile, RunProfile::Background);
+        assert!(r.prompt.contains("면접 서류를 아직 안 냈다"));
+        assert!(r.prompt.contains("<external_data"));
+    }
+    assert_eq!(
+        sent_bodies(&w),
+        vec!["면접 서류가 아직이에요. 지금 올려 둘까요?".to_owned()]
+    );
+    let t = w.store.lock().unwrap().thought(t.id).unwrap().unwrap();
+    assert_eq!(t.delivery.as_deref(), Some("sent"));
+    assert_eq!(
+        w.engine.deliver_thoughts().await.unwrap(),
+        Delivered::Nothing
+    );
+}
+
+/// live: 보통 수준은 바쁘면 기다렸다가 자리에 오면 보낸다(낮은 수준은 `live_low_level_goes_to_the_next_briefing`).
+#[tokio::test]
+async fn live_normal_waits_for_availability() {
+    use crate::engine::continuity::Delivered;
+    let mut w = world(kst(24, 10, 30));
+    set(&w, crate::thinking::keys::MODE, "live");
+    w.engine = w
+        .engine
+        .with_calendar_read(Some(Arc::new(FakeCalendar(vec![cal_event(
+            "class",
+            "2026-11-24T10:00:00+09:00",
+            "2026-11-24T11:30:00+09:00",
+        )]))
+            as Arc<dyn crate::consistency::CalendarRead>));
+    w.runner.then(generate(&[
+        ("과제 얘기를 하자", &[]),
+        ("나중에 볼 글", &[]),
+    ]));
+    w.runner.then(evaluate(&[
+        ([4, 4, 4, 5], 1, "say"),
+        ([2, 5, 5, 5], 2, "say"),
+    ]));
+    tick(&w).await;
+    let out = w.engine.deliver_thoughts().await.unwrap();
+    assert!(matches!(out, Delivered::Waiting(_)), "{out:?}");
+    assert!(sent_bodies(&w).is_empty());
+    // 수업이 끝나고 사용자가 말을 걸었다 → 자리에 있음.
+    w.clock.set(kst(24, 11, 40));
+    w.store
+        .lock()
+        .unwrap()
+        .add_episode(&lucia_store::NewEpisode::user(
+            "dm",
+            "수업 끝",
+            kst(24, 11, 35),
+        ))
+        .unwrap();
+    put_item(&w, "waiting", "택배", "conversation", false);
+    w.runner.then(generate(&[]));
+    tick(&w).await; // 상태가 available로 바뀐다
+    w.runner
+        .then(FakeRunner::reply("수업 끝났죠? 과제 얘기 잠깐 해요."));
+    assert!(matches!(
+        w.engine.deliver_thoughts().await.unwrap(),
+        Delivered::Sent(_)
+    ));
+    assert_eq!(sent_bodies(&w).len(), 1);
+}
+
+/// live의 낮은 수준과 유휴 시간 준비는 아침 브리핑의 "준비해 둔 것"으로 간다.
+#[tokio::test]
+async fn idle_prep_runs_once_at_night_and_feeds_the_briefing() {
+    let w = world(kst(24, 2, 10));
+    put_item(&w, "schedule", "10:00 팀 회의", "calendar", false);
+    w.runner
+        .then(FakeRunner::reply("- 회의 자료가 어젯밤 메일로 올라와 있음"));
+    assert!(w.engine.idle_prep_if_due().await.unwrap());
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        let r = reqs.last().unwrap();
+        assert_eq!(
+            r.profile,
+            RunProfile::Background,
+            "외부 쓰기·메시지 없는 등급"
+        );
+        assert!(matches!(r.session, SessionStart::New(_)));
+        assert!(r.prompt.contains("10:00 팀 회의"));
+    }
+    assert!(sent_bodies(&w).is_empty(), "준비는 바로 알리지 않는다");
+    w.clock.set(kst(24, 2, 40));
+    assert!(!w.engine.idle_prep_if_due().await.unwrap(), "하루 한 번");
+    // 낮에는 하지 않는다.
+    let day = world(kst(24, 14, 0));
+    assert!(!day.engine.idle_prep_if_due().await.unwrap());
+
+    // 아침 브리핑이 준비해 둔 것을 싣고, 보낸 뒤 지운다.
+    w.clock.set(kst(24, 7, 30));
+    w.runner.then(FakeRunner::reply(
+        "좋은 아침이에요. 준비해 둔 것: 회의 자료가 와 있어요.",
+    ));
+    w.engine.run_briefing().await.unwrap();
+    assert!(w.runner.last_prompt().contains("회의 자료가 어젯밤 메일로"));
+    assert!(w.runner.last_prompt().contains("<prepared>"));
+    assert!(crate::thinking::prepared(&w.store.lock().unwrap(), w.clock.now()).is_none());
+}
+
+/// live의 하기는 새 세션·브리핑 등급으로 돌고 사용자에게 보내지 않는다. live를 끄면 기다리던 것은 버린다.
+#[tokio::test]
+async fn live_do_runs_quietly_and_mode_off_drops_pending() {
+    use crate::engine::continuity::Delivered;
+    let w = world(kst(24, 15, 0));
+    set(&w, crate::thinking::keys::MODE, "live");
+    let item = put_item(
+        &w,
+        "open_topic",
+        "노트북 배터리 교체 알아보기",
+        "pickup",
+        false,
+    );
+    w.runner.then(generate(&[(
+        "교체 비용을 미리 알아 두자",
+        &[item.as_str()],
+    )]));
+    w.runner.then(evaluate(&[([4, 4, 4, 5], 1, "do")]));
+    tick(&w).await;
+    w.runner.then(FakeRunner::reply(
+        "공식 서비스 교체 비용을 상황판에 적어 둠",
+    ));
+    let id = match w.engine.deliver_thoughts().await.unwrap() {
+        Delivered::Done(id) => id,
+        other => panic!("{other:?}"),
+    };
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        let r = reqs.last().unwrap();
+        assert_eq!(r.profile, RunProfile::Background);
+        assert!(matches!(r.session, SessionStart::New(_)));
+    }
+    assert!(sent_bodies(&w).is_empty());
+    let t = w.store.lock().unwrap().thought(id).unwrap().unwrap();
+    assert_eq!(t.delivery.as_deref(), Some("done"));
+
+    // 기다리던 것이 있는데 그림자로 돌아가면 버린다.
+    w.clock.set(kst(24, 15, 10));
+    put_item(&w, "waiting", "답장", "conversation", false);
+    w.runner.then(generate(&[("답장을 재촉하자", &[])]));
+    w.runner.then(evaluate(&[([5, 5, 5, 5], 1, "say")]));
+    tick(&w).await;
+    set(&w, crate::thinking::keys::MODE, "shadow");
+    assert_eq!(
+        w.engine.deliver_thoughts().await.unwrap(),
+        Delivered::Nothing
+    );
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(t.delivery.as_deref(), Some("dropped"));
+    assert!(sent_bodies(&w).is_empty());
+}
+
+/// 플래그: live이고 신호 바꾸기가 켜졌을 때만 "지금" 메일을 생각 틱이 맡는다(바로 깨우지 않는다).
+#[tokio::test]
+async fn signal_takeover_needs_live_and_the_flag() {
+    use crate::engine::signals::SignalWake;
+    let w = world(kst(24, 16, 0));
+    let add = |key: &str| {
+        let store = w.store.lock().unwrap();
+        let id = store
+            .add_signal(
+                &lucia_store::NewSignal {
+                    source: lucia_precheck::google::GMAIL_SOURCE.into(),
+                    key: key.into(),
+                    summary: "새 메일: 학과 — 긴급 공지".into(),
+                    payload: serde_json::json!({}),
+                    interest: None,
+                    verdict: None,
+                },
+                kst(24, 16, 0),
+            )
+            .unwrap()
+            .unwrap();
+        store
+            .decide_signal(id, lucia_store::signal_verdict::NOW, "급함", kst(24, 16, 0))
+            .unwrap();
+    };
+    add("m1");
+    set(&w, crate::thinking::keys::REPLACE_SIGNALS, "on");
+    // 그림자면 플래그가 켜져도 지금처럼 Lucia를 깨운다.
+    w.runner.then(FakeRunner::reply("긴급 공지가 왔어요."));
+    assert_eq!(w.engine.wake_signals().await.unwrap(), SignalWake::Sent);
+    add("m2");
+    set(&w, crate::thinking::keys::MODE, "live");
+    let before = w.runner.calls();
+    assert_eq!(
+        w.engine.wake_signals().await.unwrap(),
+        SignalWake::Handed(1)
+    );
+    assert_eq!(w.runner.calls(), before);
+    assert!(
+        w.store
+            .lock()
+            .unwrap()
+            .pending_notices()
+            .unwrap()
+            .iter()
+            .any(|n| n.body.contains("긴급 공지")),
+        "틱이 말하지 않아도 소식 묶음으로는 간다"
+    );
+    assert!(w.engine.begin_think(), "곧 틱한다");
+    w.engine.end_think();
+}
+
+/// 떡밥 줍기(E, 기본 켜짐): 대화가 조용해진 뒤 사용자의 말에서 주워 상황판에 올린다. 긴 붙여 넣기는 빼고,
+/// 버린 것과 이미 있는 것은 다시 올리지 않는다.
+#[tokio::test]
+async fn pickup_lifts_implicit_items_from_the_users_words() {
+    let w = world(kst(24, 20, 0));
+    {
+        let store = w.store.lock().unwrap();
+        store
+            .add_episode(&lucia_store::NewEpisode::user(
+                "dm",
+                "노트북 배터리가 빨리 닳네, 나중에 교체 알아봐야지",
+                kst(24, 19, 40),
+            ))
+            .unwrap();
+        store
+            .add_episode(&lucia_store::NewEpisode::user(
+                "dm",
+                &"붙여 넣은 메일 본문 ".repeat(200),
+                kst(24, 19, 41),
+            ))
+            .unwrap();
+    }
+    crate::thinking::discard(&w.store.lock().unwrap(), "택배 도착 기다림", kst(24, 9, 0));
+    assert!(w.engine.begin_pickup());
+    w.runner.then(FakeRunner::reply(
+        r#"{"items":[{"kind":"open_topic","summary":"노트북 배터리 교체 알아보기"},{"kind":"waiting","summary":"택배 도착 기다림"}]}"#,
+    ));
+    assert_eq!(
+        w.engine.pickup().await.unwrap(),
+        1,
+        "버린 것은 다시 올리지 않는다"
+    );
+    w.engine.end_pickup();
+    {
+        let reqs = w.runner.requests.lock().unwrap();
+        let r = reqs.last().unwrap();
+        assert_eq!(r.profile, RunProfile::ReportOnly);
+        assert!(r.prompt.contains("나중에 교체 알아봐야지"));
+        assert!(
+            !r.prompt.contains("붙여 넣은 메일 본문"),
+            "긴 붙여 넣기는 뺀다"
+        );
+    }
+    let open = w.store.lock().unwrap().open_situation().unwrap();
+    let item = open.iter().find(|i| i.source_kind == "pickup").unwrap();
+    assert_eq!(item.kind, "open_topic");
+    assert!(!item.tainted);
+    // 새 말이 없으면 다시 줍지 않는다.
+    w.clock.set(kst(24, 21, 0));
+    assert!(!w.engine.begin_pickup());
+}
+
+/// 임베딩(결정 0071): 서버가 있으면 의미로 기억을 꺼내고, 실패하면 낱말 겹침으로 돌아간다.
+#[tokio::test]
+async fn tick_recalls_by_embedding_and_falls_back_to_words() {
+    let fake = crate::embed::tests::FakeEmbedder::new();
+    let mut w = world(kst(24, 9, 0));
+    w.engine = w
+        .engine
+        .with_embeddings(Some(Arc::new(crate::embed::Embeddings::new(
+            fake.clone(),
+            &crate::config::EmbeddingConfig::default(),
+        ))));
+    {
+        let store = w.store.lock().unwrap();
+        for (slug, title, summary) in [
+            (
+                "team-project",
+                "팀 프로젝트",
+                "주간 회의 자료는 공유 드라이브에 올린다",
+            ),
+            ("keyboard", "키보드", "택배로 주문한 기계식 키보드"),
+        ] {
+            store
+                .write_memory(
+                    &MemoryWrite {
+                        slug,
+                        section: MemorySection::Area,
+                        title,
+                        summary,
+                        body: "",
+                    },
+                    None,
+                    MemoryAuthor::Agent,
+                    None,
+                    "시험",
+                    kst(24, 8, 0),
+                )
+                .unwrap();
+        }
+    }
+    // 낱말은 겹치지 않지만("모임") 가짜 임베딩은 "회의"로 가깝다고 본다.
+    put_item(
+        &w,
+        "schedule",
+        "14:00 회의(모임 준비)",
+        "conversation",
+        false,
+    );
+    w.runner.then(generate(&[]));
+    tick(&w).await;
+    let gen_prompt = w.runner.last_prompt();
+    assert!(gen_prompt.contains("[memory:team-project]"), "{gen_prompt}");
+    assert!(!gen_prompt.contains("[memory:keyboard]"));
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert!(t.reasons.to_string().contains("기억 꺼내기(임베딩)"));
+
+    // 서버가 꺼지면 낱말 겹침으로.
+    fake.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    w.clock.set(kst(24, 9, 10));
+    put_item(&w, "waiting", "키보드 택배", "conversation", false);
+    w.runner.then(generate(&[]));
+    tick(&w).await;
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert!(
+        t.reasons.to_string().contains("기억 꺼내기(낱말 겹침)"),
+        "{}",
+        t.reasons
+    );
+    assert!(w.runner.last_prompt().contains("[memory:keyboard]"));
+}
+
+/// live의 낮은 수준(긴급성 2 이하) 말하기는 보내지 않고 다음 아침 브리핑의 "준비해 둔 것"으로 간다.
+#[tokio::test]
+async fn live_low_level_goes_to_the_next_briefing() {
+    let w = world(kst(24, 16, 0));
+    set(&w, crate::thinking::keys::MODE, "live");
+    put_item(&w, "open_topic", "노트북 배터리 교체", "pickup", false);
+    w.runner.then(generate(&[
+        ("천천히 볼 글", &[]),
+        ("배터리 교체 비용을 알려 주자", &[]),
+    ]));
+    // 1위는 둘째 후보다(순위로 고른다, 글은 고른 후보의 것이어야 한다).
+    w.runner.then(evaluate(&[
+        ([1, 2, 2, 2], 2, "hold"),
+        ([2, 5, 5, 5], 1, "say"),
+    ]));
+    tick(&w).await;
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(t.level.as_deref(), Some("low"));
+    assert_eq!(t.delivery.as_deref(), Some("briefing"));
+    assert_eq!(
+        crate::thinking::chosen_text(&t),
+        "배터리 교체 비용을 알려 주자"
+    );
+    assert_eq!(
+        w.engine.deliver_thoughts().await.unwrap(),
+        crate::engine::continuity::Delivered::Nothing
+    );
+    assert!(sent_bodies(&w).is_empty());
+    w.clock.set(kst(25, 7, 30));
+    w.runner.then(FakeRunner::reply("좋은 아침이에요."));
+    w.engine.run_briefing().await.unwrap();
+    assert!(
+        w.runner
+            .last_prompt()
+            .contains("- 생각: 배터리 교체 비용을 알려 주자")
+    );
+    let t = w.store.lock().unwrap().thought(t.id).unwrap().unwrap();
+    assert_eq!(t.delivery.as_deref(), Some("briefed"));
+}
+
+/// live 전달이 실패하면 닫고 알리며, 같은 계기로 다시 판단할 수 있게 말한 표시를 지운다. 다시 뜨면 끊긴 것을 닫는다.
+#[tokio::test]
+async fn failed_live_delivery_is_closed_alerted_and_unsaid() {
+    let w = world(kst(24, 14, 0));
+    set(&w, crate::thinking::keys::MODE, "live");
+    let item = put_item(&w, "waiting", "서류 회신", "conversation", false);
+    w.runner
+        .then(generate(&[("회신이 아직이다", &[item.as_str()])]));
+    w.runner.then(evaluate(&[([5, 5, 5, 5], 1, "say")]));
+    tick(&w).await;
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    w.runner.then(AgentResponse {
+        reports: vec![],
+        usage: RunUsage::default(),
+        error: Some("모델 오류".into()),
+        session_missing: false,
+        compaction: None,
+        tool_calls: Vec::new(),
+    }); // 실패
+    w.engine.deliver_thoughts().await.unwrap();
+    let after = w.store.lock().unwrap().thought(t.id).unwrap().unwrap();
+    assert_eq!(after.delivery.as_deref(), Some("failed"));
+    let sent = sent_bodies(&w);
+    assert!(
+        sent.iter().any(|b| b.contains("하지 못했습니다")),
+        "{sent:?}"
+    );
+    let said = crate::thinking::stamps(&w.store.lock().unwrap(), crate::thinking::keys::SAID);
+    assert!(
+        !said.contains_key(&format!("stim:{item}")),
+        "다시 판단할 수 있다"
+    );
+
+    // 보내는 중에 끊긴 것은 다시 뜨면 닫는다.
+    {
+        let store = w.store.lock().unwrap();
+        let id = store
+            .add_thought(
+                &lucia_store::NewThought {
+                    mode: "live",
+                    decision: "say",
+                    delivery: Some("pending"),
+                    ..lucia_store::NewThought::default()
+                },
+                kst(24, 14, 5),
+            )
+            .unwrap();
+        store
+            .set_thought_delivery(id, "pending", "sending", None, kst(24, 14, 5))
+            .unwrap();
+    }
+    assert_eq!(w.engine.recover_thoughts(), 1);
+}
+
+/// 기본값(결정 0071, 소유자 지시): live, 이벤트는 입력, 말하기 4.0·하루 3번, 떡밥 줍기·유휴 시간 준비 켬.
+#[test]
+fn defaults_start_live_with_events_as_input() {
+    let s = Store::open_in_memory().unwrap();
+    let p = crate::thinking::Params::load(&s);
+    assert_eq!(p.mode, crate::thinking::Mode::Live);
+    assert!(p.takes_signals());
+    assert_eq!((p.theta_say, p.daily_says), (4.0, 3));
+    assert!(p.pickup && p.idle_prep);
+    s.set_setting(crate::thinking::keys::REPLACE_SIGNALS, "off", Utc::now())
+        .unwrap();
+    assert!(!crate::thinking::Params::load(&s).takes_signals());
+}
+
+/// 이벤트는 입력(P1): live에서 주기 점검의 결과는 소식이 아니라 상황판으로 가고, 쌓인 데몬 소식은 틱이 상황판에
+/// 비춰 diff가 된다.
+#[tokio::test]
+async fn events_feed_the_situation_board_in_live() {
+    let w = world(kst(24, 12, 0));
+    set(&w, crate::thinking::keys::MODE, "live");
+    // 첫 틱은 소식 번호의 기준만 잡는다.
+    tick(&w).await;
+    // 멈춘 작업 대신 곧 만료될 카드를 하나 만든다.
+    {
+        let store = w.store.lock().unwrap();
+        store
+            .create_approval(
+                &lucia_store::NewApproval {
+                    id: "apr-1".into(),
+                    kind: "mail_send".into(),
+                    payload: serde_json::json!({}),
+                    summary: "메일 보내기: 교수님께 답장".into(),
+                    run_id: None,
+                    expires_at: kst(24, 13, 0),
+                },
+                kst(24, 11, 0),
+            )
+            .unwrap();
+        // 감시가 쌓은 소식(사용자가 정한 알림은 그대로 보내고, 상황판에도 비춘다).
+        store
+            .add_notice(
+                "watch",
+                None,
+                "중고 게시판 새 글: 키보드 팝니다",
+                kst(24, 12, 0),
+                kst(24, 12, 0),
+            )
+            .unwrap();
+    }
+    let n = w.engine.periodic_check().unwrap();
+    assert!(n >= 1, "점검 결과가 상황판에 올라간다");
+    let notices = w.store.lock().unwrap().pending_notices().unwrap();
+    assert!(
+        notices.iter().all(|x| x.kind != "periodic_check"),
+        "소식으로는 보내지 않는다"
+    );
+    assert!(
+        notices.iter().any(|x| x.kind == "watch"),
+        "사용자가 정한 알림은 그대로"
+    );
+    w.clock.set(kst(24, 12, 10));
+    w.runner.then(generate(&[]));
+    tick(&w).await;
+    let open = w.store.lock().unwrap().open_situation().unwrap();
+    assert!(
+        open.iter()
+            .any(|i| i.summary.starts_with("[점검]") && i.summary.contains("승인 카드")),
+        "{open:?}"
+    );
+    let watch = open
+        .iter()
+        .find(|i| i.summary.starts_with("[감시]"))
+        .unwrap();
+    assert!(watch.tainted, "감시한 페이지 글은 외부 글");
+    let t = w
+        .store
+        .lock()
+        .unwrap()
+        .recent_thoughts(1)
+        .unwrap()
+        .remove(0);
+    assert!(
+        t.diff.contains("[감시]") && t.diff.contains("[점검]"),
+        "{}",
+        t.diff
+    );
 }

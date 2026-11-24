@@ -43,6 +43,8 @@ const NEVER_NULL: Record<string, string> = {
   file: 'KeptFile.file: FileRecord, Expression.file: ExpressionFile',
   model: 'extra.model(캐릭터 화면의 주 모델 묶음, extra::character가 늘 만든다)',
   query: 'extra.query(기억 찾기의 말, 없으면 빈 글)',
+  'extra.params': 'extra.params(생각 화면의 지금 값, admin/thinking.rs의 extra가 늘 싣는다. Option인 것은 mcp.rs의 도구 인자 params다)',
+  'modes.value': 'extra.modes[].value(생각 화면의 모드 고르기 값, admin/thinking.rs의 고정 표)',
   revision: 'extra.revision(캐릭터 개정), Skill.revision: i64',
   // 저장소 줄의 글 칸: 모두 String이다.
   body: 'MemoryEntry·MemoryRevision·SkillRevision.body: String',

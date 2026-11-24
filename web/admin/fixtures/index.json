@@ -49,6 +49,12 @@
       "url": "/expressions"
     },
     {
+      "name": "/thinking",
+      "set": "healthy",
+      "status": 200,
+      "url": "/thinking"
+    },
+    {
       "name": "/connections",
       "set": "healthy",
       "status": 200,
@@ -181,6 +187,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "healthy",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "healthy",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "healthy",
       "status": 200,
@@ -251,6 +269,12 @@
       "set": "fresh",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "fresh",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -385,6 +409,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "fresh",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "fresh",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "fresh",
       "status": 200,
@@ -455,6 +491,12 @@
       "set": "troubled",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "troubled",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -589,6 +631,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "troubled",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "troubled",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "troubled",
       "status": 200,
@@ -659,6 +713,12 @@
       "set": "full",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "full",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -793,6 +853,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "full",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "full",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "full",
       "status": 200,
@@ -863,6 +935,12 @@
       "set": "alt",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "alt",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -997,6 +1075,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "alt",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "alt",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "alt",
       "status": 200,
@@ -1067,6 +1157,12 @@
       "set": "open",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "open",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -1201,6 +1297,18 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "thinking/replay",
+      "set": "open",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "open",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
+    },
+    {
       "name": "handover/off",
       "set": "open",
       "status": 200,
@@ -1271,6 +1379,12 @@
       "set": "stress",
       "status": 200,
       "url": "/expressions"
+    },
+    {
+      "name": "/thinking",
+      "set": "stress",
+      "status": 200,
+      "url": "/thinking"
     },
     {
       "name": "/connections",
@@ -1403,6 +1517,18 @@
       "set": "stress",
       "status": 200,
       "url": "/character?fixture=load-error"
+    },
+    {
+      "name": "thinking/replay",
+      "set": "stress",
+      "status": 200,
+      "url": "/thinking?w_urgency=1&w_gap=1&w_effect=1&w_relevance=1&theta_say=3.4&theta_urgent=4.2&theta_hold=2.5"
+    },
+    {
+      "name": "thinking/empty",
+      "set": "stress",
+      "status": 200,
+      "url": "/thinking?fixture=empty"
     },
     {
       "name": "handover/off",

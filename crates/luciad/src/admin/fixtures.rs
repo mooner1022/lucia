@@ -105,6 +105,9 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
                 true,
             ),
             Page::Browser => extra::browser_sites(),
+            Page::Thinking => {
+                super::thinking::extra(&samples::thinking(s, samples::ThinkingShape::Plain))
+            }
             _ => Value::Null,
         };
         add(page.path(), page.path(), 200, page, Some(&flash), extra);
@@ -234,6 +237,23 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
             crate::segments::Pace::Normal,
             &samples::sample_models(false),
         ),
+    );
+    // 생각(결정 0071): 다시 계산 값을 넣은 화면(처리기는 질의에 `w_*`·`theta_*`가 있으면 다시 계산한다), 빈 상황판.
+    add(
+        "thinking/replay",
+        &format!("/thinking?{}", samples::THINKING_REPLAY_QUERY),
+        200,
+        Page::Thinking,
+        None,
+        super::thinking::extra(&samples::thinking(s, samples::ThinkingShape::Replay)),
+    );
+    add(
+        "thinking/empty",
+        "/thinking?fixture=empty",
+        200,
+        Page::Thinking,
+        None,
+        super::thinking::extra(&samples::thinking(s, samples::ThinkingShape::Empty)),
     );
     let tabs = vec![
         crate::browser::Tab {
@@ -447,10 +467,14 @@ fn inflate(v: &mut Value, copy: Option<usize>, key: &str) {
                     || f.as_array()
                         .is_some_and(|a| a.first().is_some_and(Value::is_object))
             });
+            // 고르기의 선택지와 고정된 단추 표(생각 화면의 모드·라벨)는 불리지 않는다(값이 겹치면 안 된다).
             if rows
                 && copy.is_none()
                 && list.len() < 8
-                && !["notices", "choices", "paces", "scopes", "tabs"].contains(&key)
+                && ![
+                    "notices", "choices", "paces", "scopes", "tabs", "modes", "labels",
+                ]
+                .contains(&key)
             {
                 let base = list.clone();
                 let mut n = 1;

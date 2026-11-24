@@ -634,6 +634,44 @@ pub struct FileKeep {
     pub keep: Option<bool>,
 }
 
+/// `situation_add` 인자(결정 0071).
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SituationAdd {
+    /// schedule(오늘의 흐름), waiting(기다리는 일), open_topic(열린 주제), concern(마음에 걸리는 것) 가운데 하나.
+    pub kind: String,
+    /// 한두 문장(300자까지).
+    pub summary: String,
+    /// 몇 시간 뒤 만료할지. 비우면 종류별 기본(일정 그날 자정, 기다리는 일 7일, 열린 주제 3일, 걸리는 것 2일).
+    #[serde(default)]
+    pub hours: Option<f64>,
+    /// 관련된 것: goal:ID, followup:ID, nudge:ID, item:ID(다른 상황판 항목), task:ID, routine:ID.
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+}
+
+/// `situation_update` 인자.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SituationUpdate {
+    /// 상황판의 항목 id(sit-…).
+    pub id: String,
+    /// 새 요약(전체를 바꾼다).
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// 지금부터 몇 시간 뒤 만료할지.
+    #[serde(default)]
+    pub hours: Option<f64>,
+    /// 관련된 것 목록(전체를 바꾼다).
+    #[serde(default)]
+    pub links: Option<Vec<String>>,
+}
+
+/// `situation_resolve` 인자.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct SituationResolve {
+    /// 끝난 항목의 id(sit-…).
+    pub id: String,
+}
+
 /// `note_add` 인자.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct NoteAdd {
@@ -2672,6 +2710,139 @@ impl LuciaMcp {
             ));
         }
         external("책상 메모", body.trim_end())
+    }
+
+    #[tool(
+        description = "상황판(결정 0071)에 지금의 상황 하나를 적는다. 상황판은 실행 사이에 이어지는 작업 기억이라 다음 대화·정기 실행·생각 틱이 이어서 본다. 오래 갈 사실·선호는 기억 항목에, 시각이 정해진 약속은 followup_create에 두고, 여기에는 지금 진행 중인 상황만 둔다: waiting(기다리는 일: 택배, 답장, 결과 발표), open_topic(열린 주제: 사용자가 알아보겠다고 한 것, 결론이 안 난 이야기), schedule(오늘의 흐름: 캘린더에 없는 오늘 일정), concern(마음에 걸리는 것). 같은 상황이 이미 있으면 새로 넣지 말고 situation_update로 고친다."
+    )]
+    fn situation_add(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(args): Parameters<SituationAdd>,
+    ) -> String {
+        if let Some(why) = denied(&parts, "situation_add") {
+            return why;
+        }
+        let Some(memory) = &self.memory else {
+            return "저장소가 연결되지 않았다.".into();
+        };
+        let run = run_of(&parts);
+        let human = grants_of(&parts).human;
+        let tainted = !human || run.as_deref().is_some_and(crate::situation::is_tainted);
+        let Ok(store) = memory.store.lock() else {
+            return "저장소를 쓸 수 없다.".into();
+        };
+        let a = crate::situation::AddArgs {
+            kind: args.kind.trim(),
+            summary: &args.summary,
+            hours: args.hours,
+            links: args.links.unwrap_or_default(),
+        };
+        match crate::situation::add(
+            &store,
+            &a,
+            run.as_deref(),
+            tainted,
+            human,
+            chrono::Utc::now(),
+            memory.tz,
+        ) {
+            Ok(item) => {
+                let _ = store.add_activity(
+                    "situation",
+                    &crate::mask::global()
+                        .mask(&format!("상황판에 적음 {}: {}", item.id, item.summary)),
+                    run.as_deref(),
+                    chrono::Utc::now(),
+                );
+                format!(
+                    "상황판에 적었다: id={} · {} · 만료 {}",
+                    item.id,
+                    crate::situation::kind_label(&item.kind),
+                    item.expires_at
+                        .map(|t| t
+                            .with_timezone(&memory.tz)
+                            .format("%m-%d %H:%M")
+                            .to_string())
+                        .unwrap_or_else(|| "없음".into())
+                )
+            }
+            Err(why) => format!("상황판에 적지 않았다: {why}."),
+        }
+    }
+
+    #[tool(
+        description = "상황판 항목 하나를 고친다(바뀐 상황, 만료 늘이기). id는 situation 블록의 sit-…. 끝난 상황은 situation_resolve로 닫는다."
+    )]
+    fn situation_update(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(args): Parameters<SituationUpdate>,
+    ) -> String {
+        if let Some(why) = denied(&parts, "situation_update") {
+            return why;
+        }
+        let Some(memory) = &self.memory else {
+            return "저장소가 연결되지 않았다.".into();
+        };
+        let run = run_of(&parts);
+        let tainted =
+            !grants_of(&parts).human || run.as_deref().is_some_and(crate::situation::is_tainted);
+        let Ok(store) = memory.store.lock() else {
+            return "저장소를 쓸 수 없다.".into();
+        };
+        let a = crate::situation::UpdateArgs {
+            id: &args.id,
+            summary: args.summary.as_deref(),
+            hours: args.hours,
+            links: args.links,
+        };
+        match crate::situation::update(&store, &a, tainted, chrono::Utc::now(), memory.tz) {
+            Ok(item) => {
+                let _ = store.add_activity(
+                    "situation",
+                    &crate::mask::global()
+                        .mask(&format!("상황판 고침 {}: {}", item.id, item.summary)),
+                    run.as_deref(),
+                    chrono::Utc::now(),
+                );
+                format!("고쳤다: id={} · {}", item.id, item.summary)
+            }
+            Err(why) => format!("고치지 않았다: {why}."),
+        }
+    }
+
+    #[tool(
+        description = "끝난 상황(받은 택배, 정리된 주제, 지난 일정, 풀린 걱정)을 상황판에서 닫는다. id는 sit-…."
+    )]
+    fn situation_resolve(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(args): Parameters<SituationResolve>,
+    ) -> String {
+        if let Some(why) = denied(&parts, "situation_resolve") {
+            return why;
+        }
+        let Some(memory) = &self.memory else {
+            return "저장소가 연결되지 않았다.".into();
+        };
+        let run = run_of(&parts);
+        let Ok(store) = memory.store.lock() else {
+            return "저장소를 쓸 수 없다.".into();
+        };
+        match crate::situation::resolve(&store, &args.id, chrono::Utc::now()) {
+            Ok(item) => {
+                let _ = store.add_activity(
+                    "situation",
+                    &crate::mask::global()
+                        .mask(&format!("상황판에서 닫음 {}: {}", item.id, item.summary)),
+                    run.as_deref(),
+                    chrono::Utc::now(),
+                );
+                format!("닫았다: id={}", item.id)
+            }
+            Err(why) => format!("닫지 않았다: {why}."),
+        }
     }
 
     #[tool(
@@ -5526,6 +5697,12 @@ impl ServerHandler for LuciaMcp {
             request
         };
         let name = request.name.to_string();
+        // 외부 글을 돌려주는 도구를 부른 실행은 상황판에 쓰는 항목이 외부 글 출처가 된다(결정 0071).
+        if crate::situation::EXTERNAL_READS.contains(&name.as_str())
+            && let Some(run) = context.extensions.get::<Parts>().and_then(run_of)
+        {
+            crate::situation::mark_tainted(&run);
+        }
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let out = self.tool_router.call(tcc).await;
         // 비공개 자료를 읽은 결과는 출구 검사의 대조 자료로 모은다(결정 0029, 메모리에만).

@@ -19,6 +19,7 @@ import SkillDetail from './SkillDetail.svelte';
 import Skills from './Skills.svelte';
 import Start from './Start.svelte';
 import System from './System.svelte';
+import Thinking from './Thinking.svelte';
 import Work from './Work.svelte';
 
 type PageComponent = Component<{ data: PageData<any> }>;
@@ -42,6 +43,8 @@ export function pageFor(data: PageData): PageComponent {
       return view === 'revision' || view === 'revision_missing' ? CharacterRevision : Character;
     case 'expressions':
       return Expressions;
+    case 'thinking':
+      return Thinking;
     case 'connections':
       return Connections;
     case 'browser':

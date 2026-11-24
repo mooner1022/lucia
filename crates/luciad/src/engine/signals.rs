@@ -30,6 +30,8 @@ const SIGNAL_INSTRUCTIONS: &str = concat!("\
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignalWake {
     None,
+    /// 생각 틱이 맡았다(결정 0071, `live`이고 플래그가 켜졌을 때).
+    Handed(usize),
     Sent,
     Quiet,
     Deferred(String),
@@ -213,6 +215,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 return;
             }
         }
+        // 상황판에 비춘다(결정 0071): 지금·소식이면 열린 주제(외부 글).
+        crate::situation::from_signal(&store, s, v, now, self.cfg.timezone);
         if v == verdict::DIGEST {
             let _ = store.add_notice(
                 "signal",
@@ -263,6 +267,25 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         if waiting.is_empty() {
             return Ok(SignalWake::None);
         }
+        // 생각 틱이 신호 3단계를 맡으면(결정 0071): 상황판에 이미 "(지금 알림 대상)"으로 올라 있으니 넘긴 것으로
+        // 표시하고 곧 틱하게 한다. 무엇을 언제 말할지는 틱이 정한다.
+        if crate::thinking::Params::load(&self.store()).takes_signals() {
+            let ids: Vec<i64> = waiting.iter().map(|s| s.id).collect();
+            let store = self.store();
+            store.mark_signals_woke(&ids, now)?;
+            // 틱이 상한에 닿았거나 침묵으로 정해도 사라지지 않게, 소식 묶음에도 한 줄씩 넣는다.
+            for s in &waiting {
+                let _ = store.add_notice(
+                    "signal",
+                    Some(&format!("signal:{}", s.id)),
+                    &crate::mask::global().mask(&rules::digest_line(s)),
+                    now,
+                    now,
+                );
+            }
+            let _ = store.delete_setting(crate::thinking::keys::LAST_TICK);
+            return Ok(SignalWake::Handed(ids.len()));
+        }
         // "지금" 알림은 급한 것이라 일정 기반 방해 금지(수업 중 등)는 넘고, 고정 시간대만 지킨다(결정 0034).
         if crate::autonomy::fixed_quiet_hours(&self.store()).is_some_and(|q| q.contains(now, tz)) {
             return Ok(SignalWake::Deferred("방해 금지 시간".into()));
@@ -301,6 +324,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let open = store.open_followups()?;
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::delegation::context_block(&store, now))
                 .block(&crate::goals::context_block(&store, now, tz))
                 .block(&crate::attention::context_block(&store, tz))

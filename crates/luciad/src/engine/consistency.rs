@@ -61,7 +61,23 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             {
                 Ok(events) => {
                     let store = self.store();
+                    // 이벤트는 입력(개선안 P1): 겹침은 상황판에 올리고 생각 틱이 말할지 정한다.
+                    let to_board = crate::thinking::Params::load(&store).takes_signals();
                     for (key, text) in rules::conflicts(&events, tz) {
+                        if to_board {
+                            if crate::situation::from_event(
+                                &store,
+                                "일정 겹침",
+                                &key,
+                                &text,
+                                false,
+                                rules::RENOTIFY_HOURS,
+                                now,
+                            ) {
+                                out.conflicts += 1;
+                            }
+                            continue;
+                        }
                         if store.add_notice(
                             "consistency",
                             Some(&key),
@@ -127,6 +143,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let open = store.open_followups()?;
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
+                .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::goals::context_block(&store, now, tz))
                 .block(&crate::calendar::write_note(&store))
                 .progress(&open)

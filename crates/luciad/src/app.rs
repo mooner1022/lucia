@@ -585,6 +585,18 @@ pub async fn build<C: ChannelAdapter>(
         clock.clone(),
     )
     .with_files(files)
+    .with_app(Some(app_slot.clone()))
+    .with_embeddings(crate::embed::Embeddings::from_config(&cfg.embedding))
+    .with_discord_presence(setup_discord.clone().map(|control| {
+        Arc::new(move || {
+            control
+                .owner_presence()
+                .map(|p| crate::situation::DiscordSignal {
+                    status: p.status,
+                    game: p.game,
+                })
+        }) as crate::engine::DiscordPresenceFn
+    }))
     .with_repl(Some(repl.clone()));
     if let Some(posts) = held_posts_engine {
         engine = engine.with_approvals(posts);

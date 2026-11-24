@@ -255,6 +255,10 @@ pub const TOOLS: &[ToolSpec] = &[
     // 책상 메모(결정 0066): 사용자의 앱에 붙는 스티커 메모. 앱이 꺼져 있어도 된다. 읽기는 사람 없는 실행(브리핑)도
     // 한다. 쓰기는 `memory_write`와 같은 등급(로컬 쓰기, 사람 없어도 됨)이고, 글은 사용자가 앱에서 바로 본다.
     tool("note_list", Memory, Read, false, MEM),
+    // 상황판(결정 0071): 기억 갈래와 같은 실행에 연다(보고만·약속 되묻기·회고·개발에는 없다).
+    tool("situation_add", Memory, LocalWrite, false, MEM),
+    tool("situation_update", Memory, LocalWrite, false, MEM),
+    tool("situation_resolve", Memory, LocalWrite, false, MEM),
     tool("note_add", Memory, LocalWrite, false, MEM),
     tool("note_update", Memory, LocalWrite, false, MEM),
     // 떼기는 기억 지우기처럼 사람이 대화 중일 때만(사람 없는 실행이 사용자의 메모를 떼지 않게).
