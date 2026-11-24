@@ -86,8 +86,12 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let _ = store.prune_situation(now);
         }
         self.sync_today_calendar(now).await;
-        // 이벤트는 입력(개선안 P1): 쌓인 데몬 소식(감시, 루틴, 마감, 점검 등)을 상황판에 비춘다.
-        sit::mirror_notices(&self.store(), now);
+        // 이벤트는 입력(개선안 P1): 쌓인 데몬 소식(감시, 루틴, 마감, 점검 등)과 맡은 목표의 진행을 상황판에 비춘다.
+        {
+            let store = self.store();
+            sit::mirror_notices(&store, now);
+            sit::sync_goals(&store, now, tz);
+        }
         let (state, awake, transition) = self.refresh_user_state(now);
 
         // ① 발동 조건.
@@ -454,6 +458,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             for s in &cands[top].stimulus {
                 if let Ok(Some(item)) = store.situation_item(s)
                     && item.kind == kind::CONCERN
+                    && item.source_kind == source::THINK
                     && store
                         .close_situation(&item.id, "resolved", now)
                         .unwrap_or(false)
@@ -769,18 +774,22 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let store = self.store();
         let text = crate::mask::global().mask(&c.text);
         let words = th::words(&c.text);
-        let same = concerns.iter().find(|k| {
-            c.stimulus
-                .iter()
-                .any(|s| s == &k.id || k.links.contains(&link_of(s)))
-                || (!words.is_empty() && {
-                    let hit = words
-                        .iter()
-                        .filter(|w| k.summary.to_lowercase().contains(w.as_str()))
-                        .count();
-                    hit * 10 >= words.len() * 6
-                })
-        });
+        // 생각 틱이 쓴 것만 고친다(목표·이벤트에서 온 concern은 그쪽이 다시 비추므로 건드리지 않는다).
+        let same = concerns
+            .iter()
+            .filter(|k| k.source_kind == source::THINK)
+            .find(|k| {
+                c.stimulus
+                    .iter()
+                    .any(|s| s == &k.id || k.links.contains(&link_of(s)))
+                    || (!words.is_empty() && {
+                        let hit = words
+                            .iter()
+                            .filter(|w| k.summary.to_lowercase().contains(w.as_str()))
+                            .count();
+                        hit * 10 >= words.len() * 6
+                    })
+            });
         let review = Some(now + Duration::hours(th::REVIEW_HOURS));
         if let Some(k) = same {
             let _ = store.edit_situation(

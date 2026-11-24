@@ -6493,3 +6493,46 @@ async fn events_feed_the_situation_board_in_live() {
         t.diff
     );
 }
+
+/// 목표의 진행(개선안 A의 "연결"): 진행이 남으면 상황판이 바뀌고, 생각 틱이 그 목표를 입력으로 받는다.
+#[tokio::test]
+async fn goal_progress_reaches_the_thinking_tick() {
+    let w = world(kst(24, 9, 0));
+    w.store
+        .lock()
+        .unwrap()
+        .create_goal(
+            "goal-a",
+            &lucia_store::NewGoal {
+                title: "12월 원서 접수",
+                purpose: "원서를 기한 안에 낸다",
+                success: "접수 완료 메일",
+                deadline: Some(kst(30, 18, 0)),
+                interests: "",
+                review_every_hours: 24,
+                next_review_at: kst(25, 9, 0),
+                conversation: None,
+            },
+            kst(24, 8, 0),
+        )
+        .unwrap()
+        .unwrap();
+    w.runner.then(generate(&[]));
+    tick(&w).await;
+    assert!(w.runner.last_prompt().contains("목표 12월 원서 접수"), "처음 비춘 목표는 diff다");
+    // 바뀐 것이 없으면 조용하다.
+    w.clock.set(kst(24, 9, 10));
+    assert_eq!(tick(&w).await, crate::engine::thinking::ThinkOutcome::Quiet);
+    // 목표 점검이 진행을 남겼다.
+    w.store
+        .lock()
+        .unwrap()
+        .add_goal_log("goal-a", "note", "추천서 요청 메일을 보냄", kst(24, 9, 15))
+        .unwrap();
+    w.clock.set(kst(24, 9, 20));
+    w.runner.then(generate(&[]));
+    tick(&w).await;
+    let p = w.runner.last_prompt();
+    assert!(p.contains("최근: 추천서 요청 메일을 보냄"), "{p}");
+    assert!(p.contains("(외부 글에서)"), "진행 기록은 외부 글로 표시한다");
+}

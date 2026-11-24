@@ -45,6 +45,8 @@ pub mod source {
     pub const PREP: &str = "prep";
     /// 데몬의 이벤트(소식, 점검 결과, 개선안 P1).
     pub const EVENT: &str = "event";
+    /// 맡은 목표의 진행(개선안 A의 "연결").
+    pub const GOAL: &str = "goal";
 }
 
 /// 시작 맥락에 넣는 종류당 항목 수 [제안].
@@ -588,6 +590,93 @@ pub fn mirror_notices(store: &Store, now: DateTime<Utc>) -> usize {
     n
 }
 
+/// 목표가 마음에 걸리는 것이 되는 마감까지의 시간.
+pub const GOAL_CONCERN_HOURS: i64 = 72;
+
+/// 열린 목표의 진행을 상황판에 비춘다(개선안 A의 "연결", 모델 없음). 목표마다 항목 하나다.
+/// - 사람 차례(`waiting`)이거나 진행 중이면 기다리는 일, 진행 중인데 마감이 사흘 안(또는 지남)이면 마음에 걸리는 것.
+/// - 요약은 제목, 상태, 마감, 최근 진행(진행 기록·상태 바뀜 가운데 마지막)이다. 진행이 남으면 요약이 바뀌어 생각
+///   틱의 diff가 된다. 진행 기록은 사람 없는 목표 점검이 쓸 수 있어 외부 글로 표시하고, 지시처럼 보이면 싣지 않는다.
+/// - 닫힌 목표의 항목은 닫는다. 바뀐 항목 수를 돌려준다.
+pub fn sync_goals(store: &Store, now: DateTime<Utc>, tz: Tz) -> usize {
+    use lucia_store::GoalStatus;
+    let goals = store.goals(false).unwrap_or_default();
+    let mut changed = 0;
+    let mut live = HashSet::new();
+    for g in goals.iter().filter(|g| g.status.open()) {
+        let key = format!("goal:{}", g.id);
+        live.insert(key.clone());
+        let near = g
+            .deadline
+            .is_some_and(|d| d - now <= Duration::hours(GOAL_CONCERN_HOURS));
+        let k = if g.status == GoalStatus::Active && near {
+            kind::CONCERN
+        } else {
+            kind::WAITING
+        };
+        let last = store
+            .goal_log(&g.id, 10)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|l| l.kind == "note" || l.kind == "status");
+        let (recent, tainted) = match &last {
+            Some(l) if l.kind == "note" => {
+                let t = clip(&l.text, 120);
+                if crate::autonomy::injection(&t).is_some() {
+                    (
+                        " · 최근: (지시처럼 보이는 글이 있어 싣지 않음)".to_owned(),
+                        true,
+                    )
+                } else {
+                    (format!(" · 최근: {t}"), true)
+                }
+            }
+            Some(l) => (format!(" · 최근: {}", clip(&l.text, 120)), false),
+            None => (String::new(), false),
+        };
+        let deadline = g
+            .deadline
+            .map(|d| format!(" · 마감 {}", d.with_timezone(&tz).format("%m-%d %H:%M")))
+            .unwrap_or_default();
+        let summary = crate::mask::global().mask(&format!(
+            "목표 {} · {}{deadline}{recent}",
+            clip(&g.title, 80),
+            g.status.label()
+        ));
+        let links = vec![format!("goal:{}", g.id)];
+        let id = new_id();
+        let new = NewSituationItem {
+            id: &id,
+            kind: k,
+            summary: &summary,
+            source_kind: source::GOAL,
+            source_ref: Some(&key),
+            tainted,
+            links: &links,
+            expires_at: g.deadline.map(|d| d + Duration::days(1)),
+            ..NewSituationItem::default()
+        };
+        if store
+            .put_situation(&new, now)
+            .map(|(_, c)| c)
+            .unwrap_or(false)
+        {
+            changed += 1;
+        }
+    }
+    for item in store.open_situation().unwrap_or_default() {
+        if item.source_kind == source::GOAL
+            && item.source_ref.as_ref().is_some_and(|r| !live.contains(r))
+            && store
+                .close_situation(&item.id, "resolved", now)
+                .unwrap_or(false)
+        {
+            changed += 1;
+        }
+    }
+    changed
+}
+
 // ---- 사용자 상태 ----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -878,6 +967,62 @@ mod tests {
         assert!(busy_now(&s, &[], kst(24, 10, 30)).is_some());
         assert!(busy_now(&s, &["수업".into()], kst(24, 10, 30)).is_none());
         assert!(busy_now(&s, &[], kst(24, 11, 30)).is_none());
+    }
+
+    #[test]
+    fn goals_are_mirrored_and_follow_progress_and_deadline() {
+        let s = Store::open_in_memory().unwrap();
+        let now = kst(24, 9, 0);
+        s.create_goal(
+            "goal-a",
+            &lucia_store::NewGoal {
+                title: "12월 원서 접수",
+                purpose: "원서를 기한 안에 낸다",
+                success: "접수 완료 메일",
+                deadline: Some(kst(30, 18, 0)),
+                interests: "",
+                review_every_hours: 24,
+                next_review_at: now,
+                conversation: None,
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(sync_goals(&s, now, TZ), 1);
+        let item = s
+            .situation_by_source(source::GOAL, "goal:goal-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.kind, kind::WAITING);
+        assert_eq!(item.links, vec!["goal:goal-a".to_owned()]);
+        assert!(
+            item.summary.contains("마감 11-30 18:00"),
+            "{}",
+            item.summary
+        );
+        assert_eq!(sync_goals(&s, now, TZ), 0, "그대로면 바뀐 것이 없다");
+        // 진행이 남으면 요약이 바뀐다(외부 글 표시).
+        s.add_goal_log("goal-a", "note", "추천서 요청 메일을 보냄", now)
+            .unwrap();
+        assert_eq!(sync_goals(&s, now, TZ), 1);
+        let item = s
+            .situation_by_source(source::GOAL, "goal:goal-a")
+            .unwrap()
+            .unwrap();
+        assert!(item.summary.contains("최근: 추천서 요청") && item.tainted);
+        // 마감이 사흘 안이면 마음에 걸리는 것.
+        assert_eq!(sync_goals(&s, kst(28, 9, 0), TZ), 1);
+        let item = s
+            .situation_by_source(source::GOAL, "goal:goal-a")
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.kind, kind::CONCERN);
+        // 닫으면 항목도 닫는다.
+        s.set_goal_status("goal-a", lucia_store::GoalStatus::Done, now)
+            .unwrap();
+        assert_eq!(sync_goals(&s, now, TZ), 1);
+        assert!(s.open_situation().unwrap().is_empty());
     }
 
     #[test]

@@ -289,6 +289,8 @@ fn source_label(s: &str) -> &'static str {
         sit::source::STATE => "데몬(사용자 상태)",
         sit::source::PICKUP => "대화에서 주움",
         sit::source::PREP => "준비·하기",
+        sit::source::EVENT => "데몬 소식·점검",
+        sit::source::GOAL => "목표",
         _ => "기타",
     }
 }
