@@ -430,3 +430,21 @@
 - 단계의 폼이 필요로 하는 사실(Discord 토큰·소유자 있음, Google 클라이언트·동의, 앱 목록, FCM, 이미지 키)은 연결 화면과 같은 스냅숏 칸(`snapshot.discord`, `.google`, `.clients`, `.app`, `.images`, `.gateway_binds`)을 그대로 읽는다. 비밀 값은 실리지 않는다(있는지만 알린다).
 - 이 화면의 폼은 연결 화면의 처리기를 같은 주소·같은 칸 이름으로 부른다. 처리기는 늘 연결 화면으로 돌려보내므로 `ActionForm`·`PostButton`·`Confirm`의 `stay`로 이 화면에 남는다(`pages.md` 5장).
 - 안내 끄기·켜기: `/start/dismiss`(홈으로), `/start/reopen`(이 화면으로).
+
+## 15. Code mode (결정 0070)
+
+설정 › 안전의 `code-mode` 구역과 자동화의 `programs` 구역이 읽는다. 계산은 `admin/derive.rs`의 `decorate_code_mode`다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `consts.code_mode.confirm_question`, `.points[]` | 처음 켤 때 확인 창의 질문과 알릴 점 여섯 줄: 기본 꺼짐, 재개 규칙, 켜면 일반 세션을 닫음, 사전 검토 없음과 같은 검사, 백그라운드는 해제 모드만, 격리된 실행기 |
+| `snapshot.code_mode.activation` | `{ on, requested, reason, blocked, confirmed }`(`repl::policy::Activation`) |
+| `snapshot.code_mode.ui.state` | `"on" \| "off" \| "unavailable" \| "blocked"`, `status_label`·`tone`이 따른다 |
+| `snapshot.code_mode.ui.reason`, `.runtime_text`, `.blocked_text` | 쓸 수 없는 까닭, 실행기 점검 실패, 설정 파일이 막았다는 안내(없으면 `null`) |
+| `snapshot.code_mode.ui.can_enable`, `.can_disable`, `.needs_confirm` | 켜기·끄기 단추를 보일지, 켤 때 확인 창(`confirm=1`)이 필요한지 |
+| `snapshot.code_mode.ui.choice_text`, `.config_text`, `.session_text`, `.background_text` | 그대로 적는 한 줄 |
+| `snapshot.code_mode.programs[]` | 최근 10개(새것부터). `code`는 8,000자, `value`는 4,000자까지 잘라 싣고, 원본 호출 JSON은 싣지 않는다 |
+| `programs[i].ui` | `status_label`, `tone`, `running`, `duration_text`, `tally_text`, `calls[]`(`{ seq, tool, tool_label, arg, decision, decision_label, tone, ok, result_text, ms }`, 앞 100개), `calls_omitted`, `value_cut`, `hardening`(`{ label, tone } \| null`) |
+
+- 시각은 `started_at`을 화면이 `Time`으로 적는다.
+- 켜기·끄기는 `POST /code-mode`(`enabled=on|off`, 처음 켤 때 `confirm=1`)다.

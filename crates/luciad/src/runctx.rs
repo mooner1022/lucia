@@ -78,7 +78,7 @@ pub fn register(run_id: &str, ctx: RunCtx) {
 /// 부모 실행 ID(코드 다리·다시 청하기의 꼬리를 뗀다).
 pub fn parent(run_id: &str) -> &str {
     let mut id = run_id;
-    for tail in ["-code", "-skill", "-routine", "-report", "-retry"] {
+    for tail in ["-code", "-skill", "-routine", "-repl", "-report", "-retry"] {
         if let Some(p) = id.strip_suffix(tail) {
             id = p;
         }

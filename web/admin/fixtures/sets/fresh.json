@@ -59,6 +59,17 @@
       ],
       "handover_max_secs": 900
     },
+    "code_mode": {
+      "confirm_question": "처음 켤 때는 아래를 읽고 확인해 주세요. 한 번 확인하면 다시 묻지 않습니다.",
+      "points": [
+        "기본은 꺼짐입니다. 켜야만 새 대화 세션이 Code mode로 시작합니다.",
+        "Code mode로 시작한 대화 세션은 Code mode가 켜져 있는 동안만 이어집니다. 끄면 그 세션을 닫고 다음 말부터 새 세션으로 시작합니다.",
+        "지금 켜면 지금의 일반 대화 세션을 닫고, 다음 말부터 Code mode 세션으로 시작합니다.",
+        "프로그램은 실행하기 전에 검토하지 않습니다. Lucia에는 자동 승인 분류기가 없습니다. 대신 프로그램 안의 모든 호출이 직접 부를 때와 같은 권한 검사, 훅, 승인 카드를 거칩니다.",
+        "뒤에서 도는 실행은 권한 모드가 해제일 때만 허용합니다.",
+        "프로그램은 파일도 네트워크도 직접 쓸 수 없는, 격리된 QuickJS 프로세스에서 돕니다."
+      ]
+    },
     "dev": {
       "default_cost_cap_usd": 3.0
     },
@@ -284,6 +295,7 @@
           "items": [
             "내 캘린더 쓰기·지우기: 카드 없이 바로 하고 DM에 닫힌 카드로 남긴다",
             "브라우저: 무엇을 하는지 확인하지 못한 단추·자리 누르기 같은 가벼운 확인을 묻지 않는다. 나가는 글 검사의 \"막기\"로 생긴 승인도 건너뛴다",
+            "브라우저 스크립트 실행: 요청을 보내거나 누르는 모양이어도 묻지 않고 활동 기록에 남긴다(결제·주문 페이지에서는 묻는다)",
             "저장된 로그인으로 다시 로그인할 때 묻지 않는다"
           ],
           "keeps": [
@@ -439,6 +451,36 @@
     ],
     "checks_at": "2026-11-16T10:25:00Z",
     "clients": [],
+    "code_mode": {
+      "activation": {
+        "blocked": false,
+        "confirmed": false,
+        "on": false,
+        "reason": null,
+        "requested": false
+      },
+      "background": 0,
+      "choice": null,
+      "config": null,
+      "programs": [],
+      "runtime_error": "QuickJS 실행기를 시작하지 못했다(luciad repl-worker: 커널이 Landlock를 지원하지 않는다)",
+      "session_is_code": false,
+      "ui": {
+        "background_text": "뒤에서 도는 프로그램: 없음",
+        "blocked_text": null,
+        "can_disable": false,
+        "can_enable": true,
+        "choice_text": "관리 화면의 선택: 고른 적 없음",
+        "config_text": "설정 파일: 정하지 않음",
+        "needs_confirm": true,
+        "reason": null,
+        "runtime_text": "프로그램 실행기 점검이 실패했습니다: QuickJS 실행기를 시작하지 못했다(luciad repl-worker: 커널이 Landlock를 지원하지 않는다)",
+        "session_text": "지금 대화 세션: 없음(다음 말에서 새로 시작합니다)",
+        "state": "off",
+        "status_label": "꺼짐",
+        "tone": "muted"
+      }
+    },
     "compact_at_tokens": 100000,
     "daily_cap": null,
     "dev_allow_hosts": "",

@@ -46,6 +46,8 @@ pub struct Runtime<C> {
     pub models: crate::models::MainModel,
     /// 전용 앱의 기능을 부르는 도구가 접속 API를 찾는 자리(결정 0053). 데몬이 채운다.
     pub app: mcp::AppSlot,
+    /// Code mode(결정 0070). 데몬이 관리 페이지에 잇는다.
+    pub repl: Arc<crate::repl::Repl>,
 }
 
 pub fn open_store(cfg: &Config) -> anyhow::Result<Arc<Mutex<Store>>> {
@@ -435,6 +437,31 @@ pub async fn build<C: ChannelAdapter>(
         }),
         files: files.clone(),
     };
+    // Code mode(결정 0070): 프로그램은 이 바이너리의 자식 프로세스(QuickJS)에서 돌고, 도구는 이 데몬의 MCP 서버를
+    // 실행별 토큰으로 다시 부른다. 셸·훅은 상주 VM에서. 켜졌는지는 대화마다 본다(기본 꺼짐).
+    let repl = {
+        let url = Arc::new(std::sync::OnceLock::new());
+        let _ = url.set(format!("http://{}/mcp", cfg.mcp.bind));
+        if let Ok(store) = store.lock() {
+            let _ = store.close_running_repl_programs(chrono::Utc::now());
+        }
+        let repl = Arc::new(crate::repl::Repl::new(
+            crate::repl::Limits::default(),
+            Arc::new(crate::repl::ProcessLauncher),
+            Arc::new(crate::repl::McpTools {
+                url,
+                tokens: tokens.clone(),
+            }),
+            Some(Arc::new(crate::repl::vm::SbxVm::new(
+                cfg.sandbox.sbx.clone(),
+            ))),
+            store.clone(),
+            tz,
+            cfg.code_mode.enabled,
+        ));
+        let _ = repl.self_test().await;
+        repl
+    };
     let mcp = mcp::serve(
         ServeOptions {
             bind: cfg.mcp.bind,
@@ -469,6 +496,7 @@ pub async fn build<C: ChannelAdapter>(
             notes: Some(notes.clone()),
             images: Some(images),
             app: Some(app_slot.clone()),
+            repl: Some(repl.clone()),
         },
         reports_tx,
     )
@@ -508,6 +536,7 @@ pub async fn build<C: ChannelAdapter>(
                 net: script_net.clone(),
                 store: store.clone(),
             }),
+        repl: Some(repl.clone()),
     };
     // 상주 샌드박스가 출구 프록시 포트에 닿게 한다(내장 도구를 열고 프록시가 떠 있을 때만. 아니면 치운다).
     // 프록시는 통행증이 있어야 지나가므로, 통행증을 받지 못한 실행은 닿아도 나가지 못한다.
@@ -555,7 +584,8 @@ pub async fn build<C: ChannelAdapter>(
         access,
         clock.clone(),
     )
-    .with_files(files);
+    .with_files(files)
+    .with_repl(Some(repl.clone()));
     if let Some(posts) = held_posts_engine {
         engine = engine.with_approvals(posts);
     }
@@ -590,5 +620,6 @@ pub async fn build<C: ChannelAdapter>(
         profile_access,
         models,
         app: app_slot,
+        repl,
     })
 }

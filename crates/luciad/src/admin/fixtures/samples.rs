@@ -15,11 +15,12 @@ use lucia_store::{
 };
 
 use crate::admin::snapshot::{
-    BackupView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView, RoutineView,
-    SetupView, Snapshot, SourceView, Tone,
+    BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView,
+    RoutineView, SetupView, Snapshot, SourceView, Tone,
 };
 use crate::check::Check;
 use crate::discord_ctl::DiscordState;
+use crate::repl::policy::Activation;
 
 pub(super) const CSRF: &str = "csrf-fixture-0123456789";
 
@@ -345,6 +346,7 @@ pub(super) fn healthy() -> Snapshot {
         watches: vec![],
         watch_now_daily: 20,
         security_mode: crate::security::Mode::Standard,
+        code_mode: Default::default(),
         routines: vec![],
         scripts_sandbox: None,
         site_grants: vec![],
@@ -371,6 +373,11 @@ pub(super) fn healthy() -> Snapshot {
 
 pub(super) fn fresh() -> Snapshot {
     let mut s = healthy();
+    // Code mode는 꺼져 있지만 프로그램 실행기 점검이 실패했다(켜기 전에 알려 준다).
+    s.code_mode.runtime_error = Some(
+        "QuickJS 실행기를 시작하지 못했다(luciad repl-worker: 커널이 Landlock를 지원하지 않는다)"
+            .into(),
+    );
     s.browser = None;
     // 접속 API는 켰지만 앱 토큰도 푸시도 아직 없다(초기 설정의 앱 단계가 폼을 모두 보인다).
     s.gateway_binds = vec!["192.168.0.10:8790".parse().unwrap()];
@@ -427,6 +434,24 @@ pub(super) fn troubled() -> Snapshot {
     s.discord.owner = None;
     s.discord.notify = None;
     s.setup.dismissed = true;
+    // Code mode: 켜 달라고 했고 확인도 했지만 프로그램 실행기 점검이 실패해 쓸 수 없다(기록은 비어 있다).
+    let why =
+        "QuickJS 실행기를 시작하지 못했다(luciad repl-worker: 커널이 Landlock를 지원하지 않는다)";
+    s.code_mode = CodeModeView {
+        activation: Activation {
+            on: false,
+            requested: true,
+            reason: Some(format!("프로그램 실행기를 쓸 수 없다: {why}")),
+            blocked: false,
+            confirmed: true,
+        },
+        choice: Some(true),
+        config: None,
+        runtime_error: Some(why.into()),
+        background: 0,
+        session_is_code: false,
+        programs: Vec::new(),
+    };
     s.google.scopes = Some(crate::google_auth::SCOPE_GMAIL_READ.into());
     s.google.consent_minutes_left = Some(7);
     s.google.sources[1].state = source("gmail", Some("Gmail history: HTTP 500"));
@@ -482,6 +507,7 @@ pub(super) fn full() -> Snapshot {
     let mut s = healthy();
     let now = s.now;
     let h = |n: i64| now - Duration::hours(n);
+    s.code_mode = code_mode_on(now);
     s.discord.state = DiscordState::Connected {
         bot: q("discord-bot"),
     };
@@ -1240,6 +1266,17 @@ pub(super) fn alt() -> Snapshot {
     s.egress_block = false;
     s.quiet_calendar = false;
     s.security_mode = crate::security::Mode::Strict;
+    // Code mode: 관리 화면은 켜 두었지만 설정 파일이 꺼 두어 쓸 수 없다(예전 기록은 그대로 보인다).
+    s.code_mode.activation = Activation {
+        on: false,
+        requested: true,
+        reason: Some("설정 파일([code_mode] enabled)이(가) 껐다(끄기가 이긴다)".into()),
+        blocked: true,
+        confirmed: true,
+    };
+    s.code_mode.config = Some(false);
+    s.code_mode.background = 0;
+    s.code_mode.session_is_code = false;
     s.scripts_sandbox = None;
     s.gateway_binds = Vec::new();
     s.browser = None;
@@ -1263,6 +1300,288 @@ pub(super) fn open_security() -> Snapshot {
     let mut s = full();
     s.security_mode = crate::security::Mode::Open;
     s
+}
+
+// ---------- Code mode(결정 0070) ----------
+
+/// 켜져 있고(확인도 마쳤다) 상주 세션이 Code mode 세션이며 뒤에서 도는 프로그램이 하나 있는 상태.
+fn code_mode_on(now: DateTime<Utc>) -> CodeModeView {
+    CodeModeView {
+        activation: Activation {
+            on: true,
+            requested: true,
+            reason: None,
+            blocked: false,
+            confirmed: true,
+        },
+        choice: Some(true),
+        config: None,
+        runtime_error: None,
+        background: 1,
+        session_is_code: true,
+        programs: code_programs(now),
+    }
+}
+
+const HARDENED: &str = r#"{"landlock":"full","no_new_privs":true,"rlimits":true}"#;
+
+/// 호출 기록 하나(`repl::CallRecord`의 JSON 꼴).
+fn call(
+    seq: u64,
+    tool: &str,
+    arg: &str,
+    decision: serde_json::Value,
+    ok: bool,
+    result: &str,
+    ms: u64,
+) -> serde_json::Value {
+    let mut c = serde_json::json!({
+        "seq": seq, "tool": tool, "arg": arg, "ok": ok, "result": result, "ms": ms,
+    });
+    if let (Some(map), Some(d)) = (c.as_object_mut(), decision.as_object()) {
+        map.extend(d.clone());
+    }
+    c
+}
+
+fn allowed() -> serde_json::Value {
+    serde_json::json!({ "decision": "allowed" })
+}
+
+fn refused(kind: &str, why: &str) -> serde_json::Value {
+    serde_json::json!({ "decision": kind, "why": why })
+}
+
+/// 최근 프로그램(새것부터): 뒤에서 도는 것, 끝난 것(호출이 많고 값이 긴 것, 호출이 없는 것), 예외, 시간 초과, 멈춤.
+fn code_programs(now: DateTime<Utc>) -> Vec<lucia_store::ReplProgram> {
+    let m = |n: i64| now - Duration::minutes(n);
+    let program =
+        |id: &str, started: DateTime<Utc>, status: &str, code: &str| lucia_store::ReplProgram {
+            id: id.into(),
+            run_id: "chat-1".into(),
+            started_at: started,
+            finished_at: None,
+            status: status.into(),
+            background: false,
+            code: code.into(),
+            calls: "[]".into(),
+            value: None,
+            value_chars: None,
+            error: None,
+            duration_ms: None,
+            hardening: Some(HARDENED.into()),
+        };
+
+    // 1. 뒤에서 도는 프로그램(호출 기록은 끝난 뒤에 남는다).
+    let mut watching = program(
+        "prog-7e1c4a90",
+        m(12),
+        "running",
+        r#"// 새 공지가 올라올 때까지 5분마다 확인하고, 올라오면 제목만 돌려준다.
+const seen = new Set();
+for (let round = 0; round < 24; round++) {
+  const board = await tools.browser_read({ url: 'https://lms.example.edu/course/1042/notices' });
+  const fresh = board.items.filter((item) => !seen.has(item.id));
+  if (fresh.length > 0) {
+    fresh.forEach((item) => seen.add(item.id));
+    return fresh.map((item) => item.title);
+  }
+  await sleep(5 * 60 * 1000);
+}
+null"#,
+    );
+    watching.background = true;
+
+    // 2. 끝났다: 여러 도구를 묶었고, 하나는 거부됐고 하나는 실패했다. 값이 길어 잘렸다.
+    let mut digest = program(
+        "prog-3b92f6d1",
+        m(47),
+        "done",
+        r#"// 지난 7일 안에 온 과제 관련 메일을 모아 일정과 겹치는 마감만 추린다.
+const threads = await tools.mail_search({ query: '과제 OR 제출 OR 마감', newer_than: '7d', max: 20 });
+const events = await tools.calendar_read({ days: 14 });
+const due = [];
+for (const thread of threads.items) {
+  const mail = await tools.mail_read({ id: thread.id });
+  const match = /(\d{1,2})월\s*(\d{1,2})일/.exec(mail.body);
+  if (!match) continue;
+  const clash = events.items.find((e) => e.start.startsWith(`2026-${match[1].padStart(2, '0')}-${match[2].padStart(2, '0')}`));
+  due.push({ subject: mail.subject, from: mail.from, due: `${match[1]}/${match[2]}`, clash: clash ? clash.title : null });
+}
+const note = await $`wc -c ${'/workspace/notes/due.md'}`;
+await write('/workspace/notes/due.md', due.map((d) => `- ${d.due} ${d.subject} (${d.from})`).join('\n'));
+due.sort((a, b) => a.due.localeCompare(b.due));
+due"#,
+    );
+    digest.finished_at = Some(m(47) + Duration::milliseconds(8_420));
+    digest.duration_ms = Some(8_420);
+    digest.calls = serde_json::json!([
+        call(
+            1,
+            "mail_search",
+            "과제 OR 제출 OR 마감 newer_than=7d",
+            allowed(),
+            true,
+            "1832자",
+            640
+        ),
+        call(
+            2,
+            "calendar_read",
+            "days=14",
+            allowed(),
+            true,
+            "2410자",
+            380
+        ),
+        call(
+            3,
+            "mail_read",
+            "id=18f3a2c9d0e1",
+            allowed(),
+            true,
+            "5120자",
+            410
+        ),
+        call(
+            4,
+            "mail_read",
+            "id=18f3a2c9d0e2",
+            allowed(),
+            true,
+            "3377자",
+            395
+        ),
+        call(
+            5,
+            "mail_read",
+            "id=18f3a2c9d0e3",
+            allowed(),
+            false,
+            "메일을 찾지 못했다(이미 지워졌을 수 있다)",
+            120
+        ),
+        call(
+            6,
+            "Bash",
+            "wc -c /workspace/notes/due.md",
+            allowed(),
+            false,
+            "wc: /workspace/notes/due.md: No such file or directory",
+            210
+        ),
+        call(
+            7,
+            "Write",
+            "/workspace/notes/due.md",
+            refused(
+                "denied",
+                "실행 범위 밖이다: /workspace/notes에는 쓸 수 없다"
+            ),
+            false,
+            "실행 범위 밖이다",
+            4
+        ),
+    ])
+    .to_string();
+    let long_value = "[{\"subject\":\"[데이터구조] 3주차 과제 제출 안내\",\"from\":\"prof@example.edu\",\"due\":\"11/21\",\"clash\":\"동아리 모임\"},".repeat(12);
+    digest.value_chars = Some(long_value.chars().count() as i64 * 3);
+    digest.value = Some(long_value);
+
+    // 3. 예외로 끝났다.
+    let mut broken = program(
+        "prog-a04d58e2",
+        m(130),
+        "error",
+        r#"const result = await tools.web_search({ query: '2026학년도 2학기 수강신청 일정' });
+const first = result.items[0];
+first.snippet.slice(0, 200)"#,
+    );
+    broken.finished_at = Some(m(130) + Duration::milliseconds(1_150));
+    broken.duration_ms = Some(1_150);
+    broken.calls = serde_json::json!([call(
+        1,
+        "web_search",
+        "2026학년도 2학기 수강신청 일정",
+        allowed(),
+        true,
+        "0자",
+        1_020
+    )])
+    .to_string();
+    broken.error = Some("TypeError: Cannot read properties of undefined (reading 'snippet')\n    at <eval> (program.js:3)".into());
+
+    // 4. 시간 초과로 멈췄다: 훅이 시간 안에 끝나지 않은 호출이 있다.
+    let mut slow = program(
+        "prog-5c6e0b37",
+        m(260),
+        "timeout",
+        r#"const out = [];
+for (const host of ['a.example.edu', 'b.example.edu', 'c.example.edu']) {
+  out.push(await $`curl -s -m 20 ${'https://' + host + '/status'}`);
+}
+out"#,
+    );
+    slow.finished_at = Some(m(260) + Duration::seconds(65));
+    slow.duration_ms = Some(65_000);
+    slow.calls = serde_json::json!([
+        call(
+            1,
+            "Bash",
+            "curl -s -m 20 https://a.example.edu/status",
+            allowed(),
+            true,
+            "412자",
+            18_300
+        ),
+        call(
+            2,
+            "Bash",
+            "curl -s -m 20 https://b.example.edu/status",
+            refused("hook_incomplete", "훅이 30초 안에 끝나지 않았다"),
+            false,
+            "훅이 30초 안에 끝나지 않았다",
+            30_000
+        ),
+    ])
+    .to_string();
+    slow.error = Some("TimeoutError: 프로그램이 60초 안에 끝나지 않았다".into());
+    slow.hardening = Some(r#"{"landlock":"partial","no_new_privs":true,"rlimits":true}"#.into());
+
+    // 5. 호출 없이 끝났다.
+    let mut tiny = program(
+        "prog-91d7c3a5",
+        m(300),
+        "done",
+        "[1, 2, 3].map((n) => n * 2).join(', ')",
+    );
+    tiny.finished_at = Some(m(300) + Duration::milliseconds(35));
+    tiny.duration_ms = Some(35);
+    tiny.value = Some("2, 4, 6".into());
+    tiny.value_chars = Some(7);
+
+    // 6. 데몬이 다시 떠서 멈췄다(시간만 남았고 걸린 시간은 기록이 없다). 훅이 막은 호출이 있다.
+    let mut cut = program(
+        "prog-e2f8a617",
+        m(1_500),
+        "aborted",
+        "await tools.mail_send({ to: 'prof@example.edu', subject: '문의', body: '…' })",
+    );
+    cut.finished_at = Some(m(1_500) + Duration::seconds(40));
+    cut.error = Some("데몬이 다시 떠 멈췄다".into());
+    cut.calls = serde_json::json!([call(
+        1,
+        "mail_send",
+        "prof@example.edu",
+        refused("hook_failed", "훅이 잘못된 출력을 냈다"),
+        false,
+        "훅이 잘못된 출력을 냈다",
+        90
+    )])
+    .to_string();
+    cut.hardening = None;
+
+    vec![watching, digest, broken, slow, tiny, cut]
 }
 
 // ---------- 화면에 곁들이는 값 ----------

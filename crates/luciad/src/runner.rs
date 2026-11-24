@@ -117,6 +117,8 @@ pub struct ClaudeAgentRunner {
     pub chat_timeout: Duration,
     /// 사람이 대화 중인 실행에 내장 도구를 연다(`sandbox.native_tools`). `None`이면 열지 않는다.
     pub native: Option<NativeTools>,
+    /// Code mode(결정 0070): 실행 맥락을 적고, 실행이 끝나면 그 실행의 포그라운드 프로그램을 멈춘다.
+    pub repl: Option<Arc<crate::repl::Repl>>,
 }
 
 /// 첫 시도에서 API 응답 머리를 기다리는 시간(밀리초) [제안]. 공식 문서(env-vars, errors): 설정하지 않으면 직접 API는
@@ -132,20 +134,28 @@ impl ClaudeAgentRunner {
             .filter(|_| request.profile == RunProfile::Chat && request.target.is_none())
     }
 
-    fn command(&self, request: &AgentRequest, token: &str, proxy: Option<&str>) -> ClaudeCommand {
-        let mode = match request.session {
-            SessionStart::New(id) => SessionMode::New(id),
-            SessionStart::Resume(id) => SessionMode::Resume(id),
-        };
-        let native = self.native_for(request);
+    /// 이 실행에 여는 Claude Code 내장 도구.
+    fn builtin_for(&self, request: &AgentRequest) -> Vec<String> {
         let mut builtin: Vec<String> = if self.web_search {
             BUILTIN_TOOLS.iter().map(|t| (*t).to_owned()).collect()
         } else {
             Vec::new()
         };
-        if native.is_some() {
+        if self.native_for(request).is_some() {
             builtin.extend(CHAT_TOOLS.iter().map(|t| (*t).to_owned()));
         }
+        builtin
+    }
+
+    /// claude 실행의 환경 변수. Code mode의 셸·훅도 같은 것으로 돈다(결정 0070).
+    fn env_for(
+        &self,
+        request: &AgentRequest,
+        token: &str,
+        proxy: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let native = self.native_for(request);
+        let builtin = self.builtin_for(request);
         let mut env: Vec<(String, String)> = [
             ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
             // 2분 넘은 MCP 호출이 백그라운드로 넘어가 -p에서 결과를 잃지 않게(문서, PoC P6).
@@ -173,6 +183,17 @@ impl ClaudeAgentRunner {
                 env.push(("LUCIA_PROXY".to_owned(), proxy.to_owned()));
             }
         }
+        env
+    }
+
+    fn command(&self, request: &AgentRequest, token: &str, proxy: Option<&str>) -> ClaudeCommand {
+        let mode = match request.session {
+            SessionStart::New(id) => SessionMode::New(id),
+            SessionStart::Resume(id) => SessionMode::Resume(id),
+        };
+        let native = self.native_for(request);
+        let builtin = self.builtin_for(request);
+        let env = self.env_for(request, token, proxy);
         let mut cmd = ClaudeCommand::new(&self.sbx, &self.workdir, mode);
         cmd.prefix = sbx_exec_prefix(&self.sandbox, Some(&self.workdir), &env);
         cmd.model = Some(request.model.clone());
@@ -189,6 +210,13 @@ impl ClaudeAgentRunner {
         cmd.restricted = true;
         cmd.tools = Some(builtin);
         cmd.allowed_tools = allowed_tools(request.profile, self.web_search);
+        // Code mode 세션의 대화(결정 0070): 실행 도구와 이어 기다리기.
+        if request.grants().has_group(crate::tools::Group::Repl) {
+            for t in [crate::repl::TOOL, crate::repl::WAIT_TOOL] {
+                cmd.allowed_tools
+                    .push(format!("mcp__{MCP_SERVER_NAME}__{t}"));
+            }
+        }
         if native.is_some() {
             cmd.allowed_tools
                 .extend(CHAT_TOOLS.iter().map(|t| (*t).to_owned()));
@@ -264,6 +292,10 @@ impl AgentRunner for ClaudeAgentRunner {
     }
 
     async fn stop(&self, run_id: &str) -> bool {
+        // 그 실행의 Code mode 프로그램도 멈춘다(결정 0070). 뒤로 넘긴 것은 그대로 돈다.
+        if let Some(repl) = &self.repl {
+            repl.stop_run(run_id);
+        }
         match self.tokens.token_of(run_id) {
             Some(token) => self.kill_in_vm(&token).await == "끝냄",
             None => false,
@@ -272,9 +304,7 @@ impl AgentRunner for ClaudeAgentRunner {
 
     async fn run(&self, request: AgentRequest) -> AgentResponse {
         let run = RunId(request.run_id.clone());
-        let token = self
-            .tokens
-            .issue_with(run.clone(), request.profile.grants());
+        let token = self.tokens.issue_with(run.clone(), request.grants());
         // 쉘의 인터넷 통행증(결정 0058·0059): 내장 도구를 여는 실행에만, 나가는 글 검사가 "막기"가 아닐 때
         // (프록시는 TLS 안을 보지 못한다). 실행이 끝나면 거두고 열린 연결도 끊는다.
         let pass = self.native_for(&request).and_then(|native| {
@@ -287,6 +317,22 @@ impl AgentRunner for ClaudeAgentRunner {
         });
         let proxy = pass.as_ref().map(|(p, daemon)| p.proxy_url(daemon));
         let mut cmd = self.command(&request, &token, proxy.as_deref());
+        // Code mode 세션의 대화(결정 0070): 프로그램의 셸·훅이 이 실행과 같은 환경으로 돌게 맥락을 적는다.
+        let code_mode = request.grants().has_group(crate::tools::Group::Repl);
+        if let (Some(repl), true) = (&self.repl, code_mode) {
+            repl.register_run(
+                &request.run_id,
+                crate::repl::RunContext {
+                    sandbox: self.sandbox.clone(),
+                    workdir: self.workdir.clone(),
+                    plugin_dir: self.plugin_dir.clone(),
+                    env: self.env_for(&request, &token, proxy.as_deref()),
+                    events: request.events.clone(),
+                    session: request.session.id().to_string(),
+                    native: self.native_for(&request).is_some(),
+                },
+            );
+        }
         // 받을 곳이 있으면(채팅) 부분 메시지를 켜서 report_result의 summary를 받는 대로 넘긴다(결정 0005).
         cmd.include_partial_messages = request.events.is_some();
         let sink = request.events.clone();
@@ -340,6 +386,9 @@ impl AgentRunner for ClaudeAgentRunner {
                 },
             )
             .await;
+        if let (Some(repl), true) = (&self.repl, code_mode) {
+            repl.end_run(&request.run_id);
+        }
         self.tokens.revoke(&token);
         // 쉘이 나간 곳을 활동 기록에 남기고 통행증을 거둔다.
         if let (Some((pass, _)), Some(native)) = (pass, self.native.as_ref()) {
@@ -608,6 +657,7 @@ mod tests {
             web_search: r.web_search,
             chat_timeout: r.chat_timeout,
             native: None,
+            repl: None,
         }
     }
 
@@ -705,6 +755,7 @@ mod tests {
                 net: None,
                 store: Arc::new(Mutex::new(lucia_store::Store::open_in_memory().unwrap())),
             }),
+            repl: None,
         };
         let request = AgentRequest {
             run_id: "r".into(),
@@ -716,6 +767,7 @@ mod tests {
             profile: RunProfile::Background,
             target: None,
             budget_usd: None,
+            code_mode: false,
         };
         let args = runner.command(&request, "tok", None).args();
         let joined = args.join(" ");

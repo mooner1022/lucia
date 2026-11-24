@@ -133,6 +133,8 @@ pub struct AdminState {
     /// 프로필 그림을 정하는 곳(결정 0064). Lucia의 도구와 같은 것을 붙인다(앱·Discord에 닿는 길이 같다).
     /// 없으면 그림은 올리지 못하고, 이름은 저장소에만 적는다.
     profile: std::sync::OnceLock<crate::profile::ProfileAccess>,
+    /// Code mode(결정 0070): 켜짐 판단(실행기 점검 포함)과 뒤에서 도는 프로그램 수.
+    repl: std::sync::OnceLock<Arc<crate::repl::Repl>>,
     /// 시험: 화면이 물을 때 시험 데이터로 답한다(없으면 처리기로 넘어간다). 화면 검사(브라우저)가 쓴다.
     #[cfg(test)]
     fixture: std::sync::OnceLock<FixturePages>,
@@ -181,6 +183,7 @@ impl AdminState {
             app_push: std::sync::OnceLock::new(),
             models: std::sync::OnceLock::new(),
             profile: std::sync::OnceLock::new(),
+            repl: std::sync::OnceLock::new(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
             config,
@@ -208,6 +211,24 @@ impl AdminState {
     /// 프로필 그림을 정하는 곳을 붙인다(결정 0064). 소유자가 올린 그림도 Lucia의 도구와 같은 길로 앱과 Discord에 닿는다.
     pub fn set_profile(&self, profile: crate::profile::ProfileAccess) {
         let _ = self.profile.set(profile);
+    }
+
+    pub fn set_repl(&self, repl: Arc<crate::repl::Repl>) {
+        let _ = self.repl.set(repl);
+    }
+
+    /// Code mode 판단. 데몬이 붙인 것이 없으면(시험) 설정과 저장소만으로.
+    fn code_mode_activation(&self, store: &Store) -> crate::repl::policy::Activation {
+        match self.repl.get() {
+            Some(r) => r.activation(store),
+            None => crate::repl::policy::activation(
+                store,
+                self.config.code_mode.enabled,
+                std::env::var(crate::repl::policy::ENV).ok().as_deref(),
+                crate::repl::policy::ci_marker(),
+                Ok(()),
+            ),
+        }
     }
 
     /// 로그인한 뒤 처음 보여 줄 화면(결정 0064): 대화할 곳이 없고 초기 설정 안내를 끄지 않았으면 초기 설정, 아니면 홈.
@@ -1180,6 +1201,31 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             .collect(),
         watch_now_daily: crate::watch::now_daily(&store),
         security_mode: crate::security::mode(&store),
+        code_mode: snapshot::CodeModeView {
+            activation: state.code_mode_activation(&store),
+            choice: setting(crate::repl::policy::ENABLED_KEY)
+                .and_then(|v| crate::repl::policy::parse_flag(&v)),
+            config: state.config.code_mode.enabled,
+            runtime_error: state.repl.get().and_then(|r| r.runtime_error()),
+            background: state.repl.get().map_or(0, |r| r.background_count()),
+            session_is_code: store
+                .active_session(lucia_store::SessionRole::Resident)
+                .ok()
+                .flatten()
+                .is_some_and(|s| crate::repl::policy::is_code_session(&store, &s.id)),
+            // 스냅숏은 모든 화면 응답에 실리므로 줄여서 싣는다: 최근 10개, 본문 8,000자, 값 4,000자.
+            // 값이 잘렸는지는 `value_chars`(자르기 전 글자 수)로 화면이 안다.
+            programs: store
+                .recent_repl_programs(10)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|mut p| {
+                    p.code = clip_chars(&p.code, 8_000, "\n…(관리 화면에는 앞 8,000자만 싣는다)");
+                    p.value = p.value.map(|v| clip_chars(&v, 4_000, "…"));
+                    p
+                })
+                .collect(),
+        },
         keep_days: store
             .setting(crate::engine::wrapup::keys::KEEP_DAYS)
             .ok()
@@ -3778,6 +3824,116 @@ async fn watch_edit(
     Redirect::to(Page::Automation.path()).into_response()
 }
 
+/// 글을 `max`자까지 자르고 잘렸으면 `tail`을 붙인다.
+fn clip_chars(text: &str, max: usize, tail: &str) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push_str(tail);
+    out
+}
+
+#[derive(Deserialize)]
+struct CodeModeForm {
+    csrf: String,
+    /// `on` | `off`.
+    enabled: String,
+    /// 처음 켤 때 확인 화면에서 확인했다.
+    #[serde(default)]
+    confirm: Option<String>,
+    #[serde(default)]
+    back: Option<String>,
+}
+
+/// Code mode 켜고 끄기(결정 0070). 처음 켤 때는 확인(재개 제약과 검사 방식)을 받아 저장한다. 설정 파일이 껐으면
+/// 켜지 않는다(끄기가 이긴다). 켜면 지금 상주 세션이 일반 세션일 때 닫아, 다음 말부터 Code mode 세션으로 시작한다
+/// (일반 세션은 켜져도 일반으로 이어지므로, 닫지 않으면 길게 가는 상주 세션에서 켠 것이 보이지 않는다).
+async fn code_mode(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Form(f): Form<CodeModeForm>,
+) -> Response {
+    use crate::repl::policy;
+    let id = match authorize(&state, &headers, &f.csrf) {
+        Ok(id) => id,
+        Err(r) => return r.into_response(),
+    };
+    let back = back_path(f.back.as_deref());
+    let now = Utc::now();
+    let (tone, text) = match f.enabled.as_str() {
+        "on" => {
+            let store = state.store();
+            if state.config.code_mode.enabled == Some(false) {
+                (
+                    Tone::Bad,
+                    "설정 파일([code_mode] enabled = false)이 꺼 두어 켤 수 없습니다.".to_owned(),
+                )
+            } else if store
+                .setting(policy::CONFIRMED_KEY)
+                .ok()
+                .flatten()
+                .is_none()
+                && f.confirm.as_deref() != Some("1")
+            {
+                (
+                    Tone::Bad,
+                    "처음 켤 때는 안내를 읽고 확인해야 합니다.".to_owned(),
+                )
+            } else {
+                let _ = store.set_setting(policy::CONFIRMED_KEY, &now.to_rfc3339(), now);
+                let saved = store.set_setting(policy::ENABLED_KEY, "on", now);
+                // 지금 세션이 일반 세션이면 닫는다: 다음 말이 Code mode 세션을 연다.
+                let closed = match store.active_session(lucia_store::SessionRole::Resident) {
+                    Ok(Some(s)) if !policy::is_code_session(&store, &s.id) => {
+                        store.close_session(&s.id, now).is_ok()
+                    }
+                    _ => false,
+                };
+                let _ = store.add_activity("code_mode", "Code mode를 켰다(관리 페이지)", None, now);
+                let activation = state.code_mode_activation(&store);
+                match (saved, activation.on) {
+                    (Err(e), _) => (Tone::Bad, format!("저장하지 못했습니다: {e}")),
+                    (Ok(()), true) => (
+                        Tone::Ok,
+                        if closed {
+                            "Code mode를 켰습니다. 지금 대화 세션을 닫았으니 다음 말부터 Code mode 세션으로 시작합니다."
+                                .to_owned()
+                        } else {
+                            "Code mode를 켰습니다. 다음 새 대화 세션부터 적용됩니다.".to_owned()
+                        },
+                    ),
+                    (Ok(()), false) => (
+                        Tone::Warn,
+                        format!(
+                            "켜기를 저장했지만 지금은 쓸 수 없습니다: {}",
+                            activation.reason.unwrap_or_default()
+                        ),
+                    ),
+                }
+            }
+        }
+        "off" => {
+            let store = state.store();
+            match store.set_setting(policy::ENABLED_KEY, "off", now) {
+                Ok(()) => {
+                    let _ =
+                        store.add_activity("code_mode", "Code mode를 껐다(관리 페이지)", None, now);
+                    (
+                        Tone::Ok,
+                        "Code mode를 껐습니다. Code mode 세션은 다음 말에서 닫히고 새 세션으로 시작합니다(뒤에서 도는 프로그램은 끝까지 돕니다)."
+                            .to_owned(),
+                    )
+                }
+                Err(e) => (Tone::Bad, format!("저장하지 못했습니다: {e}")),
+            }
+        }
+        _ => (Tone::Bad, "on 또는 off만 받습니다.".to_owned()),
+    };
+    flash(&state, &id, tone, text);
+    Redirect::to(back).into_response()
+}
+
 #[derive(Deserialize)]
 struct SecurityForm {
     csrf: String,
@@ -5313,6 +5469,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/watch-edit/{wid}", post(watch_edit))
         .route("/watch-settings", post(watch_settings))
         .route("/security/mode", post(security_mode))
+        .route("/code-mode", post(code_mode))
         .route("/totp/start", post(totp_start))
         .route("/totp/confirm", post(totp_confirm))
         .route("/totp/disable", post(totp_disable))

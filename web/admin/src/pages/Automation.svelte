@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { num } from '../lib/format';
   import type { PageData } from '../lib/types';
   import type { Snapshot } from '../lib/types.gen';
   import {
@@ -22,6 +23,7 @@
     TextArea,
     TextField,
     Time,
+    TONE_ICON,
   } from '../ui';
 
   // 자동화: 반복 루틴(결정 0025)과 페이지 감시(결정 0019·0036). 사람이 없을 때 스스로 도는 일이다.
@@ -29,8 +31,10 @@
   let { data }: { data: PageData } = $props();
   const s = $derived(data.snapshot);
   const watchConsts = $derived(data.consts.watch);
+  const pathOf = (key: string) => data.consts.pages.find((p) => p.key === key)?.path ?? '/';
 
   type Routine = Snapshot['routines'][number];
+  type Program = Snapshot['code_mode']['programs'][number];
   // watches[i]는 [감시, 원천 상태 | null] 짝이다. 생성된 타입은 이 짝과 같은 모양의 배열 한 가지를 더 섞어 적었다.
   type WatchPair = Extract<Snapshot['watches'][number], readonly [unknown, unknown]>;
   type Watch = WatchPair[0];
@@ -109,12 +113,60 @@
   {/if}
 {/snippet}
 
+<!-- Code mode 프로그램의 접어 둘 것: 코드, 내부 호출, 오류와 마지막 값, 격리 상태 -->
+{#snippet programFolds(p: Program)}
+  <Disclosure summary="코드, 호출, 값 보기">
+    <h3>코드</h3>
+    <CodeBlock text={p.code} label={`프로그램 ${p.id} 코드`} />
+    <h3>내부 호출</h3>
+    {#if p.ui.running}
+      <Text size="sm" tone="muted" block>호출 기록은 프로그램이 끝난 뒤에 남습니다.</Text>
+    {:else if p.ui.calls.length === 0}
+      <Text size="sm" tone="muted" block>내부 호출이 없었습니다.</Text>
+    {:else}
+      <Items>
+        {#each p.ui.calls as c}
+          <Item icon={TONE_ICON[c.tone]} tone={c.tone}>
+            {#snippet heading()}
+              {c.seq}{'. '}{c.tool_label}
+              <Badge tone={c.tone} plain>{c.decision_label}</Badge>
+            {/snippet}
+            {#if c.arg !== ''}<p><code>{c.arg}</code></p>{/if}
+            <p>{c.result_text}</p>
+            {#snippet end()}<Text size="sm" tone="muted">{num(c.ms)}{' ms'}</Text>{/snippet}
+          </Item>
+        {/each}
+      </Items>
+      {#if p.ui.calls_omitted > 0}
+        <Text size="sm" tone="muted" block>그 밖에 호출 {num(p.ui.calls_omitted)}번은 줄여서 보입니다.</Text>
+      {/if}
+    {/if}
+    {#if p.error !== null}
+      <h3>오류</h3>
+      <CodeBlock text={p.error} label={`프로그램 ${p.id} 오류`} />
+    {/if}
+    {#if p.value !== null}
+      <h3>마지막 값</h3>
+      <CodeBlock text={p.value} label={`프로그램 ${p.id}의 마지막 값`} />
+      {#if p.ui.value_cut && p.value_chars !== null}
+        <Text size="sm" tone="muted" block>전체 {num(p.value_chars)}자 중 앞부분만 남아 있습니다.</Text>
+      {/if}
+    {:else if p.error === null && !p.ui.running}
+      <Text size="sm" tone="muted" block>돌려준 값이 없습니다.</Text>
+    {/if}
+    {#if p.ui.hardening !== null}
+      <Text size="sm" tone={p.ui.hardening.tone === 'ok' ? 'muted' : p.ui.hardening.tone} block>{p.ui.hardening.label}</Text>
+    {/if}
+  </Disclosure>
+{/snippet}
+
 <Page title="자동화" desc="정해진 때나 변화가 있을 때 Lucia가 스스로 하는 일입니다. 반복 루틴과 페이지 감시를 켜고 끄고 고칩니다.">
   {#snippet tabs()}
     <Jump
       items={[
         { id: 'routines', label: '반복 루틴', count: s.routines.length },
         { id: 'watches', label: '페이지 감시', count: s.watches.length },
+        { id: 'programs', label: 'Code mode 프로그램', count: s.code_mode.programs.length },
       ]}
     />
   {/snippet}
@@ -253,5 +305,27 @@
         루틴(on_change)을 붙이면 감시는 알리지 않고 루틴의 스크립트가 정합니다.
       </p>
     </Disclosure>
+  </Section>
+  <!-- Code mode 프로그램(결정 0070): Lucia가 대화 중에 돌린 프로그램의 기록. 켜고 끄는 곳은 설정이다. -->
+  <Section id="programs" title="Code mode 프로그램" icon="list" hint={`${s.code_mode.programs.length}개`}>
+    {#snippet end()}<Badge tone={s.code_mode.ui.tone}>Code mode {s.code_mode.ui.status_label}</Badge>{/snippet}
+    {#snippet lead()}Lucia가 Code mode에서 돌린 JavaScript 프로그램의 최근 기록입니다. Code mode는 <a href={pathOf('safety')}>설정</a>에서 켜고 끕니다.{/snippet}
+    {#if s.code_mode.programs.length === 0}
+      <Empty>돌린 프로그램이 없습니다. Code mode를 켜면 Lucia가 여러 도구 호출을 프로그램 하나로 묶어 돌릴 수 있습니다.</Empty>
+    {:else}
+      <Items>
+        {#each s.code_mode.programs as p (p.id)}
+          <Item icon={TONE_ICON[p.ui.tone]} tone={p.ui.tone}>
+            {#snippet heading()}
+              <Time at={p.started_at} />
+              <Badge tone={p.ui.tone}>{p.ui.status_label}</Badge>
+              {#if p.background}<Badge tone="info" plain>백그라운드</Badge>{/if}
+            {/snippet}
+            <p><code>{p.id}</code>{' · '}{p.ui.duration_text}{' · '}{p.ui.tally_text}</p>
+            {#snippet extra()}{@render programFolds(p)}{/snippet}
+          </Item>
+        {/each}
+      </Items>
+    {/if}
   </Section>
 </Page>

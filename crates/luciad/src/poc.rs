@@ -241,6 +241,7 @@ pub async fn run(args: PocArgs) -> anyhow::Result<()> {
             notes: None,
             images: None,
             app: None,
+            repl: None,
         },
         tx,
     )
@@ -405,6 +406,7 @@ pub async fn run_approval(args: ApprovalArgs) -> anyhow::Result<()> {
             notes: None,
             images: None,
             app: None,
+            repl: None,
         },
         tx,
     )

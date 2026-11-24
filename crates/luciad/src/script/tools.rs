@@ -44,7 +44,7 @@ pub struct CodeRun {
     /// Python 3 코드(표준 라이브러리와 lib_install로 설치한 패키지). lucia.online이 True면 코드가 바깥 인터넷에 직접 나갈 수 있다. `lucia` 모듈로 도구를 부른다:
     /// lucia.call(도구, **인자) — 이 실행에서 쓸 수 있는 Lucia 도구(mail_search·mail_read·calendar_events·discord_messages는
     /// list/dict, 나머지는 글); lucia.mail_search(query, limit), lucia.mail_read(id), lucia.calendar_events(start, end, query, limit),
-    /// lucia.discord_messages(channel, limit, before, after); lucia.fetch(url) — 공개 페이지 글(브라우저를 쓸 수 있는 실행만), lucia.fetch(url, session=True) — 로그인된 브라우저의 세션으로(사이트 위임한 사이트만);
+    /// lucia.discord_messages(channel, limit, before, after); lucia.fetch(url) — 공개 페이지 글(브라우저를 쓸 수 있는 실행만), lucia.fetch(url, session=True) — 로그인된 브라우저의 세션으로(사이트 위임한 사이트만. 로그인이 풀려 있으면 브라우저에서 세션을 다시 받아 한 번 더 하고, 브라우저에서 다시 로그인하면 다음 호출부터 그 세션을 쓴다);
     /// lucia.download(url) — 웹 주소의 파일(zip·PDF·그림 등)을 받아 파일 id를 돌려준다(100 MB까지. session=True면 로그인 세션으로, 사이트 위임한 사이트만);
     /// lucia.read_file(파일 id) — 파일 내용을 bytes로(사용자가 붙인 파일, 만든 그림, 웹에서 받은 파일. 100 MB까지), lucia.file_info(파일 id) — 이름·종류·크기,
     /// lucia.save_file(이름, bytes) — 새 파일로 남기고 파일 id를 돌려준다(30 MB까지. 그 id를 report_result attachments나 expression_add에 쓴다);

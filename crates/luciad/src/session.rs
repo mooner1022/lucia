@@ -3,10 +3,13 @@
 //! - **세션 빌려 읽기**: 로그인된 브라우저에서 그 주소로 갈 쿠키만 꺼내(CDP `Network.getCookies`) 데몬이 HTTP로 읽는다.
 //!   - 쿠키는 이 메모리에만 둔다. 디스크·로그·저장소에 남기지 않고, 데몬이 다시 뜨면 비어 처음 쓸 때 다시 꺼낸다.
 //!   - 쿠키는 그 호스트(위임이 덮는 범위)로만 붙인다. 넘겨주기가 밖으로 가면 붙이지 않는다.
-//!   - 응답이 준 쿠키는 이 상자만 고친다(브라우저에 되쓰지 않는다).
+//!   - 응답이 준 쿠키(넘겨주기 칸 포함)는 이 상자만 고친다(브라우저에 되쓰지 않는다). 지우라는 쿠키는 뺀다.
 //!   - 브라우저의 사용자 에이전트를 그대로 쓴다.
-//! - **다시 받기**(로그인이 풀렸을 때): 브라우저에서 쿠키를 다시 꺼내 보고, 같으면 위임에 로그인이 있고 저장된
-//!   로그인이 있을 때만 브라우저로 다시 로그인한다(호스트당 6시간에 한 번, 계정 잠금을 피하려고).
+//! - **브라우저에서 로그인하면 다시 꺼낸다**(결정 0069): 브라우저가 로그인했거나 넘겨받기가 끝나면(로그인 차례가
+//!   바뀌면) 다음에 쓸 때 상자를 버리고 다시 꺼낸다.
+//! - **다시 받기**(로그인이 풀렸을 때): 브라우저에서 쿠키를 다시 꺼내 지난번에 꺼낸 것과 견주어, 브라우저 쪽이
+//!   바뀌었으면 그것을 쓴다. 같으면 위임에 로그인이 있고 저장된 로그인이 있을 때만 브라우저로 다시 로그인한다
+//!   (호스트당 6시간에 한 번, 계정 잠금을 피하려고).
 //! - **브라우저 읽기**: 대화용 탭과 따로 둔 감시 탭에서 연다. 다른 조작이 브라우저를 쥐고 있으면 그 회차는 건너뛴다.
 
 use std::collections::HashMap;
@@ -24,7 +27,16 @@ pub const RELOGIN_GAP_HOURS: i64 = 6;
 
 #[derive(Clone, Default)]
 struct Jar {
+    /// 지금 보내는 쿠키(꺼낸 것에 응답이 준 것을 덮은 것).
     cookies: Vec<(String, String)>,
+    /// 브라우저에서 마지막으로 꺼낸 그대로. 다시 받을 때 브라우저 쪽이 바뀌었는지 이것과 견준다.
+    exported: Vec<(String, String)>,
+    /// 꺼낼 때의 브라우저 로그인 차례([`Browser::session_epoch`]). 다르면 다시 꺼낸다.
+    epoch: u64,
+    /// 꺼낼 때의 브라우저 조작 차례([`Browser::activity`]). 꺼진 브라우저가 그대로면 다시 꺼내지 않는다.
+    activity: u64,
+    /// 응답으로 달라진 상자가 실패해 브라우저 것으로 되돌린 상자다(다음 실패는 다시 로그인으로 간다).
+    reverted: bool,
     user_agent: String,
 }
 
@@ -37,13 +49,40 @@ impl Jar {
             .join("; ")
     }
 
-    fn merge(&mut self, set: &[(String, String)]) {
-        for (k, v) in set {
-            match self.cookies.iter_mut().find(|(n, _)| n == k) {
-                Some(c) => c.1 = v.clone(),
-                None => self.cookies.push((k.clone(), v.clone())),
+    /// 응답이 준 쿠키 중 이 호스트로 가는 것을 덮는다(지우라는 것은 뺀다).
+    fn merge(&mut self, host: &str, set: &[crate::watch::SetCookie]) {
+        for c in set.iter().filter(|c| c.applies_to(host)) {
+            self.cookies.retain(|(n, _)| *n != c.name);
+            if !c.removed {
+                self.cookies.push((c.name.clone(), c.value.clone()));
             }
         }
+    }
+
+    /// 브라우저에서 새로 꺼낸 것을 받아들인다(결정 0069). 지난번에 꺼낸 것에 없던 이름·값만 덮는다. 브라우저에서
+    /// 빠진 쿠키는 상자에서 빼지 않는다: 다시 뜬 브라우저가 세션 쿠키를 잃었을 때 상자에만 살아 있는 세션을
+    /// 버리지 않으려는 것이다. 덮은 것이 있으면 참.
+    fn absorb(&mut self, fresh: Jar) -> bool {
+        let news: Vec<(String, String)> = fresh
+            .exported
+            .iter()
+            .filter(|c| !self.exported.contains(c))
+            .cloned()
+            .collect();
+        for (k, v) in &news {
+            self.cookies.retain(|(n, _)| n != k);
+            self.cookies.push((k.clone(), v.clone()));
+        }
+        self.exported = fresh.exported;
+        self.epoch = fresh.epoch;
+        self.activity = fresh.activity;
+        if !fresh.user_agent.is_empty() {
+            self.user_agent = fresh.user_agent;
+        }
+        if !news.is_empty() {
+            self.reverted = false;
+        }
+        !news.is_empty()
     }
 }
 
@@ -80,16 +119,52 @@ impl WatchReader {
             .ok_or_else(|| FetchError::Other("호스트가 없다".into()))
     }
 
+    /// 브라우저의 로그인 차례(브라우저가 없으면 0).
+    fn epoch(&self) -> u64 {
+        self.browser.as_ref().map_or(0, |b| b.session_epoch())
+    }
+
     /// 브라우저에서 그 주소의 쿠키를 꺼낸다.
     async fn export(&self, url: &str) -> Result<Jar, FetchError> {
         let browser = self.browser.as_ref().ok_or_else(|| {
             FetchError::Other("브라우저가 꺼져 있어 로그인 세션을 쓸 수 없다".into())
         })?;
+        // 꺼내는 사이에 로그인이 끝나면 다음에 한 번 더 꺼내게, 차례를 먼저 읽는다.
+        let epoch = browser.session_epoch();
         let got = browser.cookies(url).await.map_err(browser_err)?;
         Ok(Jar {
+            exported: got.cookies.clone(),
             cookies: got.cookies,
+            epoch,
+            activity: got.activity,
+            reverted: false,
             user_agent: got.user_agent,
         })
+    }
+
+    /// 이 호스트에 보낼 상자. 없으면 꺼낸다. 꺼낸 뒤에 브라우저가 로그인했으면(차례가 바뀌었으면) 다시 꺼내
+    /// 새 값만 받아들인다([`Jar::absorb`]). 차례는 브라우저 전체에 하나라 다른 사이트의 로그인에도 오르므로,
+    /// 상자에만 살아 있는 세션(브라우저 쪽은 낡거나 잃은)을 버리지 않는다.
+    async fn current_jar(&self, host: &str, url: &str) -> Result<Jar, FetchError> {
+        let epoch = self.epoch();
+        let cached = self.jars.lock().expect("jars lock").get(host).cloned();
+        if let Some(j) = &cached
+            && j.epoch == epoch
+        {
+            return Ok(j.clone());
+        }
+        let fresh = self.export(url).await?;
+        let mut jars = self.jars.lock().expect("jars lock");
+        match jars.get_mut(host) {
+            Some(old) => {
+                old.absorb(fresh);
+                Ok(old.clone())
+            }
+            None => {
+                jars.insert(host.to_owned(), fresh.clone());
+                Ok(fresh)
+            }
+        }
     }
 
     async fn read_session(&self, url: &str) -> Result<String, FetchError> {
@@ -104,18 +179,7 @@ impl WatchReader {
         file_max: Option<u64>,
     ) -> Result<crate::watch::FetchedFile, FetchError> {
         let host = Self::host(url)?;
-        let cached = self.jars.lock().expect("jars lock").get(&host).cloned();
-        let jar = match cached {
-            Some(j) => j,
-            None => {
-                let j = self.export(url).await?;
-                self.jars
-                    .lock()
-                    .expect("jars lock")
-                    .insert(host.clone(), j.clone());
-                j
-            }
-        };
+        let jar = self.current_jar(&host, url).await?;
         // 쿠키는 그 호스트와, 위임이 덮는 호스트로 넘겨질 때만 붙인다(스킴이 내려가면 붙이지 않는다).
         let grant = {
             let store = self.store.lock().expect("store lock");
@@ -123,19 +187,20 @@ impl WatchReader {
         };
         let origin = url::Url::parse(url).map_err(|e| FetchError::Other(e.to_string()))?;
         let header = jar.header();
-        let cookie = |hop: &url::Url| {
-            (cookie_allowed(&origin, grant.as_deref(), hop) && !header.is_empty())
-                .then(|| header.clone())
-        };
+        // 빈 머리도 넘긴다: 앞 넘겨주기 칸이 준 쿠키는 붙여 보낸다(`SafeFetch`가 덮는다).
+        let cookie =
+            |hop: &url::Url| cookie_allowed(&origin, grant.as_deref(), hop).then(|| header.clone());
         let ua = (!jar.user_agent.is_empty()).then_some(jar.user_agent.as_str());
         let got = match file_max {
             Some(max) => self.plain.request_file(url, ua, cookie, max).await?,
             None => self.plain.request_page(url, ua, cookie).await?,
         };
+        // 그사이 상자가 다시 꺼내졌으면(로그인) 그 상자는 건드리지 않는다.
         if !got.set_cookies.is_empty()
             && let Some(j) = self.jars.lock().expect("jars lock").get_mut(&host)
+            && j.exported == jar.exported
         {
-            j.merge(&got.set_cookies);
+            j.merge(&host, &got.set_cookies);
         }
         Ok(got)
     }
@@ -154,16 +219,54 @@ impl WatchReader {
 
     async fn do_refresh(&self, url: &str) -> Result<(), FetchError> {
         let host = Self::host(url)?;
-        // 1. 브라우저 쪽 세션이 더 새것일 수 있다.
-        let fresh = self.export(url).await?;
-        let changed = {
-            let jars = self.jars.lock().expect("jars lock");
-            jars.get(&host)
-                .is_none_or(|old| old.cookies != fresh.cookies)
+        // 1. 브라우저 쪽 세션이 더 새것일 수 있다(지난번에 꺼낸 뒤 브라우저에서 다시 로그인했다).
+        //    응답이 덮은 쿠키가 아니라 지난번에 꺼낸 그대로와 견준다(결정 0069).
+        //    - 브라우저 쪽에 새 값이 있으면 그것을 덮는다([`Jar::absorb`]). 빠지기만 했으면(다시 뜬 브라우저) 새것이 아니다.
+        //    - 그대로인데 상자만 응답으로 달라졌으면, 브라우저 것으로 한 번만 되돌려 본다(경로가 다른 같은 이름의
+        //      쿠키를 응답이 지웠을 수도 있다). 이미 되돌려 봤으면 2로 간다.
+        //    브라우저가 꺼져 있고 지난번에 꺼낸 뒤로 쓰인 적이 없으면 쿠키도 그대로다: 브라우저를 깨우지 않는다.
+        //    (풀린 세션으로 도는 루틴이 회차마다 브라우저를 띄우지 않게.)
+        let untouched = self.browser.as_ref().is_some_and(|b| {
+            !b.running()
+                && self
+                    .jars
+                    .lock()
+                    .expect("jars lock")
+                    .get(&host)
+                    .is_some_and(|j| j.activity == b.activity())
+        });
+        let fresh = if untouched {
+            None
+        } else {
+            Some(self.export(url).await?)
         };
-        if changed && !fresh.cookies.is_empty() {
-            self.jars.lock().expect("jars lock").insert(host, fresh);
-            return Ok(());
+        {
+            let mut jars = self.jars.lock().expect("jars lock");
+            if let Some(fresh) = fresh {
+                match jars.get_mut(&host) {
+                    None if !fresh.cookies.is_empty() => {
+                        jars.insert(host.clone(), fresh);
+                        return Ok(());
+                    }
+                    None => {}
+                    // 새 값이 없어도 방금 본 차례는 적힌다(다음에 꺼진 브라우저를 다시 깨우지 않게).
+                    Some(old) => {
+                        if old.absorb(fresh) {
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+            // 되돌리기는 브라우저에 상자에 없는 값이 있을 때만(응답이 바꾸거나 지운 것). 브라우저가 잃기만 했으면
+            // 되돌려 봐야 쿠키가 줄 뿐이다.
+            if let Some(old) = jars.get_mut(&host)
+                && old.exported.iter().any(|c| !old.cookies.contains(c))
+                && !old.reverted
+            {
+                old.cookies = old.exported.clone();
+                old.reverted = true;
+                return Ok(());
+            }
         }
         // 2. 위임에 로그인이 있고 저장된 로그인이 있을 때만, 묻지 않고 다시 로그인한다.
         let now = Utc::now();
@@ -327,6 +430,7 @@ mod tests {
         SessionCookies {
             cookies: vec![("sid".into(), v.into())],
             user_agent: "Mozilla/5.0 Chrome".into(),
+            ..SessionCookies::default()
         }
     }
 
@@ -419,6 +523,218 @@ mod tests {
         assert!(
             matches!(&r, Err(FetchError::Login(w)) if w.contains("6시간")),
             "{r:?}"
+        );
+    }
+
+    fn exports(s: &Setup) -> usize {
+        s.browser
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(k, _)| k == "cookies")
+            .count()
+    }
+
+    fn sent(s: &Setup) -> Vec<(String, String)> {
+        s.reader.jars.lock().unwrap()["quasarzone.com"]
+            .cookies
+            .clone()
+    }
+
+    /// 결정 0069: 쿠키는 처음 한 번 꺼내 두고 쓰되, 브라우저가 로그인하면(차례가 오르면) 버리고 다시 꺼낸다.
+    /// 예전에는 데몬이 다시 뜰 때까지 처음 꺼낸 쿠키를 썼다(브라우저에서 다시 로그인해도 낡은 쿠키로 401).
+    #[tokio::test]
+    async fn a_browser_login_makes_the_jar_take_the_cookies_again() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let s = setup(FakeSecrets::default());
+        {
+            let mut q = s.browser.sessions.lock().unwrap();
+            q.push_back(session("old"));
+            q.push_back(session("new"));
+        }
+        let host = "quasarzone.com";
+        let jar = s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!(jar.header(), "sid=old");
+        s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!(exports(&s), 1, "차례가 그대로면 들고 있던 것을 쓴다");
+        s.browser.epoch.fetch_add(1, SeqCst);
+        let jar = s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!((jar.header().as_str(), exports(&s)), ("sid=new", 2));
+        s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!(exports(&s), 2);
+        // 다른 사이트의 로그인으로 차례만 올랐다(이 호스트의 브라우저 쿠키는 그대로): 응답으로 살아 있는 상자를
+        // 버리지 않는다.
+        let rotated = crate::watch::SetCookie::parse(host, "sid=rotated", Utc::now()).unwrap();
+        s.reader
+            .jars
+            .lock()
+            .unwrap()
+            .get_mut(host)
+            .unwrap()
+            .merge(host, std::slice::from_ref(&rotated));
+        s.browser.epoch.fetch_add(1, SeqCst);
+        let jar = s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!((jar.header().as_str(), exports(&s)), ("sid=rotated", 3));
+        s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!(exports(&s), 3, "새 차례를 적어 두어 다시 꺼내지 않는다");
+    }
+
+    /// 결정 0069: 다시 뜬 브라우저가 세션 쿠키를 잃었으면(분석 쿠키만 바뀌었다) 새 값만 받아들이고, 상자에만
+    /// 살아 있는 로그인 쿠키는 버리지 않는다. 브라우저에서 다시 로그인했으면 새 로그인 쿠키를 쓴다.
+    #[tokio::test]
+    async fn a_restarted_browser_that_lost_the_login_does_not_wipe_the_jar() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cookies = |pairs: &[(&str, &str)]| SessionCookies {
+            cookies: pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
+            ..SessionCookies::default()
+        };
+        let s = setup(FakeSecrets::default());
+        s.browser
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(cookies(&[("sid", "live"), ("_ga", "1")]));
+        let host = "quasarzone.com";
+        s.reader.current_jar(host, URL).await.unwrap();
+        // 브라우저가 다시 떴다: 로그인 쿠키는 없고 분석 쿠키만 바뀌었다. 다른 사이트의 로그인으로 차례가 올랐다.
+        {
+            let mut q = s.browser.sessions.lock().unwrap();
+            q.clear();
+            q.push_back(cookies(&[("_ga", "2")]));
+        }
+        s.browser.epoch.fetch_add(1, SeqCst);
+        let jar = s.reader.current_jar(host, URL).await.unwrap();
+        assert_eq!(jar.header(), "sid=live; _ga=2");
+        // 다시 받기도 빠진 것만으로는 새것으로 보지 않는다(위임이 없어 다시 로그인 쪽에서 실패).
+        let r = s.reader.refresh(URL).await;
+        assert!(matches!(&r, Err(FetchError::Login(_))), "{r:?}");
+        assert_eq!(
+            sent(&s),
+            vec![
+                ("sid".to_owned(), "live".to_owned()),
+                ("_ga".to_owned(), "2".to_owned())
+            ]
+        );
+        // 브라우저에서 다시 로그인했다: 새 로그인 쿠키를 쓴다.
+        {
+            let mut q = s.browser.sessions.lock().unwrap();
+            q.clear();
+            q.push_back(cookies(&[("sid", "new"), ("_ga", "2")]));
+        }
+        assert!(s.reader.refresh(URL).await.is_ok());
+        assert_eq!(
+            s.reader.jars.lock().unwrap()[host].header(),
+            "_ga=2; sid=new"
+        );
+    }
+
+    /// 응답이 준 쿠키: 이 호스트로 가는 것만 덮고, 지우라는 것은 뺀다.
+    #[test]
+    fn the_jar_takes_only_its_hosts_cookies_and_drops_removed_ones() {
+        let now = Utc::now();
+        let set = |host: &str, raw: &str| crate::watch::SetCookie::parse(host, raw, now).unwrap();
+        let mut jar = Jar {
+            cookies: vec![("sid".into(), "a".into()), ("theme".into(), "dark".into())],
+            ..Jar::default()
+        };
+        jar.merge(
+            "lms.example.com",
+            &[
+                set("lms.example.com", "sid=b; Path=/; HttpOnly"),
+                set("sso.example.com", "SSO=s; Domain=example.com"),
+                set("sso.example.com", "only_sso=x"),
+                set("lms.example.com", "theme=; Max-Age=0"),
+            ],
+        );
+        assert_eq!(jar.header(), "sid=b; SSO=s");
+    }
+
+    /// 결정 0069: 다시 받기는 지난번에 꺼낸 그대로와 견준다. 브라우저가 그대로면 낡은 세션을 다시 쓰지 않고
+    /// 다시 로그인 쪽으로 간다(예전에는 응답이 덮은 상자와 견주어 같은 낡은 세션을 "새것"으로 다시 썼다).
+    /// 응답으로만 달라진 상자는 브라우저 것으로 한 번만 되돌려 본다.
+    #[tokio::test]
+    async fn refresh_compares_with_what_the_browser_gave_last_time() {
+        let s = setup(FakeSecrets::default());
+        s.browser.sessions.lock().unwrap().push_back(session("a"));
+        let host = "quasarzone.com";
+        s.reader.current_jar(host, URL).await.unwrap();
+        let not_delegated = |r: &Result<(), FetchError>| matches!(r, Err(FetchError::Login(w)) if w.contains("위임"));
+        // 브라우저도 상자도 그대로: 바로 다시 로그인 쪽(여기서는 위임이 없어 실패).
+        let r = s.reader.refresh(URL).await;
+        assert!(not_delegated(&r), "{r:?}");
+        // 응답이 쿠키를 덮은 상자: 브라우저 것으로 한 번 되돌린다. 두 번째는 다시 로그인 쪽.
+        let now = Utc::now();
+        let rotated = crate::watch::SetCookie::parse(host, "sid=b", now).unwrap();
+        s.reader
+            .jars
+            .lock()
+            .unwrap()
+            .get_mut(host)
+            .unwrap()
+            .merge(host, std::slice::from_ref(&rotated));
+        assert!(s.reader.refresh(URL).await.is_ok());
+        assert_eq!(sent(&s), vec![("sid".to_owned(), "a".to_owned())]);
+        s.reader
+            .jars
+            .lock()
+            .unwrap()
+            .get_mut(host)
+            .unwrap()
+            .merge(host, &[rotated]);
+        let r = s.reader.refresh(URL).await;
+        assert!(not_delegated(&r), "{r:?}");
+        // 브라우저에서 다시 로그인했다: 그것을 쓴다.
+        s.browser.sessions.lock().unwrap().push_back(session("c"));
+        s.browser.sessions.lock().unwrap().pop_front();
+        assert!(s.reader.refresh(URL).await.is_ok());
+        assert_eq!(sent(&s), vec![("sid".to_owned(), "c".to_owned())]);
+    }
+
+    /// 결정 0069: 꺼진 브라우저가 쿠키를 꺼낸 뒤로 쓰인 적이 없으면, 다시 받으려고 깨우지 않는다(풀린 세션으로 도는
+    /// 루틴이 회차마다 브라우저를 띄우지 않게). 그사이 쓰였으면 깨워서 꺼낸다.
+    #[tokio::test]
+    async fn refresh_does_not_wake_a_browser_nobody_used_since() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let s = setup(FakeSecrets::default());
+        s.browser.sessions.lock().unwrap().push_back(session("a"));
+        let host = "quasarzone.com";
+        s.reader.current_jar(host, URL).await.unwrap();
+        s.browser.stopped.store(true, SeqCst);
+        let r = s.reader.refresh(URL).await;
+        assert!(matches!(&r, Err(FetchError::Login(_))), "{r:?}");
+        assert_eq!(exports(&s), 1, "깨우지 않았다");
+        // 응답으로만 달라진 상자는 깨우지 않고도 지난번에 꺼낸 것으로 되돌린다.
+        let rotated = crate::watch::SetCookie::parse(host, "sid=b", Utc::now()).unwrap();
+        s.reader
+            .jars
+            .lock()
+            .unwrap()
+            .get_mut(host)
+            .unwrap()
+            .merge(host, std::slice::from_ref(&rotated));
+        assert!(s.reader.refresh(URL).await.is_ok());
+        assert_eq!(
+            (sent(&s), exports(&s)),
+            (vec![("sid".to_owned(), "a".to_owned())], 1)
+        );
+        // 그사이 브라우저가 쓰였다(차례가 다르다): 깨워서 꺼낸다.
+        s.browser.sessions.lock().unwrap().push_back(session("c"));
+        s.browser.sessions.lock().unwrap().pop_front();
+        s.reader
+            .jars
+            .lock()
+            .unwrap()
+            .get_mut(host)
+            .unwrap()
+            .activity = 7;
+        assert!(s.reader.refresh(URL).await.is_ok());
+        assert_eq!(
+            (sent(&s), exports(&s)),
+            (vec![("sid".to_owned(), "c".to_owned())], 2)
         );
     }
 

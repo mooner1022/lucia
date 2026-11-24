@@ -46,6 +46,10 @@ encoding_rs = "0.8.44"
 # 브라우저 CDP(결정 0006): sbx exec 표준 입출력 위의 웹소켓. TLS·TCP 연결 기능은 쓰지 않는다.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# Code mode(결정 0070): 모델이 쓴 JavaScript 프로그램을 도는 작은 엔진(QuickJS-NG를 함께 빌드한다)과,
+# 그것을 도는 자식 프로세스가 파일·네트워크에 닿지 못하게 하는 커널 샌드박스.
+rquickjs = "0.14.0"
+landlock = "0.4.8"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

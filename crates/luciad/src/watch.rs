@@ -189,8 +189,135 @@ pub struct FetchedFile {
     pub filename: Option<String>,
     /// 넘겨주기 뒤 도착한 주소.
     pub url: String,
-    /// 응답이 준 쿠키(`이름=값`).
-    pub set_cookies: Vec<(String, String)>,
+    /// 응답들(넘겨주기 칸 포함)이 준 쿠키, 받은 차례대로.
+    pub set_cookies: Vec<SetCookie>,
+}
+
+/// 응답의 `Set-Cookie` 하나(결정 0069). 값은 로그에 남기지 않는다(`Debug`도 값을 가린다).
+#[derive(Clone, PartialEq, Eq)]
+pub struct SetCookie {
+    /// 이 쿠키를 준 응답의 호스트(소문자).
+    pub host: String,
+    /// `Domain` 속성(앞의 점을 뗀 소문자). 없으면 준 호스트에만 간다.
+    pub domain: Option<String>,
+    pub name: String,
+    pub value: String,
+    /// 지우라는 쿠키(`Max-Age`가 0 이하이거나 `Expires`가 이미 지났다).
+    pub removed: bool,
+}
+
+impl std::fmt::Debug for SetCookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetCookie")
+            .field("host", &self.host)
+            .field("domain", &self.domain)
+            .field("name", &self.name)
+            .field("removed", &self.removed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SetCookie {
+    /// `host`가 준 `Set-Cookie` 머리 하나를 읽는다. 이름이 없거나, `Domain`이 준 호스트를 덮지 않으면(브라우저도
+    /// 받지 않는다) `None`.
+    pub fn parse(host: &str, raw: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Self> {
+        let host = host.to_ascii_lowercase();
+        let mut parts = raw.split(';');
+        let (name, value) = parts.next()?.split_once('=')?;
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let mut domain = None;
+        let mut max_age: Option<i64> = None;
+        let mut expires = None;
+        for attr in parts {
+            let (k, v) = attr.split_once('=').unwrap_or((attr, ""));
+            let v = v.trim();
+            match k.trim().to_ascii_lowercase().as_str() {
+                "domain" => {
+                    let d = v.trim_start_matches('.').to_ascii_lowercase();
+                    if !d.is_empty() {
+                        domain = Some(d);
+                    }
+                }
+                // 숫자가 아니면 브라우저처럼 그 속성만 버린다.
+                "max-age" => max_age = v.parse().ok().or(max_age),
+                "expires" => expires = http_date(v),
+                _ => {}
+            }
+        }
+        if let Some(d) = &domain
+            && !(host == *d || host.ends_with(&format!(".{d}")))
+        {
+            return None;
+        }
+        // `Max-Age`가 있으면 `Expires`보다 먼저다(RFC 6265 5.3).
+        let removed = match max_age {
+            Some(age) => age <= 0,
+            None => expires.is_some_and(|at| at <= now),
+        };
+        Some(Self {
+            host,
+            domain,
+            name: name.to_owned(),
+            value: value.trim().to_owned(),
+            removed,
+        })
+    }
+
+    /// 이 호스트로 가는 쿠키인가(경로·`Secure`는 보지 않는다. 상자가 호스트 하나를 맡는다).
+    pub fn applies_to(&self, host: &str) -> bool {
+        let host = host.to_ascii_lowercase();
+        host == self.host
+            || self
+                .domain
+                .as_deref()
+                .is_some_and(|d| host == d || host.ends_with(&format!(".{d}")))
+    }
+}
+
+/// `Expires`의 날짜: "Wed, 21 Oct 2015 07:28:00 GMT"와 옛 꼴 "Thu, 01-Jan-1970 00:00:00 GMT".
+/// 두 자리 해는 RFC 6265 5.1.1대로 70~99를 1900년대, 0~69를 2000년대로 읽는다(`%Y`는 "37"을 37년으로 읽는다).
+fn http_date(v: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let v = v.trim();
+    let date = v
+        .split_once(',')
+        .map_or(v, |(_, d)| d.trim())
+        .replace('-', " ");
+    let mut parts: Vec<String> = date.split_whitespace().map(str::to_owned).collect();
+    let year = parts.get_mut(2)?;
+    if year.len() <= 2 {
+        let y: u32 = year.parse().ok()?;
+        *year = (if y >= 70 { 1900 + y } else { 2000 + y }).to_string();
+    }
+    chrono::NaiveDateTime::parse_from_str(&parts.join(" "), "%d %b %Y %H:%M:%S GMT")
+        .ok()
+        .map(|t| t.and_utc())
+}
+
+/// 쿠키 머리("a=1; b=2")에 응답이 준 쿠키를 덮는다(같은 이름은 바꾸고, 지우라는 것은 뺀다). 빈 머리는 `None`.
+pub fn overlay_cookies(header: &str, set: &[SetCookie], host: &str) -> Option<String> {
+    let mut pairs: Vec<(String, String)> = header
+        .split(';')
+        .filter_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            let k = k.trim();
+            (!k.is_empty()).then(|| (k.to_owned(), v.trim().to_owned()))
+        })
+        .collect();
+    for c in set.iter().filter(|c| c.applies_to(host)) {
+        pairs.retain(|(k, _)| *k != c.name);
+        if !c.removed {
+            pairs.push((c.name.clone(), c.value.clone()));
+        }
+    }
+    let joined = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    (!joined.is_empty()).then_some(joined)
 }
 
 /// `Content-Disposition` 머리에서 파일 이름을 읽는다. `filename*=UTF-8''…`(RFC 5987)을 먼저 보고, 없으면
@@ -260,8 +387,9 @@ impl SafeFetch {
             .map_err(|e| e.to_string())
     }
 
-    /// 검사한 주소로 GET. `cookie`는 넘겨주기마다 그 주소에 붙일 쿠키 머리(없으면 붙이지 않는다).
+    /// 검사한 주소로 GET. `cookie`는 넘겨주기마다 그 주소에 붙일 쿠키 머리(`None`이면 쿠키를 붙이지 않는다).
     /// 쿠키를 붙인 요청이 위임 밖으로 넘겨지는 것은 `cookie`가 `None`을 돌려주는 것으로 막는다(부르는 쪽).
+    /// 쿠키를 붙이는 칸에는 앞 칸들이 그 호스트로 준 쿠키도 덮어 보낸다(브라우저처럼, 결정 0069).
     pub async fn request(
         &self,
         raw: &str,
@@ -330,18 +458,28 @@ impl SafeFetch {
                 .build()
                 .map_err(|e| other(e.to_string()))?;
             let mut req = client.get(url.clone());
-            if let Some(c) = cookie(&url) {
+            // 쿠키를 보내도 되는 칸만 쿠키를 주고받는다: 받은 쿠키도 그런 칸에서 온 것만 적는다.
+            let allowed = cookie(&url);
+            if let Some(c) = allowed
+                .as_deref()
+                .and_then(|base| overlay_cookies(base, &set_cookies, &host))
+            {
                 req = req.header(reqwest::header::COOKIE, c);
             }
             let mut resp = req.send().await.map_err(|e| other(e.to_string()))?;
-            for v in resp.headers().get_all(reqwest::header::SET_COOKIE) {
-                if let Some((name, value)) = v
+            let now = chrono::Utc::now();
+            for v in resp
+                .headers()
+                .get_all(reqwest::header::SET_COOKIE)
+                .iter()
+                .filter(|_| allowed.is_some())
+            {
+                if let Some(c) = v
                     .to_str()
                     .ok()
-                    .and_then(|v| v.split(';').next())
-                    .and_then(|kv| kv.split_once('='))
+                    .and_then(|v| SetCookie::parse(&host, v, now))
                 {
-                    set_cookies.push((name.trim().to_owned(), value.trim().to_owned()));
+                    set_cookies.push(c);
                 }
             }
             if resp.status().is_redirection() {
@@ -684,6 +822,95 @@ impl crate::approvals::ApprovalKind for WatchSwitchKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 결정 0069: 응답의 `Set-Cookie`를 읽는다(지우기, 도메인, 옛 날짜 꼴). 값은 `Debug`에 나오지 않는다.
+    #[test]
+    fn set_cookie_headers_are_read_like_a_browser() {
+        let now = chrono::Utc::now();
+        let p = |raw: &str| SetCookie::parse("lms.example.com", raw, now);
+        let c = p("sid=abc=; Path=/; Secure; HttpOnly").unwrap();
+        assert_eq!(
+            (
+                c.name.as_str(),
+                c.value.as_str(),
+                c.removed,
+                c.domain.as_deref()
+            ),
+            ("sid", "abc=", false, None)
+        );
+        assert!(c.applies_to("lms.example.com") && !c.applies_to("www.example.com"));
+        assert!(!format!("{c:?}").contains("abc"), "값은 기록에 남지 않는다");
+        let d = p("SSO=x; Domain=.Example.com").unwrap();
+        assert!(d.applies_to("www.example.com") && d.applies_to("example.com"));
+        assert!(!d.applies_to("example.com.evil.net") && !d.applies_to("badexample.com"));
+        assert!(
+            p("x=1; Domain=evil.net").is_none(),
+            "준 호스트를 덮지 않는 도메인은 받지 않는다"
+        );
+        assert!(p("=1").is_none() && p("novalue").is_none());
+        // 지우기: Max-Age 0, 지난 Expires(옛 꼴 포함). Max-Age가 Expires보다 먼저다.
+        assert!(p("sid=; Max-Age=0").unwrap().removed);
+        assert!(
+            p("sid=; Expires=Thu, 01-Jan-1970 00:00:00 GMT; Path=/")
+                .unwrap()
+                .removed
+        );
+        assert!(
+            p("sid=; expires=Thu, 01 Jan 1970 00:00:00 GMT")
+                .unwrap()
+                .removed
+        );
+        assert!(
+            !p("sid=1; Expires=Fri, 01 Jan 2100 00:00:00 GMT")
+                .unwrap()
+                .removed
+        );
+        assert!(
+            !p("sid=1; Expires=Thu, 01-Jan-1970 00:00:00 GMT; Max-Age=3600")
+                .unwrap()
+                .removed
+        );
+        assert!(
+            !p("sid=1; Max-Age=soon").unwrap().removed,
+            "읽지 못한 속성은 버린다"
+        );
+        // 두 자리 해(RFC 6265 5.1.1: 70~99는 1900년대, 0~69는 2000년대).
+        assert!(
+            !p("sid=1; Expires=Wed, 01-Jan-37 00:00:00 GMT")
+                .unwrap()
+                .removed
+        );
+        assert!(
+            p("sid=; Expires=Thu, 01-Jan-70 00:00:01 GMT")
+                .unwrap()
+                .removed
+        );
+        assert_eq!(
+            http_date("Wed, 01-Jan-37 00:00:00 GMT").map(|t| t.timestamp()),
+            Some(2_114_380_800)
+        );
+    }
+
+    /// 결정 0069: 넘겨주기 칸이 준 쿠키를 다음 칸(같은 호스트)에 덮어 보낸다.
+    #[test]
+    fn redirect_hops_send_the_cookies_earlier_hops_set() {
+        let now = chrono::Utc::now();
+        let set = |host: &str, raw: &str| SetCookie::parse(host, raw, now).unwrap();
+        let hops = [
+            set("lms.example.com", "sid=new"),
+            set("lms.example.com", "old=; Max-Age=0"),
+            set("sso.example.com", "ticket=t"),
+        ];
+        assert_eq!(
+            overlay_cookies("sid=stale; old=1; keep=2", &hops, "lms.example.com").as_deref(),
+            Some("keep=2; sid=new")
+        );
+        assert_eq!(
+            overlay_cookies("", &hops, "sso.example.com").as_deref(),
+            Some("ticket=t")
+        );
+        assert_eq!(overlay_cookies("", &hops[1..2], "lms.example.com"), None);
+    }
 
     /// 결정 0057: 응답이 알려 준 파일 이름을 읽는다(국내 사이트의 여러 모양).
     #[test]

@@ -435,6 +435,29 @@ pub fn unwrap_external(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// `lucia.fetch(url, session=True)`(결정 0036·0069). 로그인이 풀린 것으로 보이면(로그인 페이지로 넘겨줌, 401,
+/// 비밀번호 칸이 있는 페이지) 데몬이 들고 있던 쿠키가 낡았을 수 있다: 브라우저에서 세션을 다시 받아(위임이 있으면
+/// 다시 로그인해) 한 번 더 해 본다. 파일 받기(`lucia.download`)와 게시판 감시가 이미 그렇게 한다.
+/// 403은 보지 않는다: 로그인보다 봇 검사·권한인 때가 많고, 다시 받기는 상자를 브라우저 것으로 되돌릴 수 있다.
+/// 다시 받지 못하면 처음 결과를 그대로 준다.
+async fn session_fetch(
+    f: &dyn crate::watch::Fetch,
+    url: &str,
+    via: crate::watch::Via,
+) -> Result<String, crate::watch::FetchError> {
+    use crate::watch::FetchError;
+    let first = f.fetch_via(url, via).await;
+    let stale = match &first {
+        Err(FetchError::Login(_)) => true,
+        Ok(page) => crate::watch::looks_logged_out(page),
+        Err(_) => false,
+    };
+    if stale && f.refresh(url).await.is_ok() {
+        return f.fetch_via(url, via).await;
+    }
+    first
+}
+
 /// 스크립트 실행기.
 pub struct ScriptRunner {
     launcher: Arc<dyn Launcher>,
@@ -780,7 +803,7 @@ impl ScriptRunner {
                         (Ok(_), None) => Err("이 데몬에는 페이지 가져오기가 없다".into()),
                         (Ok((host, via)), Some(f)) if session => {
                             calls.push(format!("fetch_session {host}"));
-                            f.fetch_via(&url, via)
+                            session_fetch(f.as_ref(), &url, via)
                                 .await
                                 .map(Value::String)
                                 .map_err(|e| e.to_string())

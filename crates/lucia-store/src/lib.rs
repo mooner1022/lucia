@@ -23,6 +23,7 @@ pub mod maintenance;
 mod memory;
 mod notes;
 mod notices;
+mod repl;
 mod routines;
 mod schedules;
 mod sessions;
@@ -63,6 +64,7 @@ pub mod memory_limits {
 }
 pub use notes::{MAX_NOTES, Note, NotePut};
 pub use notices::Notice;
+pub use repl::{ReplFinish, ReplProgram};
 pub use routines::{MAX_ROUTINES, NewRoutine, Routine, RoutineRun, RoutineStatus, Trigger};
 pub use schedules::{Schedule, ScheduleKind, ScheduleOutcome};
 pub use sessions::{SessionRole, SessionRow};
@@ -119,6 +121,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0028_inbox.sql"),
     include_str!("../migrations/0029_kept_files.sql"),
     include_str!("../migrations/0030_desk_api.sql"),
+    include_str!("../migrations/0031_repl_programs.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]

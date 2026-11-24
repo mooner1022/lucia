@@ -10,6 +10,7 @@
     CheckField,
     Cluster,
     Columns,
+    Confirm,
     Disclosure,
     Item,
     Items,
@@ -32,6 +33,10 @@
   const a = $derived(s.access);
 
   const tabItems = $derived(SETTINGS_TABS.map((t) => ({ href: t.href, label: t.label, current: t.key === data.page })));
+
+  // Code mode(결정 0070): 상태·단추는 데몬이 계산한 값(cm.ui)을 그대로 쓴다.
+  const cm = $derived(s.code_mode);
+  const pathOf = (key: string) => consts.pages.find((p) => p.key === key)?.path ?? '/';
 
   // 권한 모드: 지금 모드는 consts.security.modes의 key와 맞춘다.
   const mode = $derived(s.ui.security_mode);
@@ -90,6 +95,54 @@
         {@render modeList('엄격 [제안]', modeItems('strict', 'items'))}
         {@render modeList('해제(사람이 대화 중인 실행만)', modeItems('open', 'items'))}
         {@render modeList('해제에서도 그대로 두는 것', modeItems('open', 'keeps'))}
+      </Disclosure>
+    </Section>
+
+    <!-- Code mode(결정 0070): 여러 도구 호출을 짧은 프로그램 하나로 묶는 실험 기능. 처음 켤 때는 안내를 읽고 확인한다. -->
+    <Section id="code-mode" title="Code mode(실험)" icon="spark">
+      {#snippet end()}<Badge tone={cm.ui.tone}>{cm.ui.status_label}</Badge>{/snippet}
+      {#snippet lead()}Lucia가 도구를 하나씩 부르는 대신, 여러 호출을 묶은 짧은 JavaScript 프로그램을 돌려 마지막 값만 돌려받게 합니다. 돌린 프로그램은 <a href={`${pathOf('automation')}#programs`}>자동화</a>에서 봅니다.{/snippet}
+      {#if cm.ui.blocked_text !== null}
+        <Callout tone="warn">{cm.ui.blocked_text}</Callout>
+      {:else if cm.ui.reason !== null}
+        <Callout tone="warn" title="지금은 쓸 수 없습니다.">{cm.ui.reason}</Callout>
+      {/if}
+      {#if cm.ui.runtime_text !== null}
+        <Callout tone="warn">{cm.ui.runtime_text}</Callout>
+      {/if}
+      <Stack gap={1}>
+        <Text size="sm" block>{cm.ui.session_text}</Text>
+        <Text size="sm" block>{cm.ui.background_text}</Text>
+        <Text size="sm" tone="muted" block>{cm.ui.choice_text}</Text>
+        <Text size="sm" tone="muted" block>{cm.ui.config_text}</Text>
+      </Stack>
+      <Cluster>
+        {#if cm.ui.can_enable}
+          {#if cm.ui.needs_confirm}
+            <Confirm
+              action="/code-mode"
+              label="Code mode 켜기"
+              question={consts.code_mode.confirm_question}
+              confirmLabel="확인하고 켜기"
+              fields={{ enabled: 'on', confirm: '1' }}
+            >
+              <ul>
+                {#each consts.code_mode.points as point}<li>{point}</li>{/each}
+              </ul>
+            </Confirm>
+          {:else}
+            <PostButton action="/code-mode" fields={{ enabled: 'on' }}>Code mode 켜기</PostButton>
+          {/if}
+        {/if}
+        {#if cm.ui.state === 'blocked'}<Button size="sm" disabled>Code mode 켜기</Button>{/if}
+        {#if cm.ui.can_disable}
+          <PostButton action="/code-mode" fields={{ enabled: 'off' }}>Code mode 끄기</PostButton>
+        {/if}
+      </Cluster>
+      <Disclosure summary="켜기 전에 알아 둘 것">
+        <ul>
+          {#each consts.code_mode.points as point}<li>{point}</li>{/each}
+        </ul>
       </Disclosure>
     </Section>
 

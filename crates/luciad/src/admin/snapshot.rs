@@ -246,6 +246,25 @@ pub fn opt_arc_inner<T: serde::Serialize, S: serde::Serializer>(
     serde::Serialize::serialize(&v.as_deref(), s)
 }
 
+/// Code mode(결정 0070)의 관리 화면 상태.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct CodeModeView {
+    /// 켤 수 있는가와 까닭(설정 파일·환경 변수·관리 화면, 처음 확인, 실행기 점검).
+    pub activation: crate::repl::policy::Activation,
+    /// 관리 화면의 선택. 고른 적이 없으면 `None`.
+    pub choice: Option<bool>,
+    /// 설정 파일의 `[code_mode] enabled`.
+    pub config: Option<bool>,
+    /// 실행기 자가 점검이 실패했으면 그 까닭(통과했거나 아직이면 `None`).
+    pub runtime_error: Option<String>,
+    /// 지금 뒤에서 도는 프로그램 수.
+    pub background: usize,
+    /// 지금 상주 세션이 Code mode 세션인가.
+    pub session_is_code: bool,
+    /// 최근 프로그램(새것부터).
+    pub programs: Vec<lucia_store::ReplProgram>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Snapshot {
     pub now: DateTime<Utc>,
@@ -313,6 +332,8 @@ pub struct Snapshot {
     pub watch_now_daily: i64,
     /// 권한 모드(결정 0040).
     pub security_mode: crate::security::Mode,
+    /// Code mode(결정 0070): 켜짐 판단, 관리 화면의 선택, 최근 프로그램.
+    pub code_mode: CodeModeView,
     /// 반복 루틴, 다음 실행, 최근 기록(결정 0025).
     pub routines: Vec<RoutineView>,
     /// 스크립트 샌드박스(결정 0025): 켜져 있으면 그 이름.

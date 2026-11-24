@@ -42,9 +42,22 @@ pub struct Config {
     pub scripts: ScriptsConfig,
     #[serde(default)]
     pub public: PublicConfig,
+    #[serde(default)]
+    pub code_mode: CodeModeConfig,
     /// 읽어 온 설정 파일의 경로(`load`가 채운다. 관리 화면의 초기 설정이 보여 준다). 파일에 적는 값이 아니다.
     #[serde(skip)]
     pub source: Option<PathBuf>,
+}
+
+/// Code mode(결정 0070): 여러 도구 호출을 엮는 JavaScript 프로그램을 돌리는 실행 도구. 기본은 꺼짐이다.
+/// 켜는 값은 이 파일, 데몬의 환경 변수 `LUCIA_CODE_MODE`, 관리 화면에서만 받는다. 어느 곳이든 끄면 꺼진다.
+/// 이 파일의 `false`는 관리 화면이 켤 수 없는 차단이다. 처음 켤 때 관리 화면에서 한 번 확인해야 쓰인다.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodeModeConfig {
+    /// 비우면 관리 화면의 선택을 따른다.
+    #[serde(default)]
+    pub enabled: Option<bool>,
 }
 
 /// 외부 노출(결정 0043): 리버스 프록시(TLS를 맡는다) 뒤의 공개 주소. 비우면 예전처럼 집 LAN·VPN에서만 열린다.

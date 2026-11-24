@@ -217,6 +217,7 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     admin_state.set_models(runtime.models.clone());
     // 소유자가 관리 페이지에서 프로필 그림을 정할 때도 Lucia의 도구와 같은 길로 앱·Discord에 닿는다(결정 0064).
     admin_state.set_profile(runtime.profile_access.clone());
+    admin_state.set_repl(runtime.repl.clone());
     admin_state.set_gateway(gateway.clone());
     admin_state.set_app_push(app_push.clone());
     admin::serve(admin_state.clone(), cancel.clone()).await?;

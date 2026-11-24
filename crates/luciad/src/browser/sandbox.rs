@@ -134,7 +134,79 @@ struct Live {
     watch_tab: Arc<Mutex<Option<(String, String)>>>,
     /// 감시 탭을 만드는 중(그 사이 생기는 빈 탭은 닫지 않는다).
     making_tab: Arc<AtomicBool>,
+    /// 로그인을 제출하는 중이다(결정 0068): 이 페이지나 로그인 창이 연 새 창을 닫지 않고 둔다. 로그인 칸의 값을
+    /// 새 창으로 보내 그 창에서 로그인하는 사이트가 있다.
+    keep_popups: Arc<AtomicBool>,
+    /// 로그인을 제출하는 동안 닫지 않고 둔 새 창(타깃 ID). 따라가지 않을 것은 제출이 끝나면 닫는다.
+    kept_popups: Arc<Mutex<Vec<String>>>,
+    /// 따라가는 로그인 창(타깃, 세션). 그 창의 대화상자도 처리하고, 사람이 풀 단계가 남으면 넘겨받기의 첫 탭이다.
+    login_popup: Arc<Mutex<Option<(String, String)>>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+/// 로그인 제출 동안만 새 창을 둔다. 끝나면(오류로 빠져나가도) 다시 닫는 쪽으로 돌린다.
+struct KeepPopups(Arc<AtomicBool>);
+
+impl KeepPopups {
+    fn on(flag: &Arc<AtomicBool>) -> Self {
+        flag.store(true, Ordering::SeqCst);
+        Self(flag.clone())
+    }
+}
+
+impl Drop for KeepPopups {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 로그인 창을 따라간 끝.
+enum PopupEnd {
+    /// 창이 열린 채 자리 잡았다(다음 단계나 오류를 보인다).
+    Open { target: String, session: String },
+    /// 창이 스스로 닫혔거나 원래 페이지가 다른 곳으로 넘어갔다: 원래 페이지로 판단한다.
+    Gone,
+}
+
+/// 로그인 창이 자리 잡기를 기다리는 상한, 살피는 간격, 같은 주소로 그대로 있어야 하는 시간 [제안].
+const POPUP_WAIT: Duration = Duration::from_secs(20);
+const POPUP_POLL: Duration = Duration::from_millis(500);
+const POPUP_SETTLE: Duration = Duration::from_millis(1500);
+
+/// 로그인 창의 글에서 로그인이 거절됐다고 읽을 말(소문자로 비교한다) [제안]. 창이 보인 오류 문구를 그대로 까닭으로 쓴다.
+const POPUP_REJECTED: &[&str] = &[
+    "잘못 입력",
+    "잘못되었",
+    "잘못된 아이디",
+    "잘못된 비밀번호",
+    "일치하지 않",
+    "틀렸",
+    "틀립니다",
+    "다릅니다",
+    "올바르지 않",
+    "등록되어 있지 않",
+    "등록되지 않은",
+    "존재하지 않는",
+    "로그인에 실패",
+    "로그인 실패",
+    "invalid",
+    "incorrect",
+    "wrong",
+    "failed",
+    "not match",
+    "not registered",
+    "does not exist",
+];
+
+/// 로그인 창의 글에서 거절로 읽을 첫 줄(200자까지).
+fn popup_rejection(text: &str) -> Option<String> {
+    text.lines().map(str::trim).find_map(|line| {
+        let low = line.to_lowercase();
+        POPUP_REJECTED
+            .iter()
+            .any(|w| low.contains(w))
+            .then(|| line.chars().take(200).collect())
+    })
 }
 
 /// 별도 프로세스로 뜬 iframe(다른 사이트, 결정 0023). 자동으로 붙는다.
@@ -163,6 +235,10 @@ pub struct SbxBrowser {
     keep: AtomicBool,
     /// 브라우저가 시작하려던 내려받기(결정 0057). 브라우저는 받지 않고 주소와 이름만 남긴다.
     downloads: Arc<Mutex<Vec<SeenDownload>>>,
+    /// 로그인 차례(결정 0069, [`Browser::session_epoch`]).
+    session_epoch: std::sync::atomic::AtomicU64,
+    /// 조작 차례(결정 0069, [`Browser::activity`]). 쓸 때마다(`touch`) 오른다.
+    activity: std::sync::atomic::AtomicU64,
 }
 
 impl SbxBrowser {
@@ -175,7 +251,16 @@ impl SbxBrowser {
             last_used: Mutex::new(Instant::now()),
             keep: AtomicBool::new(false),
             downloads: Arc::default(),
+            session_epoch: std::sync::atomic::AtomicU64::new(0),
+            activity: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// 로그인 결과가 쿠키를 바꿨을 수 있으면 차례를 올린다(로그인됨). 사람 단계는 넘겨받기가 끝날 때 올린다.
+    fn note_login(&self, got: &Result<LoginResult, BrowserError>) {
+        if matches!(got, Ok(LoginResult::LoggedIn)) {
+            self.session_epoch.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     /// 쓰지 않으면 닫는 작업. 데몬이 멈출 때도 정상 종료한다(쿠키를 디스크에 쓰게).
@@ -219,6 +304,7 @@ impl SbxBrowser {
 
     fn touch(&self) {
         *self.last_used.lock().expect("last_used lock") = Instant::now();
+        self.activity.fetch_add(1, Ordering::SeqCst);
     }
 
     async fn ensure<'a>(&self, slot: &'a mut Option<Live>) -> Result<&'a Live, BrowserError> {
@@ -375,6 +461,9 @@ impl SbxBrowser {
         let children: Arc<Mutex<Vec<ChildFrame>>> = Arc::default();
         let watch_tab: Arc<Mutex<Option<(String, String)>>> = Arc::default();
         let making_tab: Arc<AtomicBool> = Arc::default();
+        let keep_popups: Arc<AtomicBool> = Arc::default();
+        let kept_popups: Arc<Mutex<Vec<String>>> = Arc::default();
+        let login_popup: Arc<Mutex<Option<(String, String)>>> = Arc::default();
         let mut events = cdp.subscribe();
         let watch_task = {
             let cdp = cdp.clone();
@@ -387,6 +476,9 @@ impl SbxBrowser {
             let children = children.clone();
             let watch_tab = watch_tab.clone();
             let making_tab = making_tab.clone();
+            let keep_popups = keep_popups.clone();
+            let kept_popups = kept_popups.clone();
+            let login_popup = login_popup.clone();
             let downloads = self.downloads.clone();
             tokio::spawn(async move {
                 loop {
@@ -436,6 +528,14 @@ impl SbxBrowser {
                                     .expect("children lock")
                                     .iter()
                                     .any(|c| c.session == s)
+                            })
+                            // 따라가는 로그인 창(결정 0068): 열린 대화상자가 그 창을 멈추지 않게.
+                            || s.is_some_and(|s| {
+                                login_popup
+                                    .lock()
+                                    .expect("login popup lock")
+                                    .as_ref()
+                                    .is_some_and(|(_, p)| p == s)
                             })
                     };
                     if e.method == "Target.attachedToTarget"
@@ -541,6 +641,23 @@ impl SbxBrowser {
                             popups.lock().expect("popups lock").push(url);
                             continue;
                         }
+                        // 로그인을 제출하는 중에 이 페이지(또는 따라가는 로그인 창)가 연 새 창은 로그인 창일 수 있다
+                        // (결정 0068): 닫지 않고 둔다. 따라갈지는 로그인 쪽이 정하고, 남긴 것은 그쪽이 닫는다.
+                        let opener = info["openerId"].as_str();
+                        if keep_popups.load(Ordering::SeqCst)
+                            && opener.is_some_and(|o| {
+                                o == target
+                                    || login_popup
+                                        .lock()
+                                        .expect("login popup lock")
+                                        .as_ref()
+                                        .is_some_and(|(t, _)| t == o)
+                            })
+                        {
+                            tracing::debug!("로그인 제출 중에 열린 새 창을 닫지 않고 둔다");
+                            kept_popups.lock().expect("kept lock").push(id.to_owned());
+                            continue;
+                        }
                         if let Some(id) = info["targetId"].as_str() {
                             let _ = cdp
                                 .call(None, "Target.closeTarget", json!({"targetId": id}), CALL)
@@ -579,6 +696,9 @@ impl SbxBrowser {
             acted_frame: Mutex::new(None),
             watch_tab,
             making_tab,
+            keep_popups,
+            kept_popups,
+            login_popup,
             tasks: vec![watch_task],
         })
     }
@@ -589,7 +709,122 @@ fn auto_attach() -> Value {
     json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true})
 }
 
+/// 브라우저를 닫을 때 세션 쿠키(기한 없는 쿠키)에 붙이는 기한 [제안] (결정 0069).
+const KEEP_SESSION_COOKIES: Duration = Duration::from_secs(24 * 3600);
+
+/// 세션 쿠키를 기한 있는 쿠키로 다시 쓸 값(`Storage.setCookies`의 `CookieParam`). 기한 있는 쿠키는 건드리지 않는다.
+/// 호스트에만 가는 쿠키(도메인이 점으로 시작하지 않는다)는 `url`로 써서 도메인 쿠키로 바뀌지 않게 한다
+/// (`domain`으로 쓰면 같은 이름의 도메인 쿠키가 하나 더 생긴다). 나머지 속성은 그대로 옮긴다.
+fn session_cookie_params(cookies: &[Value], expires: f64) -> Vec<Value> {
+    cookies
+        .iter()
+        .filter(|c| c["session"] == true)
+        .filter_map(|c| {
+            let domain = c["domain"].as_str()?;
+            let path = c["path"].as_str().unwrap_or("/");
+            let mut p = json!({
+                "name": c["name"].as_str()?,
+                "value": c["value"].as_str()?,
+                "path": path,
+                "secure": c["secure"] == true,
+                "httpOnly": c["httpOnly"] == true,
+                "expires": expires,
+            });
+            if domain.starts_with('.') {
+                p["domain"] = json!(domain);
+            } else {
+                let scheme = if c["secure"] == true || c["sourceScheme"] == "Secure" {
+                    "https"
+                } else {
+                    "http"
+                };
+                p["url"] = json!(format!("{scheme}://{domain}{path}"));
+            }
+            for k in [
+                "sameSite",
+                "priority",
+                "sourceScheme",
+                "sourcePort",
+                "partitionKey",
+            ] {
+                if !c[k].is_null() {
+                    p[k] = c[k].clone();
+                }
+            }
+            Some(p)
+        })
+        .collect()
+}
+
+/// 닫기 전에 세션 쿠키를 프로필에 남긴다(결정 0069). Chromium은 다시 뜰 때 세션 쿠키를 지운다. 브라우저는
+/// 쓰지 않으면 닫히고 데몬이 다시 뜰 때도 닫히므로, 그대로 두면 세션 쿠키로 로그인을 잇는 사이트가 그때마다
+/// 로그아웃된다(빌린 세션도 함께 죽는다). 실패해도 닫기는 한다. 기록에는 개수만 남긴다.
+async fn keep_session_cookies(live: &Live) {
+    let until = (chrono::Utc::now().timestamp() as f64) + KEEP_SESSION_COOKIES.as_secs_f64();
+    let got = match live
+        .cdp
+        .call(
+            None,
+            "Storage.getCookies",
+            json!({}),
+            Duration::from_secs(2),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(error = %e, "닫기 전에 쿠키를 읽지 못했다");
+            return;
+        }
+    };
+    let params = session_cookie_params(
+        got["cookies"].as_array().map(Vec::as_slice).unwrap_or(&[]),
+        until,
+    );
+    if params.is_empty() {
+        return;
+    }
+    let n = params.len();
+    let set = |cookies: Vec<Value>, wait: Duration| async move {
+        live.cdp
+            .call(
+                None,
+                "Storage.setCookies",
+                json!({"cookies": cookies}),
+                wait,
+            )
+            .await
+    };
+    if set(params.clone(), Duration::from_secs(2)).await.is_ok() {
+        tracing::info!(count = n, "닫기 전에 세션 쿠키를 프로필에 남겼다");
+        return;
+    }
+    // 하나라도 받지 않으면 묶음 전체가 거절된다: 하나씩 다시 한다. 모두 합쳐 7초까지다(데몬 멈춤은 브라우저
+    // 닫기를 15초 기다린다. 그 안에 `Browser.close`도 해야 한다).
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (mut kept, mut failed) = (0usize, 0usize);
+    for p in params {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match set(vec![p], left.min(Duration::from_secs(1))).await {
+            Ok(_) => kept += 1,
+            Err(_) => failed += 1,
+        }
+    }
+    tracing::warn!(
+        count = n,
+        kept,
+        failed,
+        "세션 쿠키를 한꺼번에 남기지 못해 하나씩 남겼다"
+    );
+}
+
 async fn close(mut live: Live) {
+    if live.cdp.alive() {
+        keep_session_cookies(&live).await;
+    }
     let _ = live
         .cdp
         .call(None, "Browser.close", json!({}), Duration::from_secs(5))
@@ -1244,6 +1479,21 @@ return JSON.stringify({{ ok: document.activeElement === el && window.top === win
     )
 }
 
+/// 사람이 풀어야 하는 단계로 보이면 그 문구(아니면 빈 글). [`PRELUDE`] 뒤에 쓴다.
+/// (2026-11-18 운영: 네이버가 "추가 보안 확인"을 띄웠는데 비밀번호 칸이 없어 성공으로 봤다.)
+const CHALLENGE_JS: &str = r#"(() => {
+    const t = (document.body ? document.body.innerText : '').slice(0, 20000);
+    const w = /captcha|security verification|verify (that )?you('| a)re (a )?human|not a robot|unusual (activity|traffic)|자동\s*입력\s*방지|추가\s*보안|보안\s*(확인|문자)|로봇이 아닙니다|사람인지 확인|새로운 (기기|환경|브라우저)|기기 등록|2단계 인증|two.?step|2-step|추가 인증/i;
+    const m = t.match(w);
+    if (m) return one(m[0]);
+    const frames = [...document.querySelectorAll('iframe')].some(f => /recaptcha|hcaptcha|turnstile|captcha/i.test(attr(f, 'src') || ''));
+    const els = document.querySelector('[id*=captcha i],[name*=captcha i],[class*=captcha i]');
+    return frames || (els && vis(els)) ? 'captcha' : '';
+  })()"#;
+
+/// 사이트가 보인 오류 문구를 담는 흔한 자리.
+const ERROR_SELECTORS: &str = ".invalid-feedback, .alert, .error, .help-block, [role=alert], .swal2-html-container, .swal-text";
+
 /// 로그인 상태 읽기: 주소, 비밀번호 칸(선택자·보이는 것), 사이트가 보인 오류 문구, 본문(입력값이 드러났는지만 본다).
 fn login_state_js(password_selector: &str) -> String {
     format!(
@@ -1253,23 +1503,43 @@ return JSON.stringify({{
   url: location.href,
   pw: !!document.querySelector({pw}),
   pw_any: [...document.querySelectorAll('input[type=password]')].some(vis),
-  err: [...document.querySelectorAll('.invalid-feedback, .alert, .error, .help-block, [role=alert], .swal2-html-container, .swal-text')]
+  err: [...document.querySelectorAll({errs})]
     .map(e => one(e.innerText)).filter(Boolean).join(' / ').slice(0, 300),
   body: (document.body ? document.body.innerText : '').slice(0, 200000),
-  challenge: (() => {{
-    // 사람이 풀어야 하는 단계(2026-11-18 운영: 네이버가 "추가 보안 확인"을 띄웠는데 비밀번호 칸이 없어 성공으로 봤다).
-    const t = (document.body ? document.body.innerText : '').slice(0, 20000);
-    const w = /captcha|security verification|verify (that )?you('| a)re (a )?human|not a robot|unusual (activity|traffic)|자동\s*입력\s*방지|추가\s*보안|보안\s*(확인|문자)|로봇이 아닙니다|사람인지 확인|새로운 (기기|환경|브라우저)|기기 등록|2단계 인증|two.?step|2-step|추가 인증/i;
-    const m = t.match(w);
-    if (m) return one(m[0]);
-    const frames = [...document.querySelectorAll('iframe')].some(f => /recaptcha|hcaptcha|turnstile|captcha/i.test(attr(f, 'src') || ''));
-    const els = document.querySelector('[id*=captcha i],[name*=captcha i],[class*=captcha i]');
-    return frames || (els && vis(els)) ? 'captcha' : '';
-  }})(),
+  challenge: {CHALLENGE_JS},
 }});
 }})()"#,
         pw = js_str(password_selector),
+        errs = js_str(ERROR_SELECTORS),
     )
+}
+
+/// 로그인 창(결정 0068) 읽기: 로그인 상태에 더해 제목.
+fn popup_state_js() -> String {
+    format!(
+        r#"(() => {{
+{PRELUDE}
+return JSON.stringify({{
+  url: location.href,
+  title: one(document.title).slice(0, 60),
+  pw: false,
+  pw_any: [...document.querySelectorAll('input[type=password]')].some(vis),
+  err: [...document.querySelectorAll({errs})]
+    .map(e => one(e.innerText)).filter(Boolean).join(' / ').slice(0, 300),
+  body: (document.body ? document.body.innerText : '').slice(0, 200000),
+  challenge: {CHALLENGE_JS},
+}});
+}})()"#,
+        errs = js_str(ERROR_SELECTORS),
+    )
+}
+
+#[derive(Deserialize)]
+struct PopupJs {
+    #[serde(flatten)]
+    state: StateJs,
+    #[serde(default)]
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -1836,13 +2106,24 @@ impl Live {
 
     /// 데몬 스크립트를 격리된 실행 공간에서 돈다. 문서가 바뀌어 공간이 사라졌으면 한 번 다시 만든다.
     async fn eval(&self, expression: &str) -> Result<Value, String> {
+        self.eval_with(expression, false).await
+    }
+
+    /// 사용자 동작으로 평가한다(로그인 제출 단추 누르기). 사용자 동작이 아니면 Chrome이 그 단추가 여는 새 창을
+    /// 막는다: 로그인을 새 창으로 보내는 사이트가 있다(결정 0068).
+    async fn eval_gesture(&self, expression: &str) -> Result<Value, String> {
+        self.eval_with(expression, true).await
+    }
+
+    async fn eval_with(&self, expression: &str, gesture: bool) -> Result<Value, String> {
         let mut last = String::new();
         for _ in 0..2 {
             let ctx = self.world().await?;
             let r = self
                 .call(
                     "Runtime.evaluate",
-                    json!({"expression": expression, "returnByValue": true, "contextId": ctx}),
+                    json!({"expression": expression, "returnByValue": true, "contextId": ctx,
+                           "userGesture": gesture}),
                 )
                 .await;
             let r = match r {
@@ -2204,6 +2485,164 @@ impl Live {
             ))
             .await;
     }
+
+    /// 로그인을 제출하는 동안 둔 새 창을 닫는다(`except`는 남긴다).
+    async fn close_kept(&self, except: Option<&str>) {
+        let kept = std::mem::take(&mut *self.kept_popups.lock().expect("kept lock"));
+        for id in kept.iter().filter(|id| Some(id.as_str()) != except) {
+            let _ = self
+                .cdp
+                .call(None, "Target.closeTarget", json!({"targetId": id}), CALL)
+                .await;
+        }
+    }
+
+    /// 남아 있는 로그인 창을 닫는다(다음 로그인을 새로 시작할 때, 판단이 끝나 쓸 일이 없을 때).
+    async fn close_login_popup(&self) {
+        let popup = self.login_popup.lock().expect("login popup lock").take();
+        if let Some((target, _)) = popup {
+            let _ = self
+                .cdp
+                .call(
+                    None,
+                    "Target.closeTarget",
+                    json!({"targetId": target}),
+                    CALL,
+                )
+                .await;
+            self.forget_world();
+        }
+    }
+
+    /// 로그인 제출이 연 새 창을 따라간다(결정 0068). 붙어서 그 창의 대화상자를 처리하고, 창이 스스로 닫히거나
+    /// (보통 원래 창을 로그인된 페이지로 옮긴 뒤), 원래 창이 다른 곳으로 넘어가거나, 같은 주소로 자리 잡을 때까지 본다.
+    async fn follow_popup(&self, popup: &str, before: &str) -> PopupEnd {
+        let attached = self
+            .cdp
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": popup, "flatten": true}),
+                CALL,
+            )
+            .await;
+        let Some(session) = attached
+            .ok()
+            .and_then(|r| r["sessionId"].as_str().map(str::to_owned))
+        else {
+            // 붙기도 전에 닫혔다.
+            return PopupEnd::Gone;
+        };
+        *self.login_popup.lock().expect("login popup lock") =
+            Some((popup.to_owned(), session.clone()));
+        let _ = self.call_in(&session, "Page.enable", json!({})).await;
+        tracing::debug!("로그인 제출이 연 새 창을 따라간다");
+        let started = Instant::now();
+        // 다 뜬 채 그대로인 주소와 그때부터.
+        let mut steady: Option<(String, Instant)> = None;
+        loop {
+            tokio::time::sleep(POPUP_POLL).await;
+            let Ok(info) = self
+                .cdp
+                .call(
+                    None,
+                    "Target.getTargetInfo",
+                    json!({"targetId": popup}),
+                    CALL,
+                )
+                .await
+            else {
+                return PopupEnd::Gone;
+            };
+            if let Ok(now) = self.nav_url().await
+                && strip_fragment(&now) != strip_fragment(before)
+            {
+                return PopupEnd::Gone;
+            }
+            let url = info["targetInfo"]["url"].as_str().unwrap_or("").to_owned();
+            let ready = !url.is_empty()
+                && url != "about:blank"
+                && matches!(
+                    self.eval_json_in::<String>(
+                        &session,
+                        popup,
+                        "JSON.stringify(document.readyState)"
+                    )
+                    .await
+                    .as_deref(),
+                    Ok("complete")
+                );
+            if ready {
+                match &steady {
+                    Some((u, since)) if *u == url => {
+                        if since.elapsed() >= POPUP_SETTLE {
+                            return PopupEnd::Open {
+                                target: popup.to_owned(),
+                                session,
+                            };
+                        }
+                    }
+                    _ => steady = Some((url, Instant::now())),
+                }
+            } else {
+                steady = None;
+            }
+            if started.elapsed() >= POPUP_WAIT {
+                return PopupEnd::Open {
+                    target: popup.to_owned(),
+                    session,
+                };
+            }
+        }
+    }
+
+    /// 열린 채 자리 잡은 로그인 창을 판단한다(결정 0068). 창이 열려 있는 한 로그인된 것으로 보지 않는다: 오류로
+    /// 읽히면 거절(창을 닫는다), 아니면 사람이 풀 단계로 남긴다(넘겨받기의 첫 탭이 된다).
+    async fn judge_popup(
+        &self,
+        password: &str,
+        target: &str,
+        session: &str,
+    ) -> Result<LoginResult, BrowserError> {
+        let p: PopupJs = match self.eval_json_in(session, target, &popup_state_js()).await {
+            Ok(p) => p,
+            Err(e) => {
+                self.close_login_popup().await;
+                return Err(BrowserError::Failed(format!(
+                    "로그인 창을 읽지 못했다: {e}"
+                )));
+            }
+        };
+        let exposed = password.chars().count() >= 3
+            && (p.state.url.contains(password) || p.state.body.contains(password));
+        if exposed {
+            self.close_login_popup().await;
+            tracing::warn!("로그인 창에 입력값이 보여 그 창을 닫았다");
+            return Ok(LoginResult::Rejected(
+                "로그인 창(새 창)에 넣은 값이 드러나 그 창을 닫았다".into(),
+            ));
+        }
+        if !p.state.challenge.is_empty() {
+            return Ok(LoginResult::NeedsHuman {
+                why: scrub(&p.state.challenge, password),
+            });
+        }
+        let dialog = self.dialogs.lock().expect("dialogs lock").join("\n");
+        let said = [dialog.as_str(), p.state.err.as_str(), p.state.body.as_str()].join("\n");
+        if let Some(line) = popup_rejection(&said) {
+            self.close_login_popup().await;
+            return Ok(LoginResult::Rejected(scrub(&line, password)));
+        }
+        // 무엇인지 모르는 다음 단계(인증 방법 고르기, 휴대폰·메신저 확인 등): 창을 열어 둔 채 사람에게 넘긴다.
+        let title = if p.title.is_empty() {
+            "제목 없음".to_owned()
+        } else {
+            p.title
+        };
+        Ok(LoginResult::NeedsHuman {
+            why: scrub(&format!("새 창으로 연 다음 단계 “{title}”"), password),
+        })
+    }
 }
 
 impl SbxBrowser {
@@ -2407,7 +2846,43 @@ impl SbxBrowser {
         Ok(crate::browser::SessionCookies {
             cookies,
             user_agent: version["userAgent"].as_str().unwrap_or("").to_owned(),
+            // 잠금을 쥔 채 읽는다: 이 꺼내기까지 센 차례다.
+            activity: self.activity.load(Ordering::SeqCst),
         })
+    }
+
+    /// 점검용(`browser-check`): 대화용 탭의 CDP 명령 하나(쿠키를 심거나 지우기). 점검 밖에서는 쓰지 않는다.
+    pub async fn check_call(&self, method: &str, params: Value) -> Result<Value, BrowserError> {
+        let mut slot = self.live.lock().await;
+        self.touch();
+        let live = self.ensure(&mut slot).await?;
+        live.call(method, params)
+            .await
+            .map_err(BrowserError::Failed)
+    }
+
+    /// 점검용(`browser-check`): 그 주소로 갈 쿠키의 속성(이름·도메인·경로·Secure·HttpOnly·SameSite·세션 여부).
+    /// 값은 돌려주지 않는다.
+    pub async fn cookie_shapes(&self, url: &str) -> Result<Vec<Value>, BrowserError> {
+        let mut slot = self.live.lock().await;
+        self.touch();
+        let live = self.ensure(&mut slot).await?;
+        let got = live
+            .call("Network.getCookies", json!({"urls": [url]}))
+            .await
+            .map_err(BrowserError::Failed)?;
+        Ok(got["cookies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                json!({
+                    "name": c["name"], "domain": c["domain"], "path": c["path"],
+                    "secure": c["secure"], "httpOnly": c["httpOnly"],
+                    "sameSite": c["sameSite"], "session": c["session"],
+                })
+            })
+            .collect())
     }
 
     /// 감시 탭에서 주소를 열고 그려진 문서와 도착한 주소를 읽는다(결정 0036). 대화용 탭은 건드리지 않는다.
@@ -2794,6 +3269,9 @@ impl SbxBrowser {
         self.touch();
         let live = self.ensure(&mut slot).await?;
         let fail = BrowserError::Failed;
+        // 지난 시도의 로그인 창이 남았으면 닫고 새로 한다(결정 0068).
+        live.close_login_popup().await;
+        // 로그인 페이지는 늘 새로 연다: 스크립트가 만져 둔 페이지(보낼 곳을 바꾼 폼 등)에 비밀번호를 넣지 않게.
         live.navigate(&site.login.url).await.map_err(fail)?;
         let state: StateJs = live
             .eval_json(&login_state_js(&site.login.password))
@@ -2885,11 +3363,16 @@ impl SbxBrowser {
             }
         }
         live.dialogs.lock().expect("dialogs lock").clear();
+        let before = live.nav_url().await.unwrap_or_default();
         let mut events = live.cdp.subscribe();
+        // 제출하는 동안 이 페이지가 여는 새 창은 닫지 않고 둔다(로그인 창일 수 있다, 결정 0068).
+        live.kept_popups.lock().expect("kept lock").clear();
+        let keep = KeepPopups::on(&live.keep_popups);
         match &submit {
             Some(sel) => {
+                // 사용자 동작으로 누른다: 아니면 Chrome이 단추가 여는 로그인 창을 막는다.
                 let clicked = live
-                    .eval(&format!(
+                    .eval_gesture(&format!(
                         "(el => {{ if (!el) return false; el.click(); return true; }})(document.querySelector({}))",
                         js_str(sel)
                     ))
@@ -2909,12 +3392,44 @@ impl SbxBrowser {
                 live.press_enter().await.map_err(fail)?;
             }
         }
-        // 다음 페이지가 뜨거나 대화상자가 열릴 때까지.
-        let _ = wait_for(&mut events, SUBMIT, |e| {
-            (e.method == "Page.loadEventFired" || e.method == "Page.javascriptDialogOpening")
-                && live.is_mine(e)
+        // 다음 페이지가 뜨거나, 대화상자가 열리거나, 이 페이지가 새 창을 열 때까지. 로그인 칸의 값을 새 창으로 보내
+        // 그 창에서 로그인하는 사이트가 있다(결정 0068).
+        let first = wait_for(&mut events, SUBMIT, |e| {
+            ((e.method == "Page.loadEventFired" || e.method == "Page.javascriptDialogOpening")
+                && live.is_mine(e))
+                || (e.method == "Target.targetCreated"
+                    && e.params["targetInfo"]["type"] == "page"
+                    && e.params["targetInfo"]["openerId"].as_str() == Some(live.target.as_str()))
         })
         .await;
+        let popup = match &first {
+            Some(e) if e.method == "Target.targetCreated" => e.params["targetInfo"]["targetId"]
+                .as_str()
+                .map(str::to_owned),
+            Some(_) => None,
+            // 사건을 놓쳤어도 둔 새 창이 있으면 그것을 따라간다.
+            None => live.kept_popups.lock().expect("kept lock").first().cloned(),
+        };
+        let end = match &popup {
+            Some(p) => Some(live.follow_popup(p, &before).await),
+            None => None,
+        };
+        drop(keep);
+        if let Some(PopupEnd::Open { target, session }) = end {
+            live.close_kept(Some(&target)).await;
+            // 값은 이미 그 창으로 갔다: 원래 페이지의 칸을 비운다(남겨 두면 페이지 스크립트로 읽힐 수 있다).
+            live.clear_login(site).await;
+            let r = live.judge_popup(password, &target, &session).await;
+            self.touch();
+            return r;
+        }
+        live.close_kept(None).await;
+        if popup.is_some() {
+            // 로그인 창이 스스로 닫혔다(보통 원래 창을 로그인된 페이지로 옮기거나 다시 읽게 하고 닫는다). 원래 창의
+            // 이동을 기다린 뒤 아래에서 원래 창으로 판단한다.
+            live.close_login_popup().await;
+            live.settle(&mut events).await;
+        }
         live.forget_world();
         tokio::time::sleep(Duration::from_millis(1000)).await;
 
@@ -3122,6 +3637,7 @@ impl SbxBrowser {
                 }
             }
             live.tab_sessions.lock().expect("tabs lock").clear();
+            *live.login_popup.lock().expect("login popup lock") = None;
             live.forget_world();
         }
         Ok(())
@@ -3155,8 +3671,14 @@ impl SbxBrowser {
                 title: t["title"].as_str().unwrap_or("").chars().take(80).collect(),
             })
             .collect();
-        // 원래 페이지를 맨 앞에.
-        tabs.sort_by_key(|t| t.id != live.target);
+        // 사람이 풀 단계가 남은 로그인 창(결정 0068)을 맨 앞에, 그다음 원래 페이지. 앱과 관리 페이지는 첫 탭을 먼저 보인다.
+        let login = live
+            .login_popup
+            .lock()
+            .expect("login popup lock")
+            .as_ref()
+            .map(|(t, _)| t.clone());
+        tabs.sort_by_key(|t| (Some(&t.id) != login.as_ref(), t.id != live.target));
         Ok(tabs)
     }
 
@@ -3330,7 +3852,11 @@ impl Browser for SbxBrowser {
         username: &'a str,
         password: &'a str,
     ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
-        Box::pin(self.do_login(site, username, password))
+        Box::pin(async move {
+            let got = self.do_login(site, username, password).await;
+            self.note_login(&got);
+            got
+        })
     }
 
     fn submit_code<'a>(
@@ -3338,11 +3864,30 @@ impl Browser for SbxBrowser {
         site: &'a SiteProfile,
         code: &'a str,
     ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
-        Box::pin(self.do_submit_code(site, code))
+        Box::pin(async move {
+            let got = self.do_submit_code(site, code).await;
+            self.note_login(&got);
+            got
+        })
     }
 
     fn set_handover<'a>(&'a self, on: bool) -> BoxFut<'a, Result<(), BrowserError>> {
-        Box::pin(self.do_set_handover(on))
+        Box::pin(async move {
+            let got = self.do_set_handover(on).await;
+            // 사람이 화면에서 로그인했을 수 있다(사람 확인, 로그인 창의 2차 인증).
+            if !on {
+                self.session_epoch.fetch_add(1, Ordering::SeqCst);
+            }
+            got
+        })
+    }
+
+    fn session_epoch(&self) -> u64 {
+        self.session_epoch.load(Ordering::SeqCst)
+    }
+
+    fn activity(&self) -> u64 {
+        self.activity.load(Ordering::SeqCst)
     }
 
     fn handover_tabs(&self) -> BoxFut<'_, Result<Vec<super::Tab>, BrowserError>> {
@@ -3427,6 +3972,73 @@ mod tests {
             !start.contains("--remote-debugging-address"),
             "CDP는 VM 루프백에만"
         );
+    }
+
+    /// 결정 0069: 닫기 전에 세션 쿠키만 기한 있는 쿠키로 다시 쓴다. 호스트 쿠키는 `url`로(도메인 쿠키가 되지
+    /// 않게), 도메인 쿠키는 `domain`으로, 속성은 그대로.
+    #[test]
+    fn only_session_cookies_get_an_expiry_and_keep_their_shape() {
+        let got = [
+            json!({"name": "sid", "value": "v1", "domain": "lms.example.com", "path": "/",
+                   "secure": true, "httpOnly": true, "session": true, "expires": -1,
+                   "sameSite": "Lax", "priority": "Medium", "sourceScheme": "Secure", "sourcePort": 443}),
+            json!({"name": "sso", "value": "v2", "domain": ".example.com", "path": "/app",
+                   "secure": false, "httpOnly": false, "session": true, "expires": -1,
+                   "sourceScheme": "NonSecure"}),
+            json!({"name": "remember", "value": "v3", "domain": "lms.example.com", "path": "/",
+                   "secure": true, "httpOnly": true, "session": false, "expires": 1.9e9}),
+        ];
+        let p = session_cookie_params(&got, 1.8e9);
+        assert_eq!(p.len(), 2, "기한 있는 쿠키는 그대로 둔다");
+        assert_eq!(p[0]["url"], "https://lms.example.com/");
+        assert!(
+            p[0]["domain"].is_null(),
+            "호스트 쿠키를 도메인 쿠키로 바꾸지 않는다"
+        );
+        assert_eq!(
+            (
+                &p[0]["value"],
+                &p[0]["httpOnly"],
+                &p[0]["secure"],
+                &p[0]["sameSite"],
+                &p[0]["sourcePort"]
+            ),
+            (
+                &json!("v1"),
+                &json!(true),
+                &json!(true),
+                &json!("Lax"),
+                &json!(443)
+            )
+        );
+        assert_eq!(p[0]["expires"], 1.8e9);
+        assert_eq!(
+            (&p[1]["domain"], &p[1]["path"], &p[1]["url"]),
+            (&json!(".example.com"), &json!("/app"), &Value::Null)
+        );
+    }
+
+    /// 결정 0068: 로그인 창의 글에서 거절 문구를 그 줄 그대로 읽고, 다음 단계 안내는 거절로 읽지 않는다.
+    #[test]
+    fn popup_text_is_read_as_rejected_only_when_it_says_so() {
+        assert_eq!(
+            popup_rejection("로그인\n  아이디 또는 비밀번호를 잘못 입력하셨습니다.  \n닫기")
+                .as_deref(),
+            Some("아이디 또는 비밀번호를 잘못 입력하셨습니다.")
+        );
+        assert!(popup_rejection("Invalid username or password").is_some());
+        assert!(
+            popup_rejection(
+                "For your authentication, select OTP or messenger authentication.\nOTP Authentication"
+            )
+            .is_none()
+        );
+        assert!(popup_rejection("").is_none());
+        let long = format!("비밀번호가 일치하지 않습니다 {}", "가".repeat(400));
+        assert_eq!(popup_rejection(&long).unwrap().chars().count(), 200);
+        // 로그인 창 읽기는 사람 확인 문구 읽기를 로그인 상태 읽기와 함께 쓴다.
+        assert!(popup_state_js().contains("captcha|security verification"));
+        assert!(login_state_js("#pw").contains("captcha|security verification"));
     }
 
     #[test]

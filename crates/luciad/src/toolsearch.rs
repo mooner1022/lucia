@@ -14,6 +14,14 @@ use crate::tools::{self, CALL_TOOL, Category, Policy, SEARCH_TOOL};
 const MAX_RESULTS: usize = 5;
 
 /// `tool_search`의 설명(색인 포함).
+/// Code mode 세션의 `tool_search` 설명(결정 0070): 찾은 도구는 프로그램에서 부른다.
+pub fn repl_search_description() -> String {
+    format!(
+        "repl 프로그램에서 부를 Lucia 도구의 이름·설명·파라미터를 찾는다. category에 대분류 id를 주면 그 대분류의 도구를, query에 검색어를 주면 맞는 도구를 돌려준다. 찾은 도구는 프로그램 안에서 tools.<이름>(인자 객체)로 부른다.\n{}",
+        tools::category_index()
+    )
+}
+
 pub fn search_description() -> String {
     format!(
         "도구 목록에 없는 Lucia 도구를 찾는다. 지침이나 기억에 이름이 나온 도구(예: mail_send, browser_click, task_list)가 목록에 없으면 여기서 찾는다. category에 대분류 id를 주면 그 대분류의 도구를, query에 검색어를 주면 맞는 도구를 설명·파라미터와 함께 돌려준다. 찾은 도구는 {CALL_TOOL}(name, arguments)로 바로 부른다(다시 찾지 않는다).\n{}",
@@ -30,6 +38,8 @@ pub fn search(
 ) -> String {
     let usable = |name: &str| {
         name != "report_result"
+            && !(policy.has_group(tools::Group::Repl)
+                && crate::repl::NOT_FROM_PROGRAM.contains(&name))
             && tools::spec(name).is_some_and(|s| s.category.is_some() && policy.allows_spec(s))
     };
     let defined = |name: &str| tools.iter().find(|t| t.name == name);
@@ -75,10 +85,18 @@ pub fn search(
             tools::category_index()
         );
     }
-    let mut out = format!(
-        "찾은 도구 {}개. {CALL_TOOL}로 부른다: {{\"name\": \"<도구>\", \"arguments\": {{…}}}}\n",
-        found.len()
-    );
+    // Code mode 세션(결정 0070): 찾은 도구는 프로그램 안에서 부른다(tool_call은 목록에 없다).
+    let mut out = if policy.has_group(tools::Group::Repl) {
+        format!(
+            "찾은 도구 {}개. repl 프로그램 안에서 tools.<도구>(인자 객체)로 부른다(그림을 직접 봐야 하는 도구는 목록에 있는 것을 직접 부른다).\n",
+            found.len()
+        )
+    } else {
+        format!(
+            "찾은 도구 {}개. {CALL_TOOL}로 부른다: {{\"name\": \"<도구>\", \"arguments\": {{…}}}}\n",
+            found.len()
+        )
+    };
     for spec in found {
         let Some(tool) = defined(spec.name) else {
             continue;

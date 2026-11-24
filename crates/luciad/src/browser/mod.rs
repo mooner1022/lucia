@@ -373,6 +373,8 @@ pub struct SessionCookies {
     /// (이름, 값).
     pub cookies: Vec<(String, String)>,
     pub user_agent: String,
+    /// 꺼낼 때의 브라우저 조작 차례([`Browser::activity`], 결정 0069).
+    pub activity: u64,
 }
 
 impl std::fmt::Debug for SessionCookies {
@@ -439,6 +441,18 @@ pub trait Browser: Send + Sync {
     /// 브라우저가 꺼져 있으면 띄운다. 값은 로그에 남기지 않는다.
     fn cookies<'a>(&'a self, _url: &'a str) -> BoxFut<'a, Result<SessionCookies, BrowserError>> {
         Box::pin(async { Err(BrowserError::Unavailable("쿠키를 읽을 수 없다".into())) })
+    }
+
+    /// 브라우저의 로그인 차례(결정 0069): 로그인(코드 단계 포함)이 끝나거나 넘겨받기가 끝날 때마다 하나 오른다.
+    /// 쿠키를 빌린 쪽(`crate::session`)은 이것이 바뀌면 들고 있던 쿠키를 버리고 다시 꺼낸다.
+    fn session_epoch(&self) -> u64 {
+        0
+    }
+
+    /// 브라우저 조작 차례(결정 0069): 데몬이 브라우저를 쓸 때마다 오른다. 꺼져 있는 브라우저의 차례가 쿠키를 꺼낸
+    /// 때와 같으면 그 뒤로 아무것도 하지 않았으니 쿠키도 그대로다(다시 받으려고 브라우저를 깨우지 않는다).
+    fn activity(&self) -> u64 {
+        0
     }
 
     /// 감시 탭에서 주소를 열고 그려진 문서(HTML)와 도착한 주소를 돌려준다(결정 0036). 대화용 탭은 건드리지 않는다.
@@ -632,6 +646,10 @@ pub mod fake {
         pub focuses: Mutex<VecDeque<Focus>>,
         /// `cookies`가 돌려줄 세션(차례로, 마지막 것은 남긴다).
         pub sessions: Mutex<VecDeque<SessionCookies>>,
+        /// `session_epoch`가 돌려줄 로그인 차례(시험이 올린다).
+        pub epoch: std::sync::atomic::AtomicU64,
+        /// 브라우저가 꺼져 있다(`running`이 거짓).
+        pub stopped: std::sync::atomic::AtomicBool,
         /// `read_page`가 돌려줄 (HTML, 도착 주소)(차례로).
         pub reads: Mutex<VecDeque<Result<(String, String), BrowserError>>>,
         pub keep_alive: std::sync::atomic::AtomicBool,
@@ -788,7 +806,7 @@ pub mod fake {
         }
 
         fn running(&self) -> bool {
-            true
+            !self.stopped.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         fn cookies<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<SessionCookies, BrowserError>> {
@@ -802,6 +820,10 @@ pub mod fake {
             Box::pin(async move {
                 next.ok_or_else(|| BrowserError::Unavailable("세션 없음".into()))
             })
+        }
+
+        fn session_epoch(&self) -> u64 {
+            self.epoch.load(std::sync::atomic::Ordering::SeqCst)
         }
 
         fn read_page<'a>(

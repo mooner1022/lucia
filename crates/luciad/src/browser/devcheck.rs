@@ -126,6 +126,17 @@ LABELS = """<!doctype html><meta charset=utf-8><title>시험 label</title><style
 <form method=post action=/post><input name=t placeholder=칸 class=a style="top:170px"><input type=checkbox name=ok style="position:absolute;left:20px;top:220px">
 <select name=s class=a style="top:260px"><option>가</option><option>나</option></select><button class=a style="top:300px">보내기 둘</button></form>
 <form method=get action=/search><input name=q placeholder=찾을칸 class=a style="top:360px"><input type=checkbox name=c style="position:absolute;left:20px;top:410px"><button class=a style="top:450px">찾기 둘</button></form>"""
+# 결정 0068: 로그인 칸의 값을 새 창으로 보내 그 창에서 로그인하는 사이트(빈 창을 이름 붙여 연 뒤, 그 창을 target으로
+# POST). 창은 틀리면 오류 글을, 맞으면 원래 창을 옮기고 스스로 닫거나(direct) 다음 인증 단계를 띄운다(choose).
+POPUP_LOGIN = """<!doctype html><meta charset=utf-8><title>시험 새 창 로그인</title>
+<form id=box method=post action=""><input id=uid placeholder=ID><input id=upw type=password placeholder=password>
+<button onclick="go(); return false;">Login</button></form>
+<script>function go(){ var u=document.getElementById('uid').value, p=document.getElementById('upw').value;
+ if(!u){alert('please insert the ID');return;}
+ window.open('','launcher','width=510,height=500');
+ var f=document.createElement('form'); f.method='post'; f.action='/launcher'; f.target='launcher';
+ [['user_id',u],['user_password',p],['step','%s']].forEach(function(kv){ var i=document.createElement('input'); i.type='hidden'; i.name=kv[0]; i.value=kv[1]; f.appendChild(i); });
+ document.body.appendChild(f); f.submit(); f.remove(); }</script>"""
 RELOADING = """<!doctype html><meta charset=utf-8><title>시험 다시 뜨는 iframe</title>
 <a href=/page2>다음 쪽</a><iframe src=/tick style="width:300px;height:100px"></iframe>"""
 MOVING = """<!doctype html><meta charset=utf-8><title>시험 바뀌는 단추</title><style>body{margin:0}</style>
@@ -169,6 +180,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if path.startswith("/login12"):
             if logged: return self.send(302, "", [("Location", "/")])
             return self.send(200, PAGE11 % '<button type=submit style="display:none">로그인</button>')
+        if path.startswith("/login14"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, POPUP_LOGIN % "direct")
+        if path.startswith("/login15"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, POPUP_LOGIN % "choose")
         if path.startswith("/login4"):
             if logged: return self.send(302, "", [("Location", "/")])
             return self.send(200, PAGE4)
@@ -222,6 +239,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/post"):
             POSTS[0] += 1; return self.send(302, "", [("Location", "/act")])
         f = urllib.parse.parse_qs(raw)
+        if self.path.startswith("/launcher"):
+            if f.get("user_id") != [USER] or f.get("user_password") != [PW]:
+                return self.send(200, "<title>login launcher</title><p>현재 입력하신 아이디가 등록되어 있지 않거나, 아이디 또는 비밀번호를 잘못 입력 하셨습니다.</p>")
+            if f.get("step") == ["choose"]:
+                return self.send(200, "<title>2차 인증</title><p>For your authentication, select OTP authentication or messenger authentication.</p><a href=#>OTP Authentication</a> <a href=#>Messenger Authentication</a>")
+            return self.send(200, "<title>login launcher</title><script>opener.location.href='/';self.close();</script>", [("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
         if self.path.startswith("/otp"):
             if f.get("otp") == ["424242"]:
                 return self.send(302, "", [("Location", "/"), ("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
@@ -446,6 +469,27 @@ async fn session_section(
     use crate::watch::{Fetch as _, Via};
     const SET: &str = "https://httpbin.org/cookies/set?lucia_check=ok";
     const ECHO: &str = "https://httpbin.org/cookies";
+    // 지난 점검이 남긴 시험 쿠키를 지운다(닫을 때 세션 쿠키를 남기므로 다음 점검까지 간다, 결정 0069).
+    for name in [
+        "lucia_check",
+        "lucia_hop",
+        "lucia_http",
+        "lucia_dom",
+        "lucia_host",
+    ] {
+        for (k, v) in [
+            ("url", "https://httpbin.org/"),
+            ("url", "https://a.example.com/"),
+            ("domain", ".example.com"),
+        ] {
+            browser
+                .check_call(
+                    "Network.deleteCookies",
+                    serde_json::json!({"name": name, k: v}),
+                )
+                .await?;
+        }
+    }
     browser.open(SET, None).await?;
     let plain = Arc::new(crate::watch::SafeFetch {
         egress: egress.clone(),
@@ -476,6 +520,145 @@ async fn session_section(
         page.contains("lucia_check"),
         "감시 탭으로 같은 페이지 읽기",
         arrived,
+    )?;
+    // 결정 0069: 쿠키 갱신. httpbin의 /cookies/set·/cookies/delete는 쿠키를 주거나 지우고 /cookies로 넘겨준다.
+    let read = |url: &'static str| {
+        let reader = &reader;
+        async move {
+            reader
+                .fetch_via(url, Via::Session)
+                .await
+                .map(|t| t.split_whitespace().collect::<String>())
+                .map_err(|e| anyhow::anyhow!(e.to_string()))
+        }
+    };
+    let hop = read("https://httpbin.org/cookies/set?lucia_hop=1").await?;
+    check(
+        hop.contains("\"lucia_hop\":\"1\"") && hop.contains("\"lucia_check\":\"ok\""),
+        "넘겨주기 칸이 준 쿠키를 다음 칸에 보냄",
+        hop.clone(),
+    )?;
+    let kept = read(ECHO).await?;
+    check(
+        kept.contains("\"lucia_hop\":\"1\""),
+        "응답이 준 쿠키를 다음 요청에도 보냄",
+        kept.clone(),
+    )?;
+    let gone = read("https://httpbin.org/cookies/delete?lucia_hop").await?;
+    let after = read(ECHO).await?;
+    check(
+        !gone.contains("lucia_hop")
+            && !after.contains("lucia_hop")
+            && after.contains("lucia_check"),
+        "지우라는 쿠키는 빼고 보냄",
+        format!("{gone} · {after}"),
+    )?;
+    // 브라우저 쪽 세션이 바뀐 뒤(데몬이 모르게): 다시 받기가 그것을 가져온다.
+    browser
+        .open("https://httpbin.org/cookies/set?lucia_check=two", None)
+        .await?;
+    let before = read(ECHO).await?;
+    let refreshed = reader.refresh(ECHO).await;
+    let now = read(ECHO).await?;
+    check(
+        before.contains("\"lucia_check\":\"ok\"")
+            && refreshed.is_ok()
+            && now.contains("\"lucia_check\":\"two\""),
+        "브라우저에서 바뀐 세션을 다시 받기로 가져옴",
+        format!("{before} → {refreshed:?} → {now}"),
+    )?;
+    // 넘겨받기가 끝나면(사람이 로그인했을 수 있다) 묻지 않아도 다시 꺼낸다.
+    browser
+        .open("https://httpbin.org/cookies/set?lucia_check=three", None)
+        .await?;
+    let epoch = browser.session_epoch();
+    browser.set_handover(true).await?;
+    browser.set_handover(false).await?;
+    let now = read(ECHO).await?;
+    check(
+        browser.session_epoch() == epoch + 1 && now.contains("\"lucia_check\":\"three\""),
+        "넘겨받기가 끝나면 브라우저의 쿠키를 다시 꺼냄",
+        now.clone(),
+    )?;
+    // 브라우저를 닫았다 다시 띄워도(쓰지 않아 닫힘, 데몬 재시작) 세션 쿠키(기한 없는 쿠키)가 남는다(결정 0069).
+    // httpbin의 /cookies/set은 기한 없는 호스트 쿠키를, /response-headers는 준 Set-Cookie를 그대로 준다
+    // (HttpOnly·SameSite가 있는 것).
+    browser
+        .open(
+            "https://httpbin.org/response-headers?Set-Cookie=lucia_http%3D1%3B%20HttpOnly%3B%20Secure%3B%20Path%3D%2F%3B%20SameSite%3DLax",
+            None,
+        )
+        .await?;
+    // 도메인 쿠키(통합 로그인 쿠키의 모양)와, 같은 도메인 아래 호스트 쿠키는 브라우저에 직접 심는다(기한 없이 =
+    // 세션 쿠키, 네트워크 없이). httpbin.org는 공개 접미사 목록에 있어 그곳의 Domain 쿠키는 호스트 쿠키가 된다.
+    for (k, v) in [
+        (
+            "lucia_dom",
+            serde_json::json!({"domain": ".example.com", "path": "/", "secure": true}),
+        ),
+        (
+            "lucia_host",
+            serde_json::json!({"url": "https://a.example.com/", "secure": true, "httpOnly": true,
+                               "sameSite": "Strict"}),
+        ),
+    ] {
+        let mut p = v;
+        p["name"] = serde_json::json!(k);
+        p["value"] = serde_json::json!("1");
+        browser.check_call("Network.setCookie", p).await?;
+    }
+    // 견줄 모양: 세션 여부만 빼고(남기면 기한 있는 쿠키가 된다) 이름·도메인·경로·속성이 같아야 한다.
+    const A: &str = "https://a.example.com/";
+    const X: &str = "https://x.example.com/";
+    let shape = |all: &[serde_json::Value]| {
+        let mut v: Vec<String> = all
+            .iter()
+            .filter(|c| c["name"].as_str().is_some_and(|n| n.starts_with("lucia_")))
+            .map(|c| {
+                format!(
+                    "{} {} {} secure={} httponly={} samesite={}",
+                    c["name"], c["domain"], c["path"], c["secure"], c["httpOnly"], c["sameSite"]
+                )
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let look = |url: &'static str| {
+        let browser = browser.clone();
+        async move { browser.cookie_shapes(url).await }
+    };
+    let before = [look(ECHO).await?, look(A).await?, look(X).await?];
+    let all_session = before
+        .iter()
+        .flatten()
+        .filter(|c| c["name"].as_str().is_some_and(|n| n.starts_with("lucia_")))
+        .all(|c| c["session"] == true);
+    browser.shutdown().await;
+    let after = [look(ECHO).await?, look(A).await?, look(X).await?];
+    let values = browser.cookies(ECHO).await?;
+    let value = |n: &str| {
+        values
+            .cookies
+            .iter()
+            .filter(|(k, _)| k == n)
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+    };
+    let shapes =
+        |all: &[Vec<serde_json::Value>; 3]| all.iter().map(|v| shape(v)).collect::<Vec<_>>();
+    let (b, a) = (shapes(&before), shapes(&after));
+    check(
+        all_session
+            && b[0].len() == 2
+            && b[1].len() == 2
+            && b[2].len() == 1
+            && b[2][0].starts_with("\"lucia_dom\" \".example.com\"")
+            && b == a
+            && value("lucia_check") == ["three"]
+            && value("lucia_http") == ["1"],
+        "브라우저를 닫았다 다시 띄워도 세션 쿠키가 같은 모양으로 하나씩 남음(호스트·HttpOnly·도메인 쿠키)",
+        format!("{b:?} → {a:?}"),
     )?;
     Ok(())
 }
@@ -818,6 +1001,82 @@ async fn frames_section(browser: &SbxBrowser) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// 새 창으로 로그인하는 사이트(결정 0068): 제출이 연 창을 닫지 않고 따라가, 그 창이 보인 오류는 거절로, 원래 창을
+/// 옮기고 닫히면 원래 창으로, 다음 단계를 띄우면 열어 둔 채 사람에게 넘긴다.
+async fn popup_login_section(browser: &SbxBrowser) -> anyhow::Result<()> {
+    let direct = fixture_generic_at("/login14");
+    let choose = fixture_generic_at("/login15");
+    let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    let r = browser.login(&direct, FIXTURE_USER, "wrong pw").await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        matches!(&r, LoginResult::Rejected(why) if why.contains("잘못 입력") && !why.contains("wrong pw"))
+            && tabs.len() == 1,
+        "새 창 로그인: 틀린 비밀번호는 그 창의 글로 거절하고 창을 닫음",
+        format!("{r:?} · 탭 {}개", tabs.len()),
+    )?;
+    let r = browser
+        .login(&direct, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    let home = browser.view().await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        r == LoginResult::LoggedIn && home.text.contains("로그인됨") && tabs.len() == 1,
+        "새 창 로그인: 창이 원래 창을 옮기고 닫히면 원래 창으로 판단(로그인됨)",
+        format!("{r:?} · {} · 탭 {}개", home.url, tabs.len()),
+    )?;
+    let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    let r = browser
+        .login(&choose, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    check(
+        matches!(&r, LoginResult::NeedsHuman { why } if why.contains("2차 인증")),
+        "새 창 로그인: 창이 다음 인증 단계를 띄우면 로그인으로 보지 않고 사람에게",
+        format!("{r:?}"),
+    )?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        tabs.len() == 2 && tabs[0].url.ends_with("/launcher"),
+        "새 창 로그인: 남긴 로그인 창이 넘겨받기의 첫 탭",
+        format!("{tabs:?}"),
+    )?;
+    let (left, _) = browser
+        .eval("return document.getElementById('upw').value.length")
+        .await?;
+    check(
+        left == "0",
+        "새 창 로그인: 값을 보낸 뒤 원래 창의 비밀번호 칸을 비움",
+        left,
+    )?;
+    // 다음 로그인은 남은 창을 닫고 새로 한다.
+    let r = browser
+        .login(&direct, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        r == LoginResult::LoggedIn && tabs.len() == 1,
+        "새 창 로그인: 다음 로그인은 남은 로그인 창을 닫고 새로",
+        format!("{r:?} · {tabs:?}"),
+    )?;
+    // 로그인이 아닐 때 열린 새 창은 예전처럼 닫고 주소만 남긴다.
+    let _ = browser.open(&format!("{FIXTURE}/popup"), None).await?;
+    let view = browser
+        .act(
+            &Act::ClickAt {
+                at: Point { x: 100, y: 20 },
+            },
+            None,
+        )
+        .await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        tabs.len() == 1 && !view.popups.is_empty(),
+        "로그인이 아닐 때 새 창은 그대로 닫음",
+        format!("{:?} · 탭 {}개", view.popups, tabs.len()),
+    )?;
+    Ok(())
+}
+
 async fn posts(browser: &SbxBrowser) -> anyhow::Result<String> {
     let v = browser.open(&format!("{FIXTURE}/count"), None).await?;
     Ok(v.text)
@@ -951,6 +1210,13 @@ pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
     // 내려받기(결정 0057): LUCIA_BROWSER_CHECK_ONLY=downloads 면 이것만 돈다.
     if only == "downloads" {
         let r = downloads_section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 새 창으로 로그인하는 사이트(결정 0068): LUCIA_BROWSER_CHECK_ONLY=popup 이면 이것만 돈다.
+    if only == "popup" {
+        let r = popup_login_section(&browser).await;
         browser.shutdown().await;
         cancel.cancel();
         return r;
@@ -1259,6 +1525,12 @@ pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("넘겨받지 않은 상태의 입력이 통과했다"))?;
         check(r.is_ok(), "넘겨받지 않으면 입력을 받지 않음", String::new())?;
     }
+
+    // ----- 새 창으로 로그인하는 사이트(결정 0068) -----
+    popup_login_section(&browser).await?;
+    let _ = browser
+        .login(&generic, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
 
     // ----- 화면 동작 -----
     let view = browser.open(&format!("{FIXTURE}/act"), None).await?;

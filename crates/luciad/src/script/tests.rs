@@ -267,6 +267,109 @@ result = out
     assert_eq!(out.calls, vec!["fetch www.example.com"]);
 }
 
+/// 로그인 세션 가져오기의 가짜(결정 0069): 세션을 다시 받기(`refresh`) 전에는 로그인이 풀려 있다.
+#[derive(Default)]
+struct StaleSession {
+    /// 다시 받으면 되살아나는가(아니면 다시 받기가 실패한다).
+    recoverable: bool,
+    /// 풀린 세션이 401 대신 로그인 폼(200)을 준다.
+    login_page: bool,
+    fresh: std::sync::atomic::AtomicBool,
+    refreshes: std::sync::atomic::AtomicUsize,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::watch::Fetch for StaleSession {
+    fn fetch<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(async move { Ok(format!("<html>{url}</html>")) })
+    }
+
+    fn fetch_via<'a>(
+        &'a self,
+        _url: &'a str,
+        _via: crate::watch::Via,
+    ) -> BoxFut<'a, Result<String, crate::watch::FetchError>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.reads.fetch_add(1, SeqCst);
+        let out = if self.fresh.load(SeqCst) {
+            Ok(r#"while(1);[{"id":1}]"#.to_owned())
+        } else if self.login_page {
+            Ok("<form><input type=\"password\" name=pw></form>".to_owned())
+        } else {
+            Err(crate::watch::FetchError::Login("HTTP 401".into()))
+        };
+        Box::pin(async move { out })
+    }
+
+    fn refresh<'a>(&'a self, _url: &'a str) -> BoxFut<'a, Result<(), crate::watch::FetchError>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.refreshes.fetch_add(1, SeqCst);
+        let out = if self.recoverable {
+            self.fresh.store(true, SeqCst);
+            Ok(())
+        } else {
+            Err(crate::watch::FetchError::Login(
+                "로그인을 위임하지 않았거나 저장된 로그인이 없다".into(),
+            ))
+        };
+        Box::pin(async move { out })
+    }
+}
+
+/// 결정 0069: 로그인 세션 가져오기가 로그인 풀림(401, 로그인 폼)을 만나면 브라우저에서 세션을 다시 받아 한 번 더
+/// 한다. 브라우저에서 다시 로그인한 뒤에도 데몬이 들고 있던 낡은 쿠키로 계속 실패하던 문제.
+#[tokio::test]
+async fn session_fetch_takes_the_browsers_new_session_when_the_old_one_fails() {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !have_python() {
+        return;
+    }
+    let code = r#"
+try:
+    result = lucia.fetch("https://lms.example.com/api/v1/todo", session=True)
+except lucia.ToolError as e:
+    result = "실패: " + str(e)
+"#;
+    let run = |fetch: Arc<StaleSession>| async move {
+        let r = ScriptRunner::new(
+            Arc::new(LocalLauncher),
+            Arc::new(FakeBridge::default()),
+            Some(fetch),
+        );
+        let mut j = job(code);
+        j.session_hosts = Some(vec!["lms.example.com".into()]);
+        r.run(j).await
+    };
+    for login_page in [false, true] {
+        let f = Arc::new(StaleSession {
+            recoverable: true,
+            login_page,
+            ..StaleSession::default()
+        });
+        let out = run(f.clone()).await;
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(
+            out.result,
+            Some(json!(r#"while(1);[{"id":1}]"#)),
+            "로그인 폼={login_page}"
+        );
+        assert_eq!(f.refreshes.load(SeqCst), 1);
+        assert_eq!(f.reads.load(SeqCst), 2);
+        assert_eq!(
+            out.calls,
+            vec!["fetch_session lms.example.com"],
+            "다시 해 본 것도 한 번으로 센다"
+        );
+    }
+    // 다시 받아도 안 되면 처음 실패를 그대로 알린다(더 돌지 않는다).
+    let f = Arc::new(StaleSession::default());
+    let out = run(f.clone()).await;
+    assert!(out.ok, "{:?}", out.error);
+    let said = out.result.unwrap().as_str().unwrap_or("").to_owned();
+    assert!(said.contains("HTTP 401"), "{said}");
+    assert_eq!((f.refreshes.load(SeqCst), f.reads.load(SeqCst)), (1, 1));
+}
+
 /// 결정 0047: 스크립트가 파일을 bytes로 읽고, 고쳐서 새 파일로 남긴다. 허락이 없는 스크립트는 못 한다.
 #[tokio::test]
 async fn code_reads_and_saves_files_as_bytes() {

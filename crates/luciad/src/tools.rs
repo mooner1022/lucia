@@ -60,6 +60,9 @@ pub enum Group {
     Packages = 1 << 18,
     /// 되돌릴 수 없는 바깥 동작의 승인 요청(결정 0059). 사람이 대화 중인 실행만 연다(카드를 볼 사람이 있어야 한다).
     Approvals = 1 << 20,
+    /// Code mode(결정 0070): 여러 도구 호출을 엮는 JavaScript 프로그램을 돌리는 실행 도구. 사람이 대화 중이고
+    /// Code mode 세션인 실행에만 더한다(실행 종류의 범위에는 없다, [`Policy::with`]).
+    Repl = 1 << 21,
 }
 
 impl Group {
@@ -164,7 +167,7 @@ impl Category {
                 "마감이 있거나 오래 가는 일을 목표로 맡기기, 진행 기록, 하위 후속 조치·루틴·감시 잇기, 완료·포기"
             }
             Self::Automation => {
-                "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
+                "Code mode(켜진 대화): JavaScript 프로그램으로 여러 도구 호출을 엮어 최종 값만 받기(repl, repl_wait), Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
             }
         }
     }
@@ -358,6 +361,9 @@ pub const TOOLS: &[ToolSpec] = &[
     tool("goal_list", Goals, Read, false, GOL),
     tool("goal_create", Goals, LocalWrite, true, GOL),
     tool("goal_update", Goals, LocalWrite, false, GOL),
+    // Code mode(결정 0070): 실행 도구와 이어 기다리기. 프로그램 안의 호출은 부른 실행의 범위로 하나씩 다시 본다.
+    featured(tool("repl", Repl, Read, true, AUT)),
+    featured(tool("repl_wait", Repl, Read, true, AUT)),
 ];
 
 /// 사용 기록으로 바로 보이게 올리는 도구 수와 문턱(결정 0022, [제안]): 최근 30일에 5번 넘게 쓴 것 가운데 많이 쓴 5개.
@@ -464,6 +470,25 @@ impl Policy {
             max_grade: self.max_grade,
             human: false,
             script: true,
+        }
+    }
+
+    /// 갈래 하나를 더한다(Code mode 세션의 실행 도구, 결정 0070).
+    pub const fn with(self, group: Group) -> Policy {
+        Policy {
+            groups: self.groups | group.bit(),
+            ..self
+        }
+    }
+
+    /// Code mode 프로그램이 부르는 범위(결정 0070): 부른 실행의 범위 그대로다(사람 있음도). 직접 호출과 같은 규칙을
+    /// 지키려는 것이다(명세 3절 불변식 1). 결과 보고(최종 값이 모델에게 간다)와 실행 도구 자신만 뺀다. 자주 거르는
+    /// 읽기 도구는 글 대신 JSON을 준다(스크립트 다리와 같다).
+    pub fn for_repl(self) -> Policy {
+        Policy {
+            groups: self.groups & !(Report.bit() | Repl.bit()),
+            script: true,
+            ..self
         }
     }
 

@@ -99,7 +99,9 @@ def _main():
 
     def fetch(url, session=False):
         """웹 주소를 GET으로 가져온다. 본문 글(HTML·JSON·텍스트). 기본은 쿠키 없음.
-        session=True면 로그인된 브라우저의 세션(쿠키)을 빌린다(사이트 위임한 사이트만, 루틴·스킬은 fetch_session 선언)."""
+        session=True면 로그인된 브라우저의 세션(쿠키)을 빌린다(사이트 위임한 사이트만, 루틴·스킬은 fetch_session 선언).
+        로그인이 풀린 것으로 보이면 데몬이 브라우저에서 세션을 다시 받아 한 번 더 해 본다. 브라우저에서 다시 로그인하면
+        다음 호출부터 그 세션을 쓴다."""
         return rpc({"op": "fetch", "url": str(url), "session": bool(session)})
 
     def file_info(id):

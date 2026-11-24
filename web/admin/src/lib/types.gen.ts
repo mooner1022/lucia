@@ -117,6 +117,74 @@ export interface Snapshot {
       scope_labels: Array<string>;
     };
   }, boolean]>;
+  code_mode: {
+    activation: {
+      blocked: boolean;
+      confirmed: boolean;
+      on: boolean;
+      reason: string | null;
+      requested: boolean;
+    };
+    background: number;
+    choice: boolean | null;
+    config: boolean | null;
+    programs: Array<{
+      background: boolean;
+      code: string;
+      duration_ms: number | null;
+      error: string | null;
+      finished_at: string | null;
+      hardening: string | null;
+      id: string;
+      run_id: string;
+      started_at: string;
+      status: string;
+      ui: {
+        calls: Array<{
+          arg: string;
+          decision: string;
+          decision_label: string;
+          ms: number;
+          ok: boolean;
+          result_text: string;
+          seq: number;
+          tone: Tone;
+          tool: string;
+          tool_label: string;
+        }>;
+        calls_omitted: number;
+        duration_text: string;
+        hardening: {
+          label: string;
+          tone: Tone;
+        } | null;
+        running: boolean;
+        status_label: string;
+        tally_text: string;
+        tone: Tone;
+        value_cut: boolean;
+      };
+      value: string | null;
+      value_chars: number | null;
+    }>;
+    runtime_error: string | null;
+    session_is_code: boolean;
+    ui: {
+      background_text: string;
+      blocked_text: string | null;
+      can_disable: boolean;
+      can_enable: boolean;
+      choice_text: string;
+      config_text: string;
+      needs_confirm: boolean;
+      reason: string | null;
+      runtime_text: string | null;
+      session_text: string;
+      state: string;
+      status_label: string;
+      tone: Tone;
+    };
+  };
   compact_at_tokens: number | null;
   daily_cap: number | null;
   dev_allow_hosts: string;
@@ -758,6 +826,10 @@ export interface Consts {
       label: string;
     }>;
     handover_max_secs: number;
+  };
+  code_mode: {
+    confirm_question: string;
+    points: Array<string>;
   };
   dev: {
     default_cost_cap_usd: number;

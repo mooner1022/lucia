@@ -48,6 +48,7 @@ mod poc;
 mod profile;
 mod public;
 mod push;
+mod repl;
 mod reports;
 mod risk;
 mod routines;
@@ -181,6 +182,10 @@ enum Command {
     /// 스크립트 샌드박스 점검(결정 0025): 코드가 돌고 도구 다리가 오가는지, 바깥에 닿지 않는지, 시간을 넘긴
     /// 코드가 끝나는지. 모델을 부르지 않고 데몬에도 붙지 않는다(운영 데몬과 함께 돌려도 된다).
     ScriptCheck(ConfigArg),
+    /// 개발용: Code mode 점검(결정 0070). 실제 실행기 프로세스(QuickJS, 커널 샌드박스)와 설정의 상주 샌드박스로
+    /// 훅·셸·파일·시간 한도를 본다. 모델을 부르지 않고 데몬에도 붙지 않는다. 셸 명령이 그 샌드박스에서 돌므로
+    /// 개발 설정으로 돌린다.
+    ReplCheck(ConfigArg),
     /// 개발용: 브라우저 샌드박스 점검(결정 0006). 허용 사이트 첫 페이지를 한 번 읽고, VM 안 시험용 로그인
     /// 페이지로 로그인 흐름을 확인한다. 실제 계정으로는 로그인하지 않는다. 모델을 부르지 않는다.
     BrowserCheck {
@@ -251,8 +256,20 @@ fn print_sent(handle: &lucia_channel::memory::MemoryHandle) {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Code mode 실행기(결정 0070)는 tokio를 띄우기 전에 갈라진다: 스스로를 묶기(새 프로세스·스레드 금지) 전에
+    // 아무 스레드도 만들지 않게.
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(repl::worker::SUBCOMMAND))
+    {
+        return repl::worker::process_main();
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+async fn async_main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -527,6 +544,10 @@ async fn main() -> anyhow::Result<()> {
         Command::ScriptCheck(arg) => {
             let cfg = arg.load()?;
             script::check::run(&cfg).await
+        }
+        Command::ReplCheck(arg) => {
+            let cfg = arg.load()?;
+            repl::check::run(&cfg).await
         }
         Command::ProfileImage {
             config,

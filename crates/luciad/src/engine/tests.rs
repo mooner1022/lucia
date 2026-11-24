@@ -5461,3 +5461,76 @@ async fn status_notes_ride_the_next_request_once() {
     w.engine.handle_inbound(stranger).await.unwrap();
     assert_eq!(crate::gateway::take_status_notes(conv), ["남은 알림"]);
 }
+
+/// Code mode 세션 규칙(결정 0070, 명세 8.4): 새 세션은 켜져 있으면 Code mode 세션이 되고 안내가 한 번 간다. Code
+/// mode 세션은 꺼지면 닫고 새 세션으로 시작한다. 일반 세션은 켜져도 일반으로 잇는다. 쓸 수 없으면 까닭을 보인다.
+#[tokio::test]
+async fn code_mode_sessions_continue_only_while_code_mode_is_on() {
+    use crate::repl::policy::{CLOSED_NOTICE, CONFIRMED_KEY, ENABLED_KEY, START_NOTICE};
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    let mut w = world_on(
+        store.clone(),
+        kst(24, 9, 0),
+        EngineConfig::for_tests(),
+        None,
+    );
+    w.engine = w
+        .engine
+        .with_repl(Some(crate::repl::Repl::for_tests(store.clone(), None)));
+    let set = |k: &str, v: &str| store.lock().unwrap().set_setting(k, v, Utc::now()).unwrap();
+    let notes =
+        |w: &World| -> Vec<String> { w.channel.take_notes().into_iter().map(|(_, b)| b).collect() };
+    async fn say(w: &World, text: &str) -> anyhow::Result<ChatOutcome> {
+        w.runner.then(FakeRunner::reply("네."));
+        w.engine.handle_inbound(says(ME, text)).await
+    }
+
+    // 켜 달라고 했지만 처음 확인 전: 쓸 수 없다고 보이고 일반 세션.
+    set(ENABLED_KEY, "on");
+    say(&w, "하나").await.unwrap();
+    let r0 = w.runner.requests.lock().unwrap()[0].clone();
+    assert!(!r0.code_mode);
+    assert!(
+        notes(&w)
+            .iter()
+            .any(|n| n.contains("사용 불가") && n.contains("확인"))
+    );
+    // 확인했지만 지금 세션은 일반 세션이라 일반으로 잇는다.
+    set(CONFIRMED_KEY, "2026-11-24T00:00:00Z");
+    say(&w, "둘").await.unwrap();
+    let r1 = w.runner.requests.lock().unwrap()[1].clone();
+    assert_eq!(r1.session, SessionStart::Resume(r0.session.id()));
+    assert!(!r1.code_mode, "일반 세션은 켜져도 일반으로 잇는다");
+    assert!(notes(&w).is_empty());
+
+    // 새 세션(관리 화면이 켤 때 닫는 것과 같다)은 Code mode 세션이 되고 안내가 간다.
+    store
+        .lock()
+        .unwrap()
+        .close_session(&r0.session.id().to_string(), Utc::now())
+        .unwrap();
+    say(&w, "셋").await.unwrap();
+    let r2 = w.runner.requests.lock().unwrap()[2].clone();
+    assert!(matches!(r2.session, SessionStart::New(_)));
+    assert!(r2.code_mode && r2.grants().allows("repl"));
+    assert!(
+        r2.prompt.contains("이 세션은 Code mode다"),
+        "지침에 안내가 붙는다"
+    );
+    assert_eq!(notes(&w), vec![START_NOTICE.to_owned()]);
+    say(&w, "넷").await.unwrap();
+    let r3 = w.runner.requests.lock().unwrap()[3].clone();
+    assert_eq!(r3.session, SessionStart::Resume(r2.session.id()));
+    assert!(r3.code_mode);
+    assert!(notes(&w).is_empty(), "안내는 세션 첫머리에 한 번");
+
+    // 끄면 Code mode 세션을 잇지 않고 닫은 뒤 새 일반 세션으로 시작한다.
+    set(ENABLED_KEY, "off");
+    say(&w, "다섯").await.unwrap();
+    let r4 = w.runner.requests.lock().unwrap()[4].clone();
+    assert!(matches!(r4.session, SessionStart::New(_)));
+    assert_ne!(r4.session.id(), r2.session.id());
+    assert!(!r4.code_mode && !r4.grants().allows("repl"));
+    assert!(!r4.prompt.contains("이 세션은 Code mode다"));
+    assert_eq!(notes(&w), vec![CLOSED_NOTICE.to_owned()]);
+}

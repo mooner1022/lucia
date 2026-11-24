@@ -1924,6 +1924,83 @@ async fn page_scripts_and_uploads_ask_before_touching_the_outside() {
     assert!(script_acts("document.forms[0].submit()") && script_acts("el.click()"));
     assert!(!script_acts("return document.title"));
 
+    // 결정 0068: 해제 모드는 바깥에 쓰는 모양의 스크립트도 묻지 않고 돌리고, 활동 기록에 남긴다.
+    crate::security::set_mode(
+        &store.lock().unwrap(),
+        crate::security::Mode::Open,
+        "시험",
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    let other = "await fetch('/api/like', {method: 'POST'}); return 'ok'";
+    s.browser.pages.lock().unwrap().push_back(Ok(page_at(PAGE)));
+    let out = human!(s.tools.eval(other, Some("chat-1"))).await;
+    assert!(matches!(out, Reply::Page(_)), "{out:?}");
+    assert!(
+        cards.try_recv().is_err(),
+        "해제 모드는 카드를 올리지 않는다"
+    );
+    assert!(
+        store
+            .lock()
+            .unwrap()
+            .recent_activity(5)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind == "browser_open_mode" && a.summary.contains("스크립트 실행")),
+        "묻지 않고 한 것은 기록에 남는다"
+    );
+    // 결제·주문 페이지는 돈·계정 등급이라 해제에서도 묻는다.
+    s.browser
+        .pages
+        .lock()
+        .unwrap()
+        .push_back(Ok(page_at("https://www.example.com/order/checkout")));
+    let out = human!(s.tools.eval("return 1", Some("chat-1"))).await;
+    assert!(matches!(out, Reply::Page(_)), "{out:?}");
+    let out = human!(s.tools.eval("return document.title", Some("chat-1"))).await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("하지 않았다")),
+        "{out:?}"
+    );
+    let card = cards.try_recv().expect("결제 페이지 카드");
+    assert!(
+        store
+            .lock()
+            .unwrap()
+            .approval(&card)
+            .unwrap()
+            .unwrap()
+            .payload["what"]
+            .as_str()
+            .unwrap()
+            .contains("결제·주문 페이지")
+    );
+    // 엄격 모드는 읽기만 하는 스크립트도 묻는다(그대로).
+    crate::security::set_mode(
+        &store.lock().unwrap(),
+        crate::security::Mode::Strict,
+        "시험",
+        chrono::Utc::now(),
+    )
+    .unwrap();
+    s.browser.pages.lock().unwrap().push_back(Ok(page_at(PAGE)));
+    let _ = human!(s.tools.open(PAGE, Some("chat-1"))).await;
+    // (같은 내용의 요청은 기다리는 카드 하나로 묶이므로 앞과 다른 스크립트로.)
+    let out = human!(s.tools.eval("return location.href", Some("chat-1"))).await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("하지 않았다")),
+        "{out:?}"
+    );
+    assert!(cards.try_recv().is_ok(), "엄격 모드 카드");
+    crate::security::set_mode(
+        &store.lock().unwrap(),
+        crate::security::Mode::Standard,
+        "시험",
+        chrono::Utc::now(),
+    )
+    .unwrap();
+
     // 파일 올리기: 파일 칸이 아니면 하지 않고, 파일 칸이면 승인 카드를 거친다.
     // (스크립트를 돌린 뒤의 화면으로 참조가 새로 매겨졌으므로 화면을 다시 본다.)
     show(&s, vec![file.clone(), element("e4", "text", "제목")]).await;

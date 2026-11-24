@@ -46,6 +46,20 @@ pub struct AgentRequest {
     pub target: Option<RunTarget>,
     /// 이 실행의 비용 상한(`--max-budget-usd`, 결정 0020).
     pub budget_usd: Option<f64>,
+    /// Code mode 세션의 대화 실행(결정 0070): 실행 도구(`repl`)를 연다.
+    pub code_mode: bool,
+}
+
+impl AgentRequest {
+    /// 이 실행의 범위: 실행 종류의 범위에, Code mode 세션의 대화면 실행 도구를 더한다.
+    pub fn grants(&self) -> crate::mcp::RunGrants {
+        let base = self.profile.grants();
+        if self.code_mode && self.profile == RunProfile::Chat && self.target.is_none() {
+            base.with(crate::tools::Group::Repl)
+        } else {
+            base
+        }
+    }
 }
 
 /// 실행할 샌드박스와 그 안의 작업 디렉터리.
@@ -60,6 +74,10 @@ pub struct RunTarget {
 pub enum RunEvent {
     /// `report_result`의 `summary`가 지금까지 받은 만큼(누적).
     ReportSoFar(String),
+    /// 사용자에게 보일 한 줄(Code mode 프로그램의 집계·편집 diff, 결정 0070). 여러 사람이 보는 채널에는 올리지 않는다.
+    Note(String),
+    /// 아직 일하고 있다(입력 중 표시만 다시 켠다).
+    Busy,
     /// 모델이 도구를 불렀다(완성된 입력).
     ToolUse {
         name: String,

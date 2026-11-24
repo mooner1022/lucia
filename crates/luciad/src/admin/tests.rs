@@ -231,6 +231,7 @@ fn flash_text(v: &Value) -> &str {
 /// 상태를 바꾸는 POST(로그아웃 제외)와 각자 필요한 필드.
 const POSTS: &[(&str, &str)] = &[
     ("/security/mode", "&mode=open"),
+    ("/code-mode", "&enabled=on&confirm=1"),
     ("/discord/token", "&token=x"),
     ("/discord/token/remove", ""),
     ("/discord/owner", "&user_id=1"),
@@ -2386,6 +2387,122 @@ async fn security_mode_is_switched_from_the_dashboard() {
             .iter()
             .any(|a| a.kind == "security_mode" && a.summary.contains("관리 페이지"))
     );
+}
+
+/// Code mode 켜기·끄기 요청(결정 0070).
+fn code_mode_post(enabled: &str, extra: &str) -> Request<Body> {
+    post(
+        "/code-mode",
+        true,
+        &format!("csrf={CSRF}&enabled={enabled}{extra}"),
+    )
+}
+
+/// Code mode(결정 0070): 처음 켤 때는 확인이 있어야 저장하고, 켜면 일반 상주 세션을 닫으며(Code mode 세션은 그대로 둔다),
+/// 끄기는 늘 된다. 안내 글이 아니라 저장소의 값을 본다(CI·데모 표식이 있는 환경에서는 켜도 안내가 경고로 바뀐다).
+#[tokio::test]
+async fn code_mode_is_switched_from_the_dashboard() {
+    use crate::repl::policy;
+    let f = fixture().await;
+    f.log_in();
+    let now = Utc::now();
+    f.state
+        .store()
+        .start_session("s-normal", lucia_store::SessionRole::Resident, None, now)
+        .unwrap();
+    let setting = |key: &str| f.state.store().setting(key).unwrap();
+    let active = || {
+        f.state
+            .store()
+            .active_session(lucia_store::SessionRole::Resident)
+            .unwrap()
+            .map(|s| s.id)
+    };
+
+    // 처음 켜는데 확인이 없으면 받지 않는다: 아무것도 저장하지 않고 세션도 그대로다.
+    let r = f.send(code_mode_post("on", "")).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(setting(policy::ENABLED_KEY), None);
+    assert_eq!(setting(policy::CONFIRMED_KEY), None);
+    assert_eq!(active().as_deref(), Some("s-normal"));
+    let v = page_json(&f, "/settings").await;
+    let ui = &v["snapshot"]["code_mode"]["ui"];
+    assert_eq!(ui["state"], "off");
+    assert_eq!(ui["can_enable"], true);
+    assert_eq!(ui["needs_confirm"], true, "확인 창이 필요하다고 알린다");
+    assert_eq!(ui["can_disable"], false);
+
+    // 확인하고 켜면 저장하고, 지금의 일반 세션을 닫는다(다음 말이 Code mode 세션을 연다).
+    f.send(code_mode_post("on", "&confirm=1")).await;
+    assert_eq!(setting(policy::ENABLED_KEY).as_deref(), Some("on"));
+    assert!(setting(policy::CONFIRMED_KEY).is_some());
+    assert_eq!(active(), None, "일반 세션이 닫혔다");
+    assert!(
+        f.state
+            .store()
+            .recent_activity(5)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind == "code_mode" && a.summary.contains("켰다"))
+    );
+    let v = page_json(&f, "/settings").await;
+    let cm = &v["snapshot"]["code_mode"];
+    assert_eq!(cm["choice"], true);
+    assert_eq!(cm["ui"]["needs_confirm"], false);
+    assert_eq!(cm["ui"]["can_enable"], false, "이미 켰다");
+    assert_eq!(cm["ui"]["can_disable"], true);
+    assert_eq!(
+        v["consts"]["code_mode"]["points"].as_array().map(Vec::len),
+        Some(6)
+    );
+
+    // Code mode 세션은 켜기를 다시 눌러도 닫지 않는다.
+    {
+        let mut store = f.state.store();
+        store
+            .start_session("s-code", lucia_store::SessionRole::Resident, None, now)
+            .unwrap();
+        policy::mark_code_session(&store, "s-code", now);
+    }
+    f.send(code_mode_post("on", "")).await;
+    assert_eq!(active().as_deref(), Some("s-code"));
+
+    // 모르는 값은 거절하고 아무것도 바꾸지 않는다.
+    f.send(code_mode_post("maybe", "&confirm=1")).await;
+    assert_eq!(setting(policy::ENABLED_KEY).as_deref(), Some("on"));
+
+    // 끄기는 늘 된다. 끈 뒤에는 다시 켤 수 있고, 확인은 다시 받지 않는다.
+    f.send(code_mode_post("off", "")).await;
+    assert_eq!(setting(policy::ENABLED_KEY).as_deref(), Some("off"));
+    let v = page_json(&f, "/settings").await;
+    let cm = &v["snapshot"]["code_mode"];
+    assert_eq!(cm["choice"], false);
+    assert_eq!(cm["ui"]["state"], "off");
+    assert_eq!(cm["ui"]["can_enable"], true);
+    assert_eq!(cm["ui"]["needs_confirm"], false);
+    assert_eq!(cm["ui"]["can_disable"], false);
+}
+
+/// 설정 파일이 `enabled = false`로 껐으면(결정 0070) 관리 화면은 켜지 못한다. 확인도 저장하지 않는다. 끄기는 된다.
+#[tokio::test]
+async fn code_mode_blocked_by_config_cannot_be_enabled() {
+    use crate::repl::policy;
+    let f = fixture_with("\n[code_mode]\nenabled = false\n").await;
+    f.log_in();
+    f.send(code_mode_post("on", "&confirm=1")).await;
+    let setting = |key: &str| f.state.store().setting(key).unwrap();
+    assert_eq!(setting(policy::ENABLED_KEY), None);
+    assert_eq!(setting(policy::CONFIRMED_KEY), None);
+    let v = page_json(&f, "/settings").await;
+    let cm = &v["snapshot"]["code_mode"];
+    assert_eq!(cm["config"], false);
+    assert_eq!(cm["activation"]["blocked"], true);
+    assert_eq!(cm["ui"]["state"], "blocked");
+    assert_eq!(cm["ui"]["can_enable"], false);
+    assert!(cm["ui"]["blocked_text"].is_string());
+
+    f.send(code_mode_post("off", "")).await;
+    assert_eq!(setting(policy::ENABLED_KEY).as_deref(), Some("off"));
 }
 
 // ---------- 외부 노출과 2단계 인증(결정 0043) ----------

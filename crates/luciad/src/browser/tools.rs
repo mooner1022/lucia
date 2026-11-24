@@ -813,8 +813,9 @@ impl BrowserTools {
             .map(|s| s.url.clone())
     }
 
-    /// `browser_eval`(결정 0059): 지금 페이지에서 스크립트를 돈다. 사람이 대화 중일 때만. 바깥에 쓰거나 무엇을 누르는
-    /// 모양이면, 결제·계정 페이지면, 권한 모드가 엄격이면 승인 카드를 거친다.
+    /// `browser_eval`(결정 0059): 지금 페이지에서 스크립트를 돈다. 사람이 대화 중일 때만. 결제·주문 페이지면, 권한
+    /// 모드가 엄격이면 승인 카드를 거친다. 바깥에 쓰거나 무엇을 누르는 모양의 스크립트는 기본 모드에서만 묻는다(해제 모드는
+    /// 묻지 않고 활동 기록에 남긴다, 결정 0068).
     pub async fn eval(&self, code: &str, run: Option<&str>) -> Reply {
         let started = std::time::Instant::now();
         if !crate::delegation::caller().is_some_and(|c| c.human) {
@@ -832,9 +833,14 @@ impl BrowserTools {
             return Reply::Note("먼저 browser_open으로 페이지를 연다.".into());
         };
         let host = crate::delegation::host_of(&url).unwrap_or_default();
-        let strict = crate::security::strict(&self.store.lock().expect("store lock"));
+        let mode = crate::security::mode(&self.store.lock().expect("store lock"));
+        let strict = mode == crate::security::Mode::Strict;
         let money = payment_page(&url);
-        if money || strict || script_acts(code) {
+        let acts = script_acts(code);
+        // 해제 모드(사람이 대화 중)는 바깥에 쓰는 모양이어도 묻지 않는다(사용자 지시 2026-11-23: 거의 모든 스크립트에
+        // 카드가 떠서). 결제·주문 페이지는 돈·계정 등급이라 해제에서도 묻는다(결정 0059).
+        let open = mode == crate::security::Mode::Open;
+        if money || strict || (acts && !open) {
             let what = format!(
                 "브라우저에서 스크립트 실행 @ {host}{}",
                 if money {
@@ -851,6 +857,15 @@ impl BrowserTools {
                 );
                 return Reply::Note(note);
             }
+        } else if acts {
+            self.activity(
+                "browser_open_mode",
+                &format!(
+                    "스크립트 실행 @ {}: 권한 모드 해제라 묻지 않고 함 — 바깥에 쓰거나 누르는 모양의 스크립트",
+                    clip(&url, 120)
+                ),
+                run,
+            );
         }
         self.activity(
             "browser_act",
