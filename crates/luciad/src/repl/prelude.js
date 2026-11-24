@@ -218,7 +218,7 @@
       })
       .join(" ");
   }
-  // 중간 출력은 모델에게 가지 않는다(명세 6.3). 프로그램 기록에만 남는다.
+  // 중간 출력은 모델에게 가지 않는다(명세 6.3). 데몬도 남기지 않는다(본문·호출·최종 값만 기록한다).
   const log = (...args) => sendLog(text(args).slice(0, 2000));
   const console = Object.freeze({ log, info: log, warn: log, error: log, debug: log });
 

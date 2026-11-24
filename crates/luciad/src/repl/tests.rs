@@ -393,6 +393,19 @@ async fn the_model_gets_only_the_final_object() {
     assert!(out.contains("내부 호출 3번"), "{out}");
     let calls = r.tools.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 3);
+    // 프로그램 안에서 한 호출은 그 실행의 도구 호출로 넘어간다(약속 확인·도구 흔적이 직접 호출처럼 본다).
+    let inner = r.repl.take_inner_calls(RUN);
+    let names: Vec<&str> = inner.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "mcp__lucia__mail_search",
+            "mcp__lucia__mail_read",
+            "mcp__lucia__mail_read"
+        ]
+    );
+    assert_eq!(inner[0].1, json!({"query": "세금"}));
+    assert!(r.repl.take_inner_calls(RUN).is_empty(), "가져가면 비운다");
     // 프로그램의 호출은 부른 실행에 -repl을 붙인 ID로, 범위는 그 실행 그대로(사람 있음)에서 보고·실행 도구만 뺀 것.
     let opened = r.tools.opened.lock().unwrap().clone();
     assert_eq!(opened.len(), 1);
@@ -517,6 +530,12 @@ async fn a_denied_shell_command_throws_a_catchable_error_and_does_not_run() {
         r.vm.commands.lock().unwrap().clone(),
         vec!["git status"],
         "거부된 명령은 실행되지 않는다"
+    );
+    // 거부된 호출은 그 실행의 도구 호출에 넣지 않는다.
+    let inner = r.repl.take_inner_calls(RUN);
+    assert_eq!(
+        inner,
+        vec![("Bash".to_owned(), json!({"command": "git status"}))]
     );
     let calls = r
         .repl

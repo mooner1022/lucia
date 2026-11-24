@@ -386,9 +386,15 @@ impl AgentRunner for ClaudeAgentRunner {
                 },
             )
             .await;
-        if let (Some(repl), true) = (&self.repl, code_mode) {
-            repl.end_run(&request.run_id);
-        }
+        // 프로그램 안에서 한 호출은 stream-json에 없다: 가져와 이 실행의 도구 호출에 더한다(결정 0070).
+        let inner = match (&self.repl, code_mode) {
+            (Some(repl), true) => {
+                let calls = repl.take_inner_calls(&request.run_id);
+                repl.end_run(&request.run_id);
+                calls
+            }
+            _ => Vec::new(),
+        };
         self.tokens.revoke(&token);
         // 쉘이 나간 곳을 활동 기록에 남기고 통행증을 거둔다.
         if let (Some((pass, _)), Some(native)) = (pass, self.native.as_ref()) {
@@ -436,10 +442,11 @@ impl AgentRunner for ClaudeAgentRunner {
                     post_tokens: b.post_tokens,
                     summary: out.compact_summary().map(str::to_owned),
                 });
-                let tool_calls = out.tool_calls();
+                let mut tool_calls = out.tool_calls();
                 // 보고를 여러 번 했으면 하나로 합친다(모델의 실수를 실패로 만들지 않는다).
                 let given = reports.len();
                 let reports = crate::agent::merge_reports(reports, &tool_calls);
+                tool_calls.extend(inner);
                 if given > 1 {
                     tracing::warn!(run = %request.run_id, given, "보고가 여러 번 와서 첫 보고를 기준으로 합쳤다");
                 }

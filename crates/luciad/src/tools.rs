@@ -167,7 +167,7 @@ impl Category {
                 "마감이 있거나 오래 가는 일을 목표로 맡기기, 진행 기록, 하위 후속 조치·루틴·감시 잇기, 완료·포기"
             }
             Self::Automation => {
-                "Code mode(켜진 대화): JavaScript 프로그램으로 여러 도구 호출을 엮어 최종 값만 받기(repl, repl_wait), Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
+                "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
             }
         }
     }
@@ -392,9 +392,10 @@ pub fn is_direct(name: &str, frequent: &[&str]) -> bool {
 pub fn category_index() -> String {
     let mut out = String::from("대분류(id, 이름: 설명 [도구]):\n");
     for c in Category::ALL {
+        // Code mode의 실행 도구는 그 세션의 목록에 바로 있으므로 색인에 넣지 않는다(꺼진 세션에서 보이지 않게).
         let names: Vec<&str> = TOOLS
             .iter()
-            .filter(|t| t.category == Some(c))
+            .filter(|t| t.category == Some(c) && t.group != Group::Repl)
             .map(|t| t.name)
             .collect();
         out.push_str(&format!(

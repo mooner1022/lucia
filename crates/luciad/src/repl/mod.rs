@@ -497,6 +497,9 @@ pub struct Repl {
     tz: chrono_tz::Tz,
     contexts: Mutex<HashMap<String, RunContext>>,
     programs: Mutex<HashMap<String, Arc<Program>>>,
+    /// 실행마다 프로그램 안에서 실제로 한 호출(도구 이름, 입력). 러너가 실행이 끝날 때 가져가 그 실행의 도구
+    /// 호출 목록에 더한다(약속 확인·도구 흔적·회고가 직접 호출과 같게 본다).
+    inner: Mutex<HashMap<String, Vec<(String, Value)>>>,
     /// 설정 파일의 `[code_mode] enabled`.
     config_enabled: Option<bool>,
     /// 실행기 자가 점검 결과(데몬이 뜰 때 한 번). 아직이면 `None`.
@@ -590,6 +593,7 @@ impl Repl {
             tz,
             contexts: Mutex::default(),
             programs: Mutex::default(),
+            inner: Mutex::default(),
             config_enabled,
             runtime: Mutex::new(None),
         }
@@ -706,6 +710,7 @@ impl Repl {
     /// 실행이 끝났다: 그 실행의 포그라운드 프로그램을 멈추고(대화가 끝나면 함께 끝난다) 맥락을 지운다.
     pub fn end_run(&self, run: &str) {
         self.contexts.lock().expect("contexts lock").remove(run);
+        self.inner.lock().expect("inner lock").remove(run);
         let programs: Vec<Arc<Program>> = self
             .programs
             .lock()
@@ -717,6 +722,16 @@ impl Repl {
         for p in programs {
             p.abort("대화 실행이 끝났다");
         }
+    }
+
+    /// 실행 하나의 프로그램이 실제로 한 호출(도구 이름은 claude의 도구 호출과 같은 꼴: `mcp__lucia__<이름>`,
+    /// `Bash`·`Read`·`Write`·`Edit`). 가져가면 비운다.
+    pub fn take_inner_calls(&self, run: &str) -> Vec<(String, Value)> {
+        self.inner
+            .lock()
+            .expect("inner lock")
+            .remove(run)
+            .unwrap_or_default()
     }
 
     /// "그만"(결정 0051): 그 실행의 프로그램을 모두 멈춘다(뒤로 넘긴 것은 그대로).
@@ -787,7 +802,11 @@ impl Repl {
                 "프로그램 {id}을(를) 찾지 못했다(끝난 지 오래됐거나 데몬이 다시 떴다)."
             );
         };
-        if crate::runctx::parent(&program.run) != crate::runctx::parent(run) {
+        // 같은 실행(꼬리 포함)이거나, 같은 대화에서 사람이 말한 실행이면 된다(뒤로 넘긴 것을 다음 턴에 묻는다).
+        let same_chat = |r: &str| crate::runctx::get(r).and_then(|c| c.chat);
+        let mine = crate::runctx::parent(&program.run) == crate::runctx::parent(run)
+            || same_chat(&program.run).is_some_and(|c| Some(c) == same_chat(run));
+        if !mine {
             return format!("프로그램 {id}은(는) 이 대화의 것이 아니다.");
         }
         if background && program.outcome().is_none() {
@@ -1131,6 +1150,38 @@ impl Repl {
             .lock()
             .expect("in flight lock")
             .remove(&seq);
+        // 실제로 한 호출(거부되지 않은 것)을 그 실행의 도구 호출로 적는다. 뒤로 넘긴 뒤의 호출은 실행이 끝났으니 적지 않는다.
+        let executed = match &result {
+            Ok(_) => true,
+            Err(f) => f.decision == Decision::Allowed,
+        };
+        if executed && !program.is_background() {
+            let entry = match call.kind.as_str() {
+                "tool" => Some((
+                    format!("mcp__{}__{}", crate::runner::MCP_SERVER_NAME, call.name),
+                    Value::Object(call.args.clone()),
+                )),
+                "shell" => Some(("Bash".to_owned(), json!({"command": call.command}))),
+                "read" => Some(("Read".to_owned(), json!({"file_path": call.path}))),
+                "write" => Some(("Write".to_owned(), json!({"file_path": call.path}))),
+                "edit" => Some(("Edit".to_owned(), json!({"file_path": call.path}))),
+                _ => None,
+            };
+            if let Some(entry) = entry
+                && self
+                    .contexts
+                    .lock()
+                    .expect("contexts lock")
+                    .contains_key(&program.run)
+            {
+                self.inner
+                    .lock()
+                    .expect("inner lock")
+                    .entry(program.run.clone())
+                    .or_default()
+                    .push(entry);
+            }
+        }
         let (decision, ok, summary) = match &result {
             Ok(v) => (
                 Decision::Allowed,
