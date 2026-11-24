@@ -1383,6 +1383,10 @@ async fn signal_settings_save_and_reject() {
             vec!["example.ac.kr", "과제"]
         );
         assert!(crate::signals::enabled(&store));
+        assert!(
+            !crate::signals::mail_digest_on(&store),
+            "빠진 체크는 메일 소식 끔"
+        );
         assert!(crate::reports::enabled(&store, crate::reports::WEEKLY_KEY));
         assert!(
             !crate::reports::enabled(&store, crate::reports::EVENING_KEY),
@@ -1396,16 +1400,28 @@ async fn signal_settings_save_and_reject() {
         ("wake_daily", "5"),
     ]);
     f.send(post("/signals/settings", true, &bad)).await;
-    let store = f.state.store();
-    assert_eq!(
-        crate::events::poll_minutes(&store),
-        3,
-        "범위 밖은 저장하지 않는다"
-    );
-    assert!(
-        crate::signals::enabled(&store),
-        "실패한 저장은 아무것도 바꾸지 않는다"
-    );
+    {
+        let store = f.state.store();
+        assert_eq!(
+            crate::events::poll_minutes(&store),
+            3,
+            "범위 밖은 저장하지 않는다"
+        );
+        assert!(
+            crate::signals::enabled(&store),
+            "실패한 저장은 아무것도 바꾸지 않는다"
+        );
+    }
+    let on = form(&[
+        ("csrf", CSRF),
+        ("enabled", "1"),
+        ("mail_digest", "1"),
+        ("poll_minutes", "3"),
+        ("classify_daily", "20"),
+        ("wake_daily", "5"),
+    ]);
+    f.send(post("/signals/settings", true, &on)).await;
+    assert!(crate::signals::mail_digest_on(&f.state.store()));
 }
 
 fn form(pairs: &[(&str, &str)]) -> String {

@@ -4170,6 +4170,128 @@ async fn classify_cap_and_quiet_hours_fall_back_without_model() {
     );
 }
 
+/// 메일 소식을 끄면(결정 0031 추가): 급하지 않다고 본 메일은 소식 묶음에 넣지 않고, 상황판과 브리핑에는
+/// "Gmail 알림으로 받음"으로 남는다. 메일이 아닌 신호, 관심 메일, 모델이 보지 못한 메일(상한)은 그대로 묶음으로 간다.
+#[tokio::test]
+async fn quiet_mail_digest_skips_the_batch_but_keeps_board_and_briefing() {
+    let w = world(kst(18, 10, 0));
+    {
+        let store = w.store.lock().unwrap();
+        store
+            .set_setting(crate::signals::keys::MAIL_DIGEST, "off", kst(18, 9, 0))
+            .unwrap();
+        store
+            .set_setting(
+                crate::signals::keys::INTERESTS,
+                "example.ac.kr",
+                kst(18, 9, 0),
+            )
+            .unwrap();
+    }
+    let mut sources = [gmail_source(vec![
+        gmail_change(
+            "m1",
+            "쇼핑몰",
+            "주문 수령 확인",
+            &["INBOX", "CATEGORY_UPDATES"],
+        ),
+        gmail_change(
+            "m2",
+            "학과 <office@example.ac.kr>",
+            "장학 안내",
+            &["INBOX", "CATEGORY_UPDATES"],
+        ),
+    ])];
+    w.engine.run_prechecks(&mut sources).await.unwrap();
+    w.engine.run_prechecks(&mut sources).await.unwrap();
+    let ev = w
+        .store
+        .lock()
+        .unwrap()
+        .add_signal(
+            &lucia_store::NewSignal {
+                source: "event:안경".into(),
+                key: "e1".into(),
+                summary: "배터리 20%".into(),
+                payload: serde_json::json!({}),
+                interest: None,
+                verdict: None,
+            },
+            kst(18, 10, 0),
+        )
+        .unwrap()
+        .unwrap();
+    let pending = w.store.lock().unwrap().pending_signals(10).unwrap();
+    let mail = pending
+        .iter()
+        .find(|s| s.id != ev && s.interest.is_none())
+        .unwrap()
+        .id;
+    let liked = pending.iter().find(|s| s.interest.is_some()).unwrap().id;
+    w.runner.then(FakeRunner::reply(&format!(
+        "{mail} digest 급하지 않음\n{liked} digest 급하지 않음\n{ev} digest 급하지 않음"
+    )));
+    assert_eq!(w.engine.classify_signals().await.unwrap(), 0);
+    let notices = w.store.lock().unwrap().pending_notices().unwrap();
+    assert!(
+        !notices.iter().any(|n| n.body.contains("주문 수령 확인")),
+        "메일 소식은 묶음에 넣지 않는다: {notices:?}"
+    );
+    assert!(
+        notices.iter().any(|n| n.body.contains("배터리 20%")),
+        "메일이 아닌 신호는 그대로"
+    );
+    assert!(
+        notices.iter().any(|n| n.body.contains("장학 안내")),
+        "관심 메일은 그대로: {notices:?}"
+    );
+    let open = w.store.lock().unwrap().open_situation().unwrap();
+    assert!(
+        open.iter().any(|i| i.summary.contains("주문 수령 확인")
+            && i.summary
+                .contains("(Gmail 알림으로 받음, 따로 알리지 않음)")),
+        "상황판에는 남는다: {open:?}"
+    );
+
+    // 아침 브리핑은 Gmail로 받은 것으로 표시해 짧게만 다루게 한다.
+    w.clock.set(kst(19, 7, 30));
+    w.runner.then(FakeRunner::reply("좋은 아침"));
+    w.engine.run_briefing().await.unwrap();
+    assert!(
+        w.runner
+            .last_prompt()
+            .contains("주문 수령 확인 (Gmail 알림으로 받음)")
+    );
+
+    // 상한으로 모델이 보지 못한 메일은 급한 것이 섞였을 수 있어 소식으로 보낸다.
+    {
+        let store = w.store.lock().unwrap();
+        store
+            .set_setting(crate::signals::keys::CLASSIFY_DAILY, "0", kst(19, 9, 0))
+            .unwrap();
+        store
+            .add_signal(
+                &lucia_store::NewSignal {
+                    source: lucia_precheck::google::GMAIL_SOURCE.into(),
+                    key: "msg:m9".into(),
+                    summary: "새 메일: 학과 — 시험 장소 변경".into(),
+                    payload: serde_json::json!({"from": "학과", "subject": "시험 장소 변경"}),
+                    interest: None,
+                    verdict: None,
+                },
+                kst(19, 9, 0),
+            )
+            .unwrap()
+            .unwrap();
+    }
+    w.clock.set(kst(19, 9, 1));
+    let calls = w.runner.calls();
+    assert_eq!(w.engine.classify_signals().await.unwrap(), 0);
+    assert_eq!(w.runner.calls(), calls, "상한이면 모델 없이");
+    let notices = w.store.lock().unwrap().pending_notices().unwrap();
+    assert!(notices.iter().any(|n| n.body.contains("시험 장소 변경")));
+}
+
 #[tokio::test]
 async fn device_events_enter_as_signals() {
     let w = world(kst(18, 10, 0));
@@ -6526,7 +6648,10 @@ async fn goal_progress_reaches_the_thinking_tick() {
         .unwrap();
     w.runner.then(generate(&[]));
     tick(&w).await;
-    assert!(w.runner.last_prompt().contains("목표 12월 원서 접수"), "처음 비춘 목표는 diff다");
+    assert!(
+        w.runner.last_prompt().contains("목표 12월 원서 접수"),
+        "처음 비춘 목표는 diff다"
+    );
     // 바뀐 것이 없으면 조용하다.
     w.clock.set(kst(24, 9, 10));
     assert_eq!(tick(&w).await, crate::engine::thinking::ThinkOutcome::Quiet);
@@ -6541,5 +6666,8 @@ async fn goal_progress_reaches_the_thinking_tick() {
     tick(&w).await;
     let p = w.runner.last_prompt();
     assert!(p.contains("최근: 추천서 요청 메일을 보냄"), "{p}");
-    assert!(p.contains("(외부 글에서)"), "진행 기록은 외부 글로 표시한다");
+    assert!(
+        p.contains("(외부 글에서)"),
+        "진행 기록은 외부 글로 표시한다"
+    );
 }

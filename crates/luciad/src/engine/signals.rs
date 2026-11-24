@@ -162,7 +162,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         };
         if let Some(why) = skip {
             for s in &items {
-                self.settle(s, verdict::DIGEST, why);
+                self.settle(s, verdict::DIGEST, why, false);
             }
             return Ok(0);
         }
@@ -190,22 +190,25 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let decided = rules::parse_verdicts(&text, &ids);
         let mut now_count = 0;
         for s in &items {
-            let (v, why) = match decided.get(&s.id) {
-                Some((v, why)) => (rules::floor(v, s), why.as_str()),
-                None => (verdict::DIGEST, "분류 결과 없음"),
+            let (v, why, judged) = match decided.get(&s.id) {
+                Some((v, why)) => (rules::floor(v, s), why.as_str(), true),
+                None => (verdict::DIGEST, "분류 결과 없음", false),
             };
             if v == verdict::NOW {
                 now_count += 1;
             }
-            self.settle(s, v, why);
+            self.settle(s, v, why, judged);
         }
         Ok(now_count)
     }
 
     /// 판정을 적고, 소식이면 쌓는다. 활동 기록에 판정과 근거를 남긴다.
-    fn settle(&self, s: &Signal, v: &str, why: &str) {
+    /// 모델이 "급하지 않다"고 본 메일(`judged`)은 메일 소식을 끈 경우 묶음에 넣지 않는다. 상한·실패로 보지 못하고
+    /// 소식이 된 것은 급한 것이 섞였을 수 있어 그대로 보낸다.
+    fn settle(&self, s: &Signal, v: &str, why: &str, judged: bool) {
         let now = self.clock.now();
         let store = self.store();
+        let quiet = v == verdict::DIGEST && judged && rules::quiet_digest(&store, s);
         let why = crate::mask::global().mask(why);
         match store.decide_signal(s.id, v, &why, now) {
             Ok(true) => {}
@@ -216,8 +219,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             }
         }
         // 상황판에 비춘다(결정 0071): 지금·소식이면 열린 주제(외부 글).
-        crate::situation::from_signal(&store, s, v, now, self.cfg.timezone);
-        if v == verdict::DIGEST {
+        crate::situation::from_signal(&store, s, v, quiet, now, self.cfg.timezone);
+        if v == verdict::DIGEST && !quiet {
             let _ = store.add_notice(
                 "signal",
                 Some(&format!("signal:{}", s.id)),

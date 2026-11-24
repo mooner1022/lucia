@@ -995,6 +995,7 @@ pub(super) fn full() -> Snapshot {
     s.egress_block = true;
     s.signals = crate::admin::snapshot::SignalsView {
         enabled: true,
+        mail_digest: false,
         weekly: true,
         evening: false,
         consistency: true,

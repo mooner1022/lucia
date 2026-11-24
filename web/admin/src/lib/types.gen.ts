@@ -625,6 +625,7 @@ export interface Snapshot {
     enabled: boolean;
     evening: boolean;
     interests: string;
+    mail_digest: boolean;
     poll_minutes: number;
     recent: Array<{
       decided_at: unknown;

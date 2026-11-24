@@ -24,6 +24,8 @@ pub mod keys {
     pub const CLASSIFY_DAILY: &str = "signals.classify_daily";
     /// 3단계(Lucia 깨우기)의 하루 상한(번).
     pub const WAKE_DAILY: &str = "signals.wake_daily";
+    /// 소식으로 나뉜 메일을 소식 묶음으로 보내지 않는다(`off`). 비우면 보낸다.
+    pub const MAIL_DIGEST: &str = "signals.mail_digest";
     /// 오늘 쓴 횟수(`YYYY-MM-DD:N`).
     pub const CLASSIFY_COUNT: &str = "signals.classify_count";
     pub const WAKE_COUNT: &str = "signals.wake_count";
@@ -124,6 +126,23 @@ pub fn parse_interests(text: &str) -> Vec<String> {
 pub fn enabled(store: &Store) -> bool {
     store.setting(keys::ENABLED).ok().flatten().as_deref() != Some("off")
 }
+
+/// 소식으로 나뉜 메일을 소식 묶음으로 보내는가(기본 보낸다).
+pub fn mail_digest_on(store: &Store) -> bool {
+    store.setting(keys::MAIL_DIGEST).ok().flatten().as_deref() != Some("off")
+}
+
+/// 이 신호를 소식 묶음에 넣지 않는가: 메일 소식을 끈 경우의 메일만(사용자가 Gmail 알림으로 받는다).
+/// 일정 변화·기기 이벤트는 그대로 묶음으로 간다. 관심 발신자·키워드나 "유용해요"로 표시된 메일도 그대로 간다
+/// (사용자가 따로 챙기라고 한 것이다).
+pub fn quiet_digest(store: &Store, s: &Signal) -> bool {
+    s.source == lucia_precheck::google::GMAIL_SOURCE
+        && s.interest.is_none()
+        && !mail_digest_on(store)
+}
+
+/// 아침 브리핑에서 소식 묶음으로 보내지 않은 메일에 붙이는 표시.
+pub const GMAIL_RECEIVED_MARK: &str = " (Gmail 알림으로 받음)";
 
 pub fn daily_cap(store: &Store, key: &str, default: i64) -> i64 {
     store

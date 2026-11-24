@@ -66,6 +66,12 @@
           help="끄면 바뀐 것은 지금처럼 아침 브리핑에서만 다룹니다(확인은 계속합니다)."
           checked={v.enabled}
         />
+        <CheckField
+          name="mail_digest"
+          label="급하지 않은 메일도 모아 보는 소식으로 보내기"
+          help="Gmail 알림으로 이미 받는다면 끄세요. 끄면 급하지 않다고 나뉜 메일은 낮에 따로 보내지 않고, 아침 브리핑에서도 짧게만 짚습니다. 지금 알릴 메일, 관심 발신자·키워드와 '유용해요'로 표시한 보낸 곳의 메일, 일정 변화, 감시·마감 소식은 그대로 옵니다."
+          checked={v.mail_digest}
+        />
       </FieldSet>
       <FieldSet legend="정해진 보고">
         <CheckField name="weekly" label="주간 자기 보고(일요일 19:00, 제안은 [진행] 카드)" checked={v.weekly} />

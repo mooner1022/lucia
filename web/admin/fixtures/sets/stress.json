@@ -6488,6 +6488,7 @@
       "enabled": true,
       "evening": false,
       "interests": "qz-signals-interests",
+      "mail_digest": false,
       "poll_minutes": 7,
       "recent": [
         {

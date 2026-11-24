@@ -424,6 +424,8 @@ pub struct GoalView {
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct SignalsView {
     pub enabled: bool,
+    /// 소식으로 나뉜 메일을 소식 묶음으로 보내는가(끄면 Gmail 알림으로 받는다고 보고 보내지 않는다).
+    pub mail_digest: bool,
     /// 주간 자기 보고·저녁 미리보기(결정 0035).
     pub weekly: bool,
     pub evening: bool,

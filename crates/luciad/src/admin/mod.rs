@@ -1168,6 +1168,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
                 .to_string();
             crate::admin::snapshot::SignalsView {
                 enabled: sig::enabled(&store),
+                mail_digest: sig::mail_digest_on(&store),
                 consistency: crate::consistency::enabled(&store),
                 weekly: crate::reports::enabled(&store, crate::reports::WEEKLY_KEY),
                 evening: crate::reports::enabled(&store, crate::reports::EVENING_KEY),
@@ -4290,6 +4291,8 @@ struct SignalsForm {
     #[serde(default)]
     enabled: Option<String>,
     #[serde(default)]
+    mail_digest: Option<String>,
+    #[serde(default)]
     consistency: Option<String>,
     #[serde(default)]
     weekly: Option<String>,
@@ -4348,6 +4351,11 @@ async fn signals_settings(
                 store.set_setting(
                     keys::ENABLED,
                     if f.enabled.is_some() { "on" } else { "off" },
+                    now,
+                )?;
+                store.set_setting(
+                    keys::MAIL_DIGEST,
+                    if f.mail_digest.is_some() { "on" } else { "off" },
                     now,
                 )?;
                 store.set_setting(

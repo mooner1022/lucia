@@ -465,6 +465,7 @@ pub fn from_signal(
     store: &Store,
     s: &lucia_store::Signal,
     verdict: &str,
+    quiet: bool,
     now: DateTime<Utc>,
     tz: Tz,
 ) {
@@ -477,8 +478,11 @@ pub fn from_signal(
     if crate::autonomy::injection(&summary).is_some() {
         summary = "📨 (지시처럼 보이는 글이 있어 내용을 싣지 않은 메일)".to_owned();
     }
+    // 메일 소식을 끈 경우(`quiet`): 사용자는 Gmail 알림으로 받았고 Lucia는 따로 알리지 않았다.
     summary.push_str(if verdict == v::NOW {
         " (지금 알림 대상)"
+    } else if quiet {
+        " (Gmail 알림으로 받음, 따로 알리지 않음)"
     } else {
         " (소식 묶음으로 감)"
     });
@@ -1305,7 +1309,10 @@ mod tests {
         )
         .unwrap();
         let block = context_block(&s, TZ);
-        assert!(!block.contains("11-27"), "내려가는 시각이 보이면 안 된다: {block}");
+        assert!(
+            !block.contains("11-27"),
+            "내려가는 시각이 보이면 안 된다: {block}"
+        );
         assert!(!block.contains("만료"), "{block}");
         assert!(block.contains("수업 · 시작 11-25 09:00"), "{block}");
     }

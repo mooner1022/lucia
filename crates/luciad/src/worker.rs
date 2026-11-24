@@ -836,9 +836,19 @@ mod tests {
     use crate::engine::EngineConfig;
     use crate::scheduler::ManualClock;
 
+    /// 작업자 시험의 저장소. 시험의 시계가 실제 시각이라 02~06시에 돌리면 작업자가 조용할 때 유휴 시간 준비
+    /// (결정 0071, 생각 틱 모드와 따로 켜고 끈다)가 끼어들어 모델 호출 수가 달라진다. 그래서 끈다.
+    fn test_store() -> Arc<Mutex<Store>> {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .set_setting(crate::thinking::keys::IDLE_PREP, "off", Utc::now())
+            .unwrap();
+        Arc::new(Mutex::new(store))
+    }
+
     #[tokio::test]
     async fn one_run_at_a_time_and_chat_waits_behind_briefing() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let runner = FakeRunner::with_delay(Duration::from_millis(30));
         let (in_tx, _in_rx) = mpsc::channel(8);
         let (adapter, channel) = MemoryChannel::new(2000, in_tx);
@@ -947,7 +957,7 @@ mod tests {
     /// → 큐로 돌아와 알림(3단계).
     #[tokio::test]
     async fn a_check_poke_flows_through_classify_and_wake() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let now = Utc::now();
         // 기준선은 이미 잡혀 있다.
         store
@@ -1034,7 +1044,7 @@ mod tests {
     #[tokio::test]
     async fn scheduler_loop_enqueues_due_routines_and_inbound_is_forwarded() {
         let at = Utc.with_ymd_and_hms(2026, 11, 16, 22, 30, 0).unwrap(); // 서울 17일 07:30
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         scheduler::sync_routines(
             &store.lock().unwrap(),
             &[scheduler::Routine {
@@ -1087,7 +1097,7 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_routine_action_is_alerted() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let (in_tx, _in_rx) = mpsc::channel(8);
         let (adapter, channel) = MemoryChannel::new(2000, in_tx);
         let engine = Arc::new(Engine::new(
@@ -1128,7 +1138,7 @@ mod tests {
     /// 않는다. 기다리는 쪽이 떠난 요청은 하지 않는다.
     #[tokio::test]
     async fn requested_compaction_waits_its_turn_replies_and_is_not_repeated() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let (chan_tx, _chan_rx) = mpsc::channel(8);
         let (adapter, _channel) = MemoryChannel::new(2000, chan_tx);
         let runner = FakeRunner::with_delay(Duration::from_millis(30));
@@ -1232,7 +1242,7 @@ mod tests {
     /// 시작된 세션이 없으면 정리하지 않는다.
     #[tokio::test]
     async fn requested_compaction_without_a_session_does_nothing() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let (chan_tx, _chan_rx) = mpsc::channel(8);
         let (adapter, _channel) = MemoryChannel::new(2000, chan_tx);
         let runner = FakeRunner::with_delay(Duration::from_millis(1));
@@ -1253,7 +1263,7 @@ mod tests {
 
     #[tokio::test]
     async fn stop_message_bypasses_the_queue() {
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let (chan_tx, _chan_rx) = mpsc::channel(8);
         let (adapter, channel) = MemoryChannel::new(2000, chan_tx);
         let runner = FakeRunner::with_delay(Duration::from_secs(30));
@@ -1344,7 +1354,7 @@ mod tests {
     #[tokio::test]
     async fn restart_recovers_queued_messages_and_reports_interrupted_work() {
         use crate::engine::recovery::RUNNING_KEY;
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let store = test_store();
         let now = Utc::now();
         let build = |store: Arc<Mutex<Store>>| {
             let (in_tx, _in_rx) = mpsc::channel(8);

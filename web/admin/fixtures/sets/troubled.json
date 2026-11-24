@@ -1058,6 +1058,7 @@
       "enabled": false,
       "evening": false,
       "interests": "",
+      "mail_digest": false,
       "poll_minutes": 0,
       "recent": [],
       "wake_daily": 0,

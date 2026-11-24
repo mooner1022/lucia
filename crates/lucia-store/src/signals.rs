@@ -221,6 +221,20 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 이 소스에서 소식으로 정했지만 소식 묶음에 넣지 않은 신호(메일 소식을 끈 경우, 결정 0031 추가).
+    /// 사용자가 다른 알림(Gmail)으로 이미 받은 것이라 브리핑이 짧게만 다룬다.
+    pub fn quiet_digest_signal_keys(&self, source: &str) -> Result<HashSet<(String, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.source, s.key FROM signals s
+             WHERE s.source = ?1 AND s.verdict = 'digest' AND NOT EXISTS (
+                SELECT 1 FROM notices n WHERE n.key = 'signal:' || s.id)",
+        )?;
+        let rows = stmt.query_map([source], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 브리핑이 다룬 변화의 아직 나가지 않은 신호 소식을 거둔다(브리핑 뒤에 같은 것이 또 가지 않게).
     pub fn drop_unsent_signal_notices(&self, changes: &[(String, String)]) -> Result<usize> {
         let mut n = 0;
