@@ -588,6 +588,33 @@ pub fn mirror_notices(store: &Store, now: DateTime<Utc>) -> usize {
     n
 }
 
+/// 생각 틱이 남긴 걸리는 것 가운데, 잇는 상황판 항목(`item:`)이 모두 닫힌 것을 닫는다. 닫은 수를 돌려준다.
+///
+/// 운영에서 사용자가 계기(메일 항목)를 관리 화면에서 닫았는데, 그 위에 지은 걸리는 것이 남아 다음 틱이 그 글을
+/// 다시 계기로 삼았다. 계기가 닫히면(끝남·내림·버림) 그 생각도 내려놓는다. `item:` 잇기가 없는 것(기억에서 나온
+/// 생각)은 제 수명대로 둔다.
+pub fn close_orphan_concerns(store: &Store, now: DateTime<Utc>) -> usize {
+    let open = store.open_situation().unwrap_or_default();
+    let open_ids: HashSet<&str> = open.iter().map(|i| i.id.as_str()).collect();
+    let mut closed = 0;
+    for c in open
+        .iter()
+        .filter(|i| i.kind == kind::CONCERN && i.source_kind == source::THINK)
+    {
+        let mut items = c.links.iter().filter_map(|l| l.strip_prefix("item:"));
+        let first = items.next();
+        if first.is_some_and(|f| !open_ids.contains(f))
+            && items.all(|id| !open_ids.contains(id))
+            && store
+                .close_situation(&c.id, "resolved", now)
+                .unwrap_or(false)
+        {
+            closed += 1;
+        }
+    }
+    closed
+}
+
 /// 목표가 마음에 걸리는 것이 되는 마감까지의 시간.
 pub const GOAL_CONCERN_HOURS: i64 = 72;
 
@@ -1194,6 +1221,51 @@ mod tests {
             "{block}"
         );
         assert_eq!(block.matches("</situation>").count(), 1);
+    }
+
+    /// 계기가 모두 닫힌 걸리는 것은 닫는다. 계기가 하나라도 열려 있거나, 잇는 항목이 없거나, 틱이 쓴 것이 아니면 둔다.
+    #[test]
+    fn concerns_close_when_every_linked_item_is_closed() {
+        let s = Store::open_in_memory().unwrap();
+        let now = kst(24, 19, 0);
+        let put = |kind_: &'static str, src: &'static str, links: Vec<String>| {
+            let id = new_id();
+            s.put_situation(
+                &NewSituationItem {
+                    id: &id,
+                    kind: kind_,
+                    summary: &format!("항목 {id}"),
+                    source_kind: src,
+                    links: &links,
+                    ..NewSituationItem::default()
+                },
+                now,
+            )
+            .unwrap();
+            id
+        };
+        let mail = put(kind::OPEN_TOPIC, source::SIGNAL, vec![]);
+        let topic = put(kind::OPEN_TOPIC, source::PICKUP, vec![]);
+        let on_mail = put(kind::CONCERN, source::THINK, vec![format!("item:{mail}")]);
+        let on_both = put(
+            kind::CONCERN,
+            source::THINK,
+            vec![format!("item:{mail}"), format!("item:{topic}")],
+        );
+        let from_memory = put(kind::CONCERN, source::THINK, vec![]);
+        let goal = put(kind::CONCERN, source::GOAL, vec![format!("item:{mail}")]);
+
+        assert_eq!(close_orphan_concerns(&s, now), 0, "계기가 열려 있으면 둔다");
+        s.close_situation(&mail, "resolved", now).unwrap();
+        assert_eq!(close_orphan_concerns(&s, now), 1);
+        let status = |id: &str| s.situation_item(id).unwrap().unwrap().status;
+        assert_eq!(status(&on_mail), "resolved");
+        assert_eq!(status(&on_both), "open", "다른 계기가 아직 열려 있다");
+        assert_eq!(status(&from_memory), "open");
+        assert_eq!(status(&goal), "open", "틱이 쓴 것만 닫는다");
+        s.close_situation(&topic, "resolved", now).unwrap();
+        assert_eq!(close_orphan_concerns(&s, now), 1);
+        assert_eq!(status(&on_both), "resolved");
     }
 
     /// 상황판에서 내려가는 시각은 모델에게 보이지 않는다(운영에서 메일 항목의 그 시각을 신청 마감으로 지어냈다).

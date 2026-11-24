@@ -6075,13 +6075,20 @@ async fn live_do_runs_quietly_and_mode_off_drops_pending() {
     )]));
     w.runner.then(evaluate(&[([4, 4, 4, 5], 1, "do")]));
     tick(&w).await;
-    w.runner.then(FakeRunner::reply(
-        "공식 서비스 교체 비용을 상황판에 적어 둠",
-    ));
+    let mut done = FakeRunner::reply("공식 서비스 교체 비용을 상황판에 적어 둠");
+    done.usage.cost_usd = 0.39;
+    w.runner.then(done);
     let id = match w.engine.deliver_thoughts().await.unwrap() {
         Delivered::Done(id) => id,
         other => panic!("{other:?}"),
     };
+    // 하기 비용도 오늘의 생각 비용에 든다(결정 0071 §5: think_* 실행 전부). 호출 수는 틱의 호출만.
+    {
+        let store = w.store.lock().unwrap();
+        let today = crate::thinking::day(&store, "2026-11-24");
+        assert!((today.cost_usd - 0.392).abs() < 1e-9, "{}", today.cost_usd);
+        assert_eq!(today.calls, 2);
+    }
     {
         let reqs = w.runner.requests.lock().unwrap();
         let r = reqs.last().unwrap();

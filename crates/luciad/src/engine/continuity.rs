@@ -68,6 +68,18 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         th::chosen_text(t)
     }
 
+    /// 말하기·하기·유휴 준비 실행의 비용을 오늘의 생각 비용에 더한다. 결정 0071 §5의 하루 생각 비용은
+    /// `think_*` 실행 전부의 합인데, 틱·줍기만 세어 주 모델로 도는 이 실행들이 상한과 관리 화면에서 빠졌다
+    /// (운영 첫 하기 $0.39가 생각 비용 $0.055에 없었다). 모델 호출 수(하루 150번 상한)는 틱의 호출만 센다.
+    fn add_think_cost(&self, cost: f64, at: DateTime<Utc>) {
+        let today = at
+            .with_timezone(&self.cfg.timezone)
+            .format("%Y-%m-%d")
+            .to_string();
+        let store = self.store();
+        th::bump_day(&store, &today, at, |d| d.cost_usd += cost);
+    }
+
     /// 계기 항목 줄(외부 데이터로 넘긴다).
     fn stimulus_lines(&self, t: &Thought) -> String {
         let tz = self.cfg.timezone;
@@ -287,6 +299,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 "think_say",
             )
             .await?;
+        self.add_think_cost(response.usage.cost_usd, finished);
         let mut final_run = run_id.clone();
         if report_missing(&response) {
             let nudge = format!("{run_id}-report");
@@ -300,6 +313,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     "think_say",
                 )
                 .await?;
+            self.add_think_cost(response.usage.cost_usd, finished);
             final_run = nudge;
         }
         let Some(report) = response.single_report() else {
@@ -416,6 +430,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 "think_do",
             )
             .await?;
+        self.add_think_cost(response.usage.cost_usd, finished);
         let note = match response.single_report() {
             Some(r) => r.summary.chars().take(300).collect::<String>(),
             None => return Err(anyhow::anyhow!(failure_reason(&response))),
@@ -670,6 +685,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 "idle_prep",
             )
             .await?;
+        self.add_think_cost(response.usage.cost_usd, finished);
         let text = match response.single_report() {
             Some(r) => r.summary.trim().to_owned(),
             None => {

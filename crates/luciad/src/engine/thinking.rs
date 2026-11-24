@@ -91,6 +91,11 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             let store = self.store();
             sit::mirror_notices(&store, now);
             sit::sync_goals(&store, now, tz);
+            // 계기가 모두 닫힌 걸리는 것은 내려놓는다(목표·만료로 닫힌 것까지 보도록 비추기 뒤에).
+            let n = sit::close_orphan_concerns(&store, now);
+            if n > 0 {
+                tracing::info!(n, "계기가 닫힌 걸리는 것을 내려놓았다");
+            }
         }
         let (state, awake, transition) = self.refresh_user_state(now);
 
