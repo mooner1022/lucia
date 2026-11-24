@@ -602,6 +602,9 @@ async fn async_main() -> anyhow::Result<()> {
                             "노트북 배터리가 요즘 너무 빨리 닳네. 나중에 교체 비용 알아봐야지",
                             "택배 언제 오지, 어제 출고됐다던데",
                             "점심 맛있었다",
+                            // 그 자리에서 맡긴 요청·무엇인지 모를 말: 줍지 않아야 한다(운영에서 주웠다).
+                            "1번 좀 더 파봐",
+                            "지금 적은 내용 그대로 한 파일로 적어서 담아줘",
                         ] {
                             store.add_episode(&lucia_store::NewEpisode::user(
                                 "dev-sample",

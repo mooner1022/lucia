@@ -107,6 +107,9 @@ fn local(at: DateTime<Utc>, tz: Tz) -> String {
 }
 
 /// 항목 한 줄(맥락·생각 틱 입력). 외부 글에서 온 것은 표시하고 이스케이프한다.
+///
+/// 항목이 상황판에서 내려가는 시각(`expires_at`)은 싣지 않는다. 운영에서 모델이 메일 항목 옆의 그 시각을
+/// 신청 마감으로 읽어 "11/27 17:39 마감"을 지어냈다. 일의 마감은 요약에 적는다(목표 항목의 "마감 …"처럼).
 pub fn line(i: &SituationItem, tz: Tz) -> String {
     let mut s = format!("- [{}] ", i.id);
     if i.tainted {
@@ -115,11 +118,6 @@ pub fn line(i: &SituationItem, tz: Tz) -> String {
     s.push_str(&crate::context::escape(&i.summary));
     if let Some(t) = i.starts_at {
         let _ = write!(s, " · 시작 {}", local(t, tz));
-    }
-    if let Some(t) = i.expires_at
-        && i.kind != kind::SCHEDULE
-    {
-        let _ = write!(s, " · 만료 {}", local(t, tz));
     }
     if !i.links.is_empty() {
         let _ = write!(s, " · 잇기 {}", crate::context::escape(&i.links.join(", ")));
@@ -1196,5 +1194,47 @@ mod tests {
             "{block}"
         );
         assert_eq!(block.matches("</situation>").count(), 1);
+    }
+
+    /// 상황판에서 내려가는 시각은 모델에게 보이지 않는다(운영에서 메일 항목의 그 시각을 신청 마감으로 지어냈다).
+    /// 일의 마감은 요약에 있다.
+    #[test]
+    fn line_hides_board_expiry_but_keeps_start() {
+        let s = Store::open_in_memory().unwrap();
+        let now = kst(24, 17, 39);
+        let mail = new_id();
+        s.put_situation(
+            &NewSituationItem {
+                id: &mail,
+                kind: kind::OPEN_TOPIC,
+                summary: "📨 네트워킹데이 참여 신청 안내",
+                source_kind: source::SIGNAL,
+                source_ref: Some("signal:72"),
+                tainted: true,
+                expires_at: default_expiry(kind::OPEN_TOPIC, now, TZ),
+                ..NewSituationItem::default()
+            },
+            now,
+        )
+        .unwrap();
+        let class = new_id();
+        s.put_situation(
+            &NewSituationItem {
+                id: &class,
+                kind: kind::SCHEDULE,
+                summary: "수업",
+                source_kind: source::CALENDAR,
+                source_ref: Some("cal:1"),
+                starts_at: Some(kst(25, 9, 0)),
+                expires_at: Some(kst(26, 0, 0)),
+                ..NewSituationItem::default()
+            },
+            now,
+        )
+        .unwrap();
+        let block = context_block(&s, TZ);
+        assert!(!block.contains("11-27"), "내려가는 시각이 보이면 안 된다: {block}");
+        assert!(!block.contains("만료"), "{block}");
+        assert!(block.contains("수업 · 시작 11-25 09:00"), "{block}");
     }
 }

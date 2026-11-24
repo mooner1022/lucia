@@ -602,7 +602,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 "add" => "새로",
                 "update" => "바뀜",
                 "resolve" => "끝남",
-                "expire" => "만료",
+                // "만료"라 쓰면 일의 마감이 지난 것으로 읽힌다. 상황판에서 내린 것뿐이다.
+                "expire" => "상황판에서 내림",
                 _ => "바뀜",
             };
             lines.push(format!(

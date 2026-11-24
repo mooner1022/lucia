@@ -339,6 +339,13 @@ fn item(i: &SituationItem, tz: Tz, thoughts: &[Thought]) -> Value {
     })
 }
 
+/// 모델 입력용으로 이스케이프한 글(`context::escape`)을 화면용으로 되돌린다. 화면은 글로만 넣으므로 안전하다.
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 fn thought(t: &Thought, tz: Tz) -> Value {
     let candidates: Vec<Value> = t
         .candidates
@@ -382,11 +389,12 @@ fn thought(t: &Thought, tz: Tz) -> Value {
             a.iter()
                 .filter_map(Value::as_str)
                 .map(|r| {
-                    ["diff: ", "time: ", "state: "]
-                        .iter()
-                        .find_map(|p| r.strip_prefix(p))
-                        .unwrap_or(r)
-                        .to_owned()
+                    unescape(
+                        ["diff: ", "time: ", "state: "]
+                            .iter()
+                            .find_map(|p| r.strip_prefix(p))
+                            .unwrap_or(r),
+                    )
                 })
                 .collect()
         })
@@ -397,7 +405,7 @@ fn thought(t: &Thought, tz: Tz) -> Value {
         "mode": t.mode,
         "reasons": t.reasons,
         "reason_texts": reason_texts,
-        "diff": t.diff,
+        "diff": unescape(&t.diff),
         "user_state": t.user_state,
         "user_state_label": UserState::parse(&t.user_state).label(),
         "candidates": candidates,

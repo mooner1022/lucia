@@ -639,9 +639,10 @@ pub struct FileKeep {
 pub struct SituationAdd {
     /// schedule(오늘의 흐름), waiting(기다리는 일), open_topic(열린 주제), concern(마음에 걸리는 것) 가운데 하나.
     pub kind: String,
-    /// 한두 문장(300자까지).
+    /// 한두 문장(300자까지). 일의 마감·약속 시각이 있으면 여기에 적는다.
     pub summary: String,
-    /// 몇 시간 뒤 만료할지. 비우면 종류별 기본(일정 그날 자정, 기다리는 일 7일, 열린 주제 3일, 걸리는 것 2일).
+    /// 몇 시간 뒤 상황판에서 내릴지(일의 마감이 아니다). 비우면 종류별 기본(일정 그날 자정, 기다리는 일 7일,
+    /// 열린 주제 3일, 걸리는 것 2일).
     #[serde(default)]
     pub hours: Option<f64>,
     /// 관련된 것: goal:ID, followup:ID, nudge:ID, item:ID(다른 상황판 항목), task:ID, routine:ID.
@@ -657,7 +658,7 @@ pub struct SituationUpdate {
     /// 새 요약(전체를 바꾼다).
     #[serde(default)]
     pub summary: Option<String>,
-    /// 지금부터 몇 시간 뒤 만료할지.
+    /// 지금부터 몇 시간 뒤 상황판에서 내릴지(일의 마감이 아니다).
     #[serde(default)]
     pub hours: Option<f64>,
     /// 관련된 것 목록(전체를 바꾼다).
@@ -2756,7 +2757,7 @@ impl LuciaMcp {
                     chrono::Utc::now(),
                 );
                 format!(
-                    "상황판에 적었다: id={} · {} · 만료 {}",
+                    "상황판에 적었다: id={} · {} · 상황판에서 내릴 때 {}",
                     item.id,
                     crate::situation::kind_label(&item.kind),
                     item.expires_at
@@ -2772,7 +2773,7 @@ impl LuciaMcp {
     }
 
     #[tool(
-        description = "상황판 항목 하나를 고친다(바뀐 상황, 만료 늘이기). id는 situation 블록의 sit-…. 끝난 상황은 situation_resolve로 닫는다."
+        description = "상황판 항목 하나를 고친다(바뀐 상황, 상황판에 두는 시간 늘이기). id는 situation 블록의 sit-…. 끝난 상황은 situation_resolve로 닫는다."
     )]
     fn situation_update(
         &self,
