@@ -110,6 +110,21 @@ pub fn mode(store: &Store) -> Mode {
         .unwrap_or(Mode::Standard)
 }
 
+/// 지금 도구 호출의 실행에 쓰는 모드. 해제 모드라도, 보낸 사람을 이름으로만 아는 메신저 브리지(결정 0072)의 말로
+/// 시작한 대화 실행은 기본으로 다룬다: 남이 소유자와 같은 이름으로 말해도 가벼운 확인 건너뛰기를 얻지 못하게.
+/// 카드는 Discord·앱으로 가므로 그 대화에서도 승인은 된다. 데몬 자신의 동작(호출자 없음)은 [`mode`]와 같다.
+pub fn mode_for_caller(store: &Store) -> Mode {
+    let m = mode(store);
+    if m != Mode::Open {
+        return m;
+    }
+    let weak = crate::delegation::caller()
+        .and_then(|c| crate::runctx::get(&c.run))
+        .and_then(|x| x.chat)
+        .is_some_and(|conversation| crate::messenger::weak_identity(store, &conversation));
+    if weak { Mode::Standard } else { m }
+}
+
 pub fn strict(store: &Store) -> bool {
     mode(store) == Mode::Strict
 }
@@ -136,7 +151,8 @@ pub const ONE_SHOT_KINDS: &[&str] = &[crate::calendar::KIND];
 
 /// 승인 요청을 만들 때 한 번 정한다: 카드 없이 바로 할 것인가(해제, 사람이 대화 중, 일회성 종류).
 pub fn auto_approve(store: &Store, kind: &str, human: bool) -> bool {
-    human && mode(store) == Mode::Open && ONE_SHOT_KINDS.contains(&kind)
+    // 이름으로만 보낸 사람을 아는 브리지의 대화 실행은 해제로 보지 않는다([`mode_for_caller`]).
+    human && mode_for_caller(store) == Mode::Open && ONE_SHOT_KINDS.contains(&kind)
 }
 
 /// [`auto_approve`]로 정한 요청에 표시를 남긴다(데스크가 카드 대신 바로 한다).
@@ -184,6 +200,55 @@ pub fn describe(m: Mode) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 해제 모드라도 이름으로만 보낸 사람을 아는 브리지의 대화 실행은 기본으로 다룬다(결정 0072).
+    /// 보낸 사람 ID가 믿을 만한(`stable`) 브리지, 다른 채널의 대화, 데몬 자신의 동작은 해제 그대로다.
+    #[tokio::test]
+    async fn open_mode_is_clamped_for_chats_from_name_only_bridges() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        set_mode(&store, Mode::Open, "시험", now).unwrap();
+        store
+            .create_bridge_client("cl-k", "카카오톡", "kakao", "h1", now)
+            .unwrap();
+        store
+            .create_bridge_client("cl-s", "안전한 메신저", "safe", "h2", now)
+            .unwrap();
+        store
+            .set_setting(
+                &crate::gateway::hello_key("cl-s"),
+                r#"{"identity":"stable"}"#,
+                now,
+            )
+            .unwrap();
+        let in_run = |run: &str, chat: &str| {
+            crate::runctx::register(
+                run,
+                crate::runctx::RunCtx {
+                    chat: Some(chat.to_owned()),
+                    ..crate::runctx::RunCtx::default()
+                },
+            );
+            crate::delegation::Caller {
+                run: run.to_owned(),
+                human: true,
+            }
+        };
+        let weak = in_run("run-sec-weak", "kakao:dm");
+        let safe = in_run("run-sec-safe", "safe:dm");
+        let app = in_run("run-sec-app", "app:*");
+        let of = |c: crate::delegation::Caller| {
+            crate::delegation::CALLER.scope(c, async { mode_for_caller(&store) })
+        };
+        assert_eq!(of(weak).await, Mode::Standard);
+        assert_eq!(of(safe).await, Mode::Open);
+        assert_eq!(of(app).await, Mode::Open);
+        assert_eq!(mode_for_caller(&store), Mode::Open, "호출자 없음");
+        // 해제가 아니면 손대지 않는다.
+        set_mode(&store, Mode::Strict, "시험", now).unwrap();
+        let weak = in_run("run-sec-weak2", "kakao:dm");
+        assert_eq!(of(weak).await, Mode::Strict);
+    }
 
     #[test]
     fn mode_defaults_to_standard_and_open_is_narrow() {

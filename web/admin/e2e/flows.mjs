@@ -983,6 +983,55 @@ async function runViewport(vp) {
       eq(await landing(), '/', '안내를 끄면 홈');
     });
 
+    // ===== 8e. 연결: 메신저 브리지 발급과 주인 ID(결정 0072) =====
+    // 발급 폼은 앱 폼과 같은 주소(/clients/new)로 종류(role)와 브리지의 칸을 보낸다. 시험 서버의 저장소는 비어 있어,
+    // 목록의 클라이언트(시험 데이터)에 닿는 주인 ID 폼은 "없는 클라이언트"라고 거절당한다(요청이 알맞게 닿았다는 뜻).
+    await step(ctx, '8e 연결: 브리지 발급 폼과 주인 ID 폼', { m: false }, async () => {
+      await withSet('full', async () => {
+        await open(ctx, '/connections');
+        await page.locator('summary', { hasText: '메신저 브리지·기기 토큰 발급' }).click();
+        const issue = page.locator('form[action="/clients/new"]').nth(1);
+        await issue.locator('input[name=name]').fill('카카오톡');
+        await issue.locator('input[type=radio][name=role][value=bridge]').check();
+        await issue.locator('input[name=platform]').fill('kakao');
+        await issue.locator('input[name=owner]').fill('u-1234');
+        await issue.locator('input[type=checkbox][name=group_calls]').check();
+        let mark = ctx.reqs.length;
+        await issue.getByRole('button', { name: '발급' }).click();
+        const post = await exactlyOnePost(ctx, mark, '/clients/new');
+        const body = bodyOf(post);
+        eq(body.get('role'), 'bridge', '보낸 role');
+        eq(body.get('platform'), 'kakao', '보낸 platform');
+        eq(body.get('owner'), 'u-1234', '보낸 owner');
+        eq(body.get('group_calls'), '1', '보낸 group_calls');
+        ok(body.has('csrf'), 'csrf가 빠졌다');
+        await expectFlash(ctx, { tone: 'ok', text: /lucia_\S{64} 만드는 법은 docs\/bridge-api\.md에 있습니다/ });
+        // 같은 플랫폼 이름을 또 쓰면 거절한다.
+        await page.locator('summary', { hasText: '메신저 브리지·기기 토큰 발급' }).click();
+        const again = page.locator('form[action="/clients/new"]').nth(1);
+        await again.locator('input[name=name]').fill('카카오톡 둘째');
+        await again.locator('input[name=platform]').fill('kakao');
+        mark = ctx.reqs.length;
+        await again.getByRole('button', { name: '발급' }).click();
+        await exactlyOnePost(ctx, mark, '/clients/new');
+        await expectFlash(ctx, { tone: 'bad', text: '다른 브리지가 쓰고 있는 플랫폼 이름입니다.' });
+        // 목록의 브리지(시험 데이터)의 주인 ID 폼과 "주인으로 정하기".
+        const owner = page.locator('form[action="/clients/qz-client-d/owner"]:has(input:not([type=hidden])[name=owner])');
+        await owner.locator('input[name=owner]').fill('u-9');
+        mark = ctx.reqs.length;
+        await owner.getByRole('button', { name: '저장' }).click();
+        const saved = await exactlyOnePost(ctx, mark, '/clients/qz-client-d/owner');
+        eq(bodyOf(saved).get('owner'), 'u-9', '보낸 주인 ID');
+        await expectFlash(ctx, { tone: 'bad', text: '없거나 취소한 클라이언트입니다.' });
+        const pick = page.locator('form[action="/clients/qz-client-d/owner"]:has(input[type=hidden][name=owner])');
+        eq(await pick.count(), 1, '"주인으로 정하기" 폼 수(주인과 같은 사람에게는 없다)');
+        mark = ctx.reqs.length;
+        await pick.getByRole('button', { name: '주인으로 정하기' }).click();
+        const picked = await exactlyOnePost(ctx, mark, '/clients/qz-client-d/owner');
+        eq(bodyOf(picked).get('owner'), 'qz-ignored-a', '고른 보낸 사람의 ID');
+      });
+    });
+
     // ===== 9. GET 찾기 폼 =====
     await step(ctx, '9 찾기 폼(GET, /memory?q=)', { m: false }, async () => {
       await open(ctx, '/memory');

@@ -776,6 +776,222 @@ async fn browser_action_approvals_show_the_form_and_notify_waiters() {
     );
 }
 
+#[derive(Default)]
+struct FakeAndroidExec {
+    ran: Mutex<Vec<String>>,
+    closed: Mutex<Vec<(String, String)>>,
+}
+
+impl AndroidActionExec for FakeAndroidExec {
+    fn run_approved<'a>(
+        &'a self,
+        id: &'a str,
+        _payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        self.ran.lock().unwrap().push(id.to_owned());
+        Box::pin(async { Ok("실행했습니다 → 누르기 (995, 2050)".to_owned()) })
+    }
+
+    fn closed(&self, id: &str, why: &str) {
+        self.closed
+            .lock()
+            .unwrap()
+            .push((id.to_owned(), why.to_owned()));
+    }
+}
+
+fn android_request(s: &Setup, critical: bool, text: Option<&str>, ttl: chrono::Duration) -> String {
+    use crate::android::{Act, Target};
+    let id = Uuid::new_v4().simple().to_string();
+    let act = match text {
+        Some(t) => Act::Type {
+            text: if t.is_empty() {
+                String::new()
+            } else {
+                t.to_owned()
+            },
+            submit: true,
+            append: false,
+            tap: Some((450, 2050)),
+        },
+        None => Act::Tap {
+            x: 995,
+            y: 2050,
+            long: false,
+        },
+    };
+    s.desk
+        .store
+        .lock()
+        .unwrap()
+        .create_approval(
+            &NewApproval {
+                id: id.clone(),
+                kind: KIND_ANDROID_ACTION.into(),
+                payload: serde_json::json!({
+                    "device": "cl-a",
+                    "device_name": "Lucia **폰**",
+                    "package": "com.kakao.talk ||가림||",
+                    "act": act,
+                    "secret_len": if text == Some("") { Some(8) } else { None },
+                    "target": Target {
+                        label: "보내기 **굵게** @everyone".into(),
+                        res: "com.kakao.talk:id/send".into(),
+                        bounds: [930, 2000, 1060, 2100],
+                    },
+                    "point": null,
+                    "reason": "보내기·등록·삭제·설치처럼 바깥에 남을 수 있는 요소",
+                    "critical": critical,
+                    "risks": if critical { vec!["결제·구매·송금처럼 돈이 오가는 동작으로 보인다. 되돌리기 어렵다"] } else { vec!["처음 승인하는 기기"] },
+                }),
+                summary: "안드로이드 Lucia 폰: 누르기 (995, 2050) “보내기”".into(),
+                run_id: None,
+                expires_at: Utc::now() + ttl,
+            },
+            Utc::now(),
+        )
+        .unwrap();
+    id
+}
+
+/// 안드로이드 동작 승인(결정 0073): 카드에 기기 이름·앞에 있는 앱·대상·동작이 이스케이프돼 보이고, 돈 동작은 경고를 단다.
+/// 승인하면 한 번 실행하고, 거절·만료는 기다리는 도구에 알린다.
+#[tokio::test]
+async fn android_action_approvals_show_the_device_and_target_and_warn_about_money() {
+    let mut s = setup(None, Some(CONV));
+    let exec = Arc::new(FakeAndroidExec::default());
+    s.desk = s.desk.with_android(Some(exec.clone()));
+
+    let id = android_request(&s, false, None, chrono::Duration::minutes(5));
+    s.desk.post_card(&id).await;
+    let card = s.handle.cards()[0].clone();
+    assert_eq!(card.card.title, "안드로이드 동작 승인 요청");
+    assert_eq!(card.card.buttons[0].label, "실행");
+    assert!(
+        card.card.headline.starts_with("📱"),
+        "{}",
+        card.card.headline
+    );
+    let field = |name: &str| {
+        card.card
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.value.clone())
+            .unwrap_or_default()
+    };
+    assert_eq!(shown(&field("기기")), "Lucia **폰**", "마크다운이 꺼진다");
+    assert_eq!(shown(&field("앞에 있는 앱")), "com.kakao.talk ||가림||");
+    assert_eq!(shown(&field("동작")), "누르기 (995, 2050)");
+    assert!(
+        shown(&field("대상")).starts_with("“보내기 **굵게** @everyone” (930,2000–1060,2100)"),
+        "{}",
+        field("대상")
+    );
+    assert!(
+        field("대상").contains("\\*\\*굵게") && field("대상").contains("\\@everyone"),
+        "{}",
+        field("대상")
+    );
+    assert_eq!(shown(&field("확인할 점")), "⚠ 처음 승인하는 기기");
+    assert!(field("승인이 필요한 까닭").contains("바깥에"));
+    assert!(
+        card.card.body.contains("같은 앱의 같은 요소인지"),
+        "{}",
+        card.card.body
+    );
+    assert!(!card.card.body.contains("돈이 오가는"));
+
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    assert_eq!(
+        *exec.ran.lock().unwrap(),
+        std::slice::from_ref(&id),
+        "한 번만"
+    );
+    let closed = s.handle.cards()[0].closed.clone().unwrap();
+    assert_eq!(closed.tone, CardTone::Success);
+    assert!(closed.headline.contains("실행했습니다"));
+
+    // 돈이 오가는 동작: 머리글과 본문에 경고가 먼저 보인다. 거절하면 실행하지 않고 기다리는 도구에 알린다.
+    let money = android_request(&s, true, None, chrono::Duration::minutes(5));
+    s.desk.post_card(&money).await;
+    let card = s.handle.cards()[1].clone();
+    assert!(
+        card.card.headline.starts_with("💳"),
+        "{}",
+        card.card.headline
+    );
+    assert!(
+        card.card.body.contains("돈이 오가는 동작으로 보입니다"),
+        "{}",
+        card.card.body
+    );
+    assert!(
+        shown(&card.card.fields[0].value).contains("돈이 오가는 동작"),
+        "{:?}",
+        card.card.fields
+    );
+    s.press("42", &card.message_ref, &action(&money, false))
+        .await;
+    assert_eq!(exec.ran.lock().unwrap().len(), 1);
+    assert_eq!(exec.closed.lock().unwrap()[0].0, money);
+    assert!(
+        s.handle.cards()[1]
+            .closed
+            .clone()
+            .unwrap()
+            .headline
+            .contains("실행하지 않았습니다")
+    );
+
+    // 비밀번호 칸: 글은 카드에 없고 글자 수만 있다.
+    let pw = android_request(&s, false, Some(""), chrono::Duration::minutes(5));
+    s.desk.post_card(&pw).await;
+    let card = s.handle.cards()[2].clone();
+    let text = card
+        .card
+        .fields
+        .iter()
+        .find(|f| f.name == "넣을 글")
+        .unwrap()
+        .value
+        .clone();
+    assert!(
+        text.contains("카드에 남기지 않습니다") && text.contains("8자"),
+        "{text}"
+    );
+    // 일반 글은 그대로(이스케이프해서) 보인다. 만료도 알린다.
+    let typed = android_request(
+        &s,
+        false,
+        Some("안녕 @everyone"),
+        chrono::Duration::minutes(5),
+    );
+    s.desk.post_card(&typed).await;
+    let card = s.handle.cards()[3].clone();
+    let text = card
+        .card
+        .fields
+        .iter()
+        .find(|f| f.name == "넣을 글")
+        .unwrap()
+        .value
+        .clone();
+    assert_eq!(shown(&text), "안녕 @everyone");
+    assert!(text.contains("\\@everyone"), "{text}");
+    let late = android_request(&s, false, None, chrono::Duration::seconds(-1));
+    s.desk.sweep().await;
+    assert!(
+        exec.closed
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(i, why)| *i == late && why.contains("만료")),
+        "만료도 알린다"
+    );
+}
+
 /// 보류한 쓰기(결정 0010): [적용]은 보류할 때의 개정 번호로 쓰고, 그새 바뀌었으면 쓰지 않는다. [버리기]는 아무것도 안 한다.
 #[tokio::test]
 async fn held_writes_apply_with_revision_check_or_are_discarded() {

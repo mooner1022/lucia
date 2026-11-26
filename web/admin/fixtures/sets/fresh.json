@@ -94,6 +94,35 @@
     "gateway": {
       "all_apps": "*",
       "app_role": "app",
+      "bridge_scopes": [
+        {
+          "key": "group_calls",
+          "label": "단체방에서 부르기"
+        }
+      ],
+      "device_scopes": [
+        {
+          "key": "android_control",
+          "label": "Lucia가 이 안드로이드 기기 조작"
+        }
+      ],
+      "issue_roles": [
+        {
+          "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다. 만드는 법은 docs/bridge-api.md에 있습니다.",
+          "key": "bridge",
+          "label": "메신저 브리지"
+        },
+        {
+          "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다. 만드는 법은 docs/android-device-api.md에 있습니다.",
+          "key": "android",
+          "label": "안드로이드 기기"
+        },
+        {
+          "help": "센서처럼 이벤트만 보내는 기기입니다. 명령은 받지 않습니다.",
+          "key": "device",
+          "label": "기기(이벤트만)"
+        }
+      ],
       "roles": [
         {
           "key": "app",
@@ -102,10 +131,16 @@
         {
           "key": "device",
           "label": "기기"
+        },
+        {
+          "key": "bridge",
+          "label": "메신저 브리지"
         }
       ],
+      "scope_android_control": "android_control",
       "scope_app_tools": "app_tools",
       "scope_browser_handover": "browser_handover",
+      "scope_group_calls": "group_calls",
       "scope_owner_files": "owner_files",
       "scope_security_mode": "security_mode",
       "scopes": [

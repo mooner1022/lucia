@@ -674,37 +674,8 @@ impl MessageInfo {
     }
 }
 
-/// 머리말이 될 수 있는 글인가(결정 0024): 1~20자, 앞뒤 공백 없음, 줄바꿈·백틱 없음.
-pub fn valid_prefix(prefix: &str) -> bool {
-    let n = prefix.chars().count();
-    (1..=20).contains(&n)
-        && prefix.trim() == prefix
-        && !prefix.chars().any(|c| c.is_control() || c == '`')
-}
-
-/// 글 맨 앞의 머리말을 떼고 남은 글. 대소문자는 가리지 않는다. 머리말이 글자(숫자)로 끝나면 바로 뒤에
-/// 글자가 붙은 경우는 아니다("!lucia"가 "!luciaX"에 맞지 않게).
-pub fn strip_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    if !valid_prefix(prefix) {
-        return None;
-    }
-    let text = text.trim_start();
-    let mut rest = text.char_indices();
-    let mut want = prefix.chars();
-    loop {
-        match (want.next(), rest.next()) {
-            (None, next) => {
-                let cut = next.map(|(i, _)| i).unwrap_or(text.len());
-                let after = &text[cut..];
-                let glued = prefix.chars().last().is_some_and(char::is_alphanumeric)
-                    && after.chars().next().is_some_and(char::is_alphanumeric);
-                return (!glued).then(|| after.trim_start());
-            }
-            (Some(w), Some((_, c))) if w.to_lowercase().eq(c.to_lowercase()) => {}
-            _ => return None,
-        }
-    }
-}
+/// 머리말 규칙은 메신저와 상관없어 [`crate::address`]에 있다(결정 0072). 예전 경로로도 쓸 수 있게 다시 내보낸다.
+pub use crate::address::{strip_prefix, valid_prefix};
 
 /// 멘션 표기를 사람이 읽는 이름으로 바꾸고 봇 멘션은 지운다.
 fn humanize_mentions(text: &str, bot_id: u64, names: &[(u64, String)]) -> String {
@@ -872,12 +843,9 @@ impl InboundFilter {
                 || m.content.contains(&format!("<@!{bot}>")));
         let replied = bot != 0 && m.referenced.as_ref().is_some_and(|r| r.author_id == bot);
         let prefix = self.prefix.read().expect("prefix lock").clone();
-        let after_prefix = prefix.as_deref().and_then(|p| strip_prefix(&m.content, p));
-        let text = after_prefix.unwrap_or(&m.content);
-        (
-            mentioned || replied || after_prefix.is_some(),
-            humanize_mentions(text, bot, &m.mentions),
-        )
+        let (called, text) =
+            crate::address::address(&m.content, prefix.as_deref(), mentioned, replied);
+        (called, humanize_mentions(text, bot, &m.mentions))
     }
 
     pub fn accept(&self, m: &MessageInfo) -> Option<Inbound> {

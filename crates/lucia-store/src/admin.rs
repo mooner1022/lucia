@@ -21,6 +21,8 @@ pub mod keys {
     pub const DISCORD_GUILD_CALLS: &str = "discord.guild_calls";
     /// 서버에서 Lucia를 부르는 머리말(결정 0024). 없으면 멘션·답장으로만 부른다.
     pub const DISCORD_PREFIX: &str = "discord.prefix";
+    /// 모든 메신저 공통 머리말(결정 0072). 예전 키 `discord.prefix`는 읽기만 한다.
+    pub const MESSENGER_PREFIX: &str = "messenger.prefix";
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]

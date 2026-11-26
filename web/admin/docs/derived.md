@@ -267,7 +267,7 @@
 
 | JSON 경로 | 타입·뜻 | 바꾼 호출 |
 |---|---|---|
-| `snapshot.clients[i][0].ui.role_label` | `string`. "앱", "기기", 모르면 "?" | `view/connections.rs:222` `Role::parse(&c.role).map(\|r\| r.label()).unwrap_or("?")` |
+| `snapshot.clients[i][0].ui.role_label` | `string`. "앱", "기기", "메신저 브리지"(결정 0072), 안드로이드로 쓰는 기기는 "안드로이드 기기"(결정 0073), 모르면 "?" | `view/connections.rs:222` `Role::parse(&c.role).map(\|r\| r.label()).unwrap_or("?")`. 브리지·안드로이드는 `admin/derive.rs` `client_ui` |
 | `snapshot.clients[i][0].ui.is_app` | `boolean`. 역할이 앱인가(푸시·범위·알림 받는 곳은 앱에만) | `view/connections.rs:216,281` `c.role == Role::App.as_str()` |
 | `snapshot.clients[i][0].ui.has_security_mode` | `boolean`. "권한 모드 바꾸기" 범위가 있나(범위 폼의 체크 상자 `scope_security_mode`) | `view/connections.rs:217` `c.scopes.iter().any(\|x\| x == scopes::SECURITY_MODE)` |
 | `snapshot.clients[i][0].ui.has_app_tools` | `boolean`. "앱 기능 부르기" 범위가 있나(`scope_app_tools`) | `view/connections.rs:218` `… == scopes::APP_TOOLS` |
@@ -276,11 +276,29 @@
 | `snapshot.clients[i][0].ui.is_notify_target` | `boolean`. "알림 받는 곳" 배지를 붙일 앱인가: 취소하지 않은 앱이고, 알림을 앱으로 받을 때(결정 0066·0067: 앱 하나만 고르는 것은 없어 취소하지 않은 앱 모두에 붙는다). 화면은 `snapshot.app.notify_client`를 `c.id`와 견주지 않고 이 값을 쓴다 | 새 값. `admin/derive.rs` `decorate_connections`(예전 화면의 `notify_client == c.id`를 대신한다) |
 | `snapshot.clients[i][0].ui.scope_labels` | `string[]`. `scopes`와 같은 순서의 이름("권한 모드 바꾸기(/권한)", "Lucia가 앱 기능 부르기", "브라우저 화면 넘겨받기", "Discord DM의 파일 받기"; 모르는 범위는 이름 그대로). `scopes`가 비면 `[]`이고 그때는 "기본(대화·카드·기록·파일·푸시)"를 적는다 | `view/connections.rs:187-192,236` `scope_label(sc)` |
 | `snapshot.clients[i][0].ui.has_push_token` | `boolean`. 푸시 등록 토큰이 있나(토큰 자체는 JSON에 없다). "시험 푸시" 단추는 `snapshot.app.fcm_ready`이고 이 값이 참일 때만 | `view/connections.rs:249` `c.push_token.is_some()` |
-| `consts.gateway.roles[]` | `{ key, label }[]`. `"app"` "앱", `"device"` "기기" | `view/connections.rs:222` `Role::label` |
+| `snapshot.clients[i][0].ui.is_bridge`, `.is_device`, `.is_android` | `boolean`. 역할이 메신저 브리지(결정 0072)인가, 기기인가, 안드로이드 기기(결정 0073)인가. 안드로이드 기기는 기기이면서 범위 `android_control`이 있거나 안드로이드로 알린 적이 있는 것(범위를 뺀 뒤에도 알린 정보와 켜는 상자는 남는다). 범위 폼의 상자는 역할마다 다르다: 앱은 `is_app`, 브리지는 `is_bridge`, 기기는 `is_device` | 새 값. `admin/derive.rs` `client_ui` |
+| `snapshot.clients[i][0].ui.has_group_calls`, `.has_android_control` | `boolean`. 범위 "단체방에서 부르기"(브리지, 폼 상자 `scope_group_calls`), "안드로이드 조작"(기기, 폼 상자 `scope_android_control`)이 있나 | 새 값. `… == scopes::GROUP_CALLS`, `… == scopes::ANDROID_CONTROL` |
+| `snapshot.clients[i][0].ui.platform` | `string \| null`. 브리지의 플랫폼 이름(대화 ID의 앞머리). 브리지가 아니면 `null` | 새 값 |
+| `snapshot.clients[i][0].ui.owner_id` | `string \| null`. 브리지의 주인 ID. 비어 있거나 브리지가 아니면 `null` | 새 값 |
+| `snapshot.clients[i][0].ui.owner_missing_text` | `string \| null`. 브리지인데 주인 ID가 비었을 때만 "주인 ID가 비어 있어 아무 말도 받지 않습니다" | 새 값 |
+| `snapshot.clients[i][0].ui.hello_text` | `string \| null`. 브리지만. 마지막으로 알린 능력 한 줄(브리지 이름·판, 한 번에 보낼 글자 수, 마크다운인지, 보낸 사람 ID가 메신저가 준 값인지 보이는 이름뿐인지, 지원하는 것, 링크를 눌리지 않게 바꾸는지). 연결한 적이 없으면 "아직 연결한 적이 없어 알려 준 정보가 없습니다." | 새 값 |
+| `snapshot.clients[i][0].ui.identity_warning` | `string \| null`. 브리지가 보낸 사람을 이름으로만 알릴 때(`identity: "name"`)의 경고. 안정된 ID로 알리거나 아직 알린 적이 없으면 `null`(그때는 경고하지 않는다) | 새 값 |
+| `snapshot.clients[i][0].ui.ignored[]` | `{ sender_id, sender_label, room_label, reason_label, at, is_owner }[]`. 브리지만(아니면 `[]`). 최근에 받지 않은 보낸 사람 새것부터 열 명까지(데몬 메모리의 기록이라 데몬을 다시 켜면 비어 있다). `sender_label`은 이름(없으면 "(이름 없음)"), `room_label`은 방 이름(없으면 방 ID), `reason_label`은 `owner_unbound` "주인 ID 없음", `not_owner` "주인이 아님", `group_off` "단체방 꺼짐", `not_called` "부르지 않음", `duplicate` "이미 받음", `empty` "빈 말". `at`은 RFC3339라 `Time`으로 적는다. `is_owner`가 참이면(지금 주인과 같은 사람) "주인으로 정하기"를 보이지 않는다. 이름·ID·방은 메신저에서 온 바깥 글이라 글로만 넣는다 | 새 값 |
+| `snapshot.clients[i][0].ui.android_text` | `string \| null`. 안드로이드 기기만. 알린 모델·안드로이드 SDK·화면 크기·에이전트 한 줄. 알린 적이 없으면 "아직 연결한 적이 없어 알려 준 정보가 없습니다." | 새 값 |
+| `snapshot.clients[i][0].ui.android_abilities_text` | `string \| null`. 기기가 할 수 있다고 알린 명령("할 수 있는 명령 n개: info, screen …"). 알린 것이 없으면 `null` | 새 값 |
+| `snapshot.clients[i][0].ui.android_seen_at` | `string \| null`. 그 정보를 받은 때(RFC3339, `Time`으로 적는다) | 새 값 |
+| `snapshot.clients[i][0].ui.android_control_text` | `string \| null`. 안드로이드 기기만. 조작 범위가 켜졌으면 Lucia가 화면을 읽고 누를 수 있다는 말(바깥에 남는 동작은 승인 카드), 꺼졌으면 "조작은 꺼져 있습니다. 이 기기는 이벤트만 보냅니다." | 새 값 |
+| `consts.gateway.roles[]` | `{ key, label }[]`. `"app"` "앱", `"device"` "기기", `"bridge"` "메신저 브리지" | `view/connections.rs:222` `Role::label` |
+| `consts.gateway.issue_roles[]` | `{ key, label, help }[]`. 앱 폼 말고 "메신저 브리지·기기 토큰 발급" 폼에서 고르는 종류: `bridge`, `android`, `device`. `key`가 `/clients/new`의 `role` 값이다(없으면 앱) | 새 값. `admin/derive.rs` `gateway_table` |
+| `consts.gateway.bridge_scopes[]`, `.device_scopes[]` | `{ key, label }[]`. 브리지(`group_calls`)와 기기(`android_control`)가 줄 수 있는 범위의 이름표. `scopes`는 앱의 것이다 | 새 값. `scopes::for_role` |
+| `consts.gateway.scope_group_calls`, `.scope_android_control` | `string`. 두 범위의 `key` | 새 값 |
 | `consts.gateway.app_role` | `string`. 앱 역할의 `key`(`"app"`) | `view/connections.rs:216,281` `Role::App.as_str()` |
 | `consts.gateway.scopes[]` | `{ key, label }[]`. 범위 이름표(`"security_mode"`, `"app_tools"`, `"browser_handover"`, `"owner_files"`) | `view/connections.rs:188` `crate::gateway::scopes::ALL` |
 | `consts.gateway.scope_security_mode`, `.scope_app_tools`, `.scope_browser_handover`, `.scope_owner_files` | `string`. 네 범위의 `key` | `view/connections.rs:217-218` `scopes::SECURITY_MODE`, `scopes::APP_TOOLS`. `scope_browser_handover`는 새 값(`admin/derive.rs` `gateway_table`, 결정 0063), `scope_owner_files`도 새 값(결정 0066) |
 | `consts.gateway.all_apps` | `string`. 알림 받을 곳 고르기(`/app/notify`의 `client`)의 "앱 모두" 값(`"*"`). 선택지는 Discord DM(빈 값)과 이것 둘뿐이고(앱 하나를 고르는 선택지는 결정 0067에서 없앴다), 이것은 앱이 하나라도 있을 때만 보인다. `snapshot.app.notify_client`는 앱으로 받으면 늘 이 값이고 Discord DM이면 `null`이다(저장된 값이 예전의 앱 ID여도 데몬이 이 값으로 읽는다) | 새 값(`admin/derive.rs` `gateway_table`, `crate::gateway::ALL_APPS`, 결정 0066) |
+
+- 브리지가 알린 능력, 받지 않은 보낸 사람, 안드로이드 기기가 알린 것은 데몬이 스냅숏에 담아 두지만 JSON에는 싣지 않는다(`snapshot.rs`의 `bridges`, `androids`는 `serde(skip)`). 화면은 위 `ui`의 글만 읽는다.
+- 폼(`/clients/new`는 앱 폼과 "메신저 브리지·기기 토큰 발급" 폼이 같은 주소를 쓴다): `role`(비면 앱, `bridge`·`android`·`device`), 브리지만 `platform`, `owner`, `group_calls`. 종류에 맞지 않는 칸은 데몬이 무시한다. 범위 폼 `/clients/{id}/scopes`는 그 클라이언트의 역할이 줄 수 있는 상자만 받는다(앱 `scope_security_mode`·`scope_app_tools`·`scope_browser_handover`·`scope_owner_files`, 브리지 `scope_group_calls`, 기기 `scope_android_control`). `/clients/{id}/owner`(`owner`, 비우면 지운다)는 브리지의 주인 ID를 정하고, 받지 않은 보낸 사람의 "주인으로 정하기"도 같은 주소로 그 ID를 보낸다.
 
 ### 이미지 생성
 

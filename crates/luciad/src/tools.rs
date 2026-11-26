@@ -63,6 +63,9 @@ pub enum Group {
     /// Code mode(결정 0070): 여러 도구 호출을 엮는 JavaScript 프로그램을 돌리는 실행 도구. 사람이 대화 중이고
     /// Code mode 세션인 실행에만 더한다(실행 종류의 범위에는 없다, [`Policy::with`]).
     Repl = 1 << 21,
+    /// 격리된 안드로이드 기기(결정 0073): 화면 보기와 누르기·글 넣기·스와이프·키·앱 열기. 읽기에도 남의 대화가 보이므로 사람이
+    /// 시작한 대화와 맡긴 작업만 연다. 누르기·글 넣기는 도구 안에서 동작마다 판정해 승인 카드를 거친다(`crate::android::gate`).
+    Android = 1 << 22,
 }
 
 impl Group {
@@ -86,10 +89,11 @@ pub enum Category {
     Discord,
     Automation,
     Goals,
+    Android,
 }
 
 impl Category {
-    pub const ALL: [Category; 11] = [
+    pub const ALL: [Category; 12] = [
         Self::Memory,
         Self::Google,
         Self::Browser,
@@ -101,6 +105,7 @@ impl Category {
         Self::Discord,
         Self::Automation,
         Self::Goals,
+        Self::Android,
     ];
 
     pub fn id(self) -> &'static str {
@@ -116,6 +121,7 @@ impl Category {
             Self::Discord => "discord",
             Self::Automation => "automation",
             Self::Goals => "goals",
+            Self::Android => "android",
         }
     }
 
@@ -132,6 +138,7 @@ impl Category {
             Self::Discord => "Discord 서버",
             Self::Automation => "자동화",
             Self::Goals => "목표",
+            Self::Android => "안드로이드",
         }
     }
 
@@ -165,6 +172,9 @@ impl Category {
             }
             Self::Goals => {
                 "마감이 있거나 오래 가는 일을 목표로 맡기기, 진행 기록, 하위 후속 조치·루틴·감시 잇기, 완료·포기"
+            }
+            Self::Android => {
+                "격리된 안드로이드 기기: 화면 보기·누르기·입력·스와이프·앱 열기. 기기 안의 앱은 남의 서비스라 보내기·결제·설치 같은 동작은 승인 카드를 거친다"
             }
             Self::Automation => {
                 "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
@@ -237,6 +247,7 @@ const WCH: Category = Category::Watches;
 const DSC: Category = Category::Discord;
 const AUT: Category = Category::Automation;
 const GOL: Category = Category::Goals;
+const AND: Category = Category::Android;
 
 /// 데몬 MCP 도구 전체. 외부 쓰기(`ExternalWrite`)는 도구 안에서 Discord 승인을 받는다.
 pub const TOOLS: &[ToolSpec] = &[
@@ -368,6 +379,16 @@ pub const TOOLS: &[ToolSpec] = &[
     // Code mode(결정 0070): 실행 도구와 이어 기다리기. 프로그램 안의 호출은 부른 실행의 범위로 하나씩 다시 본다.
     featured(tool("repl", Repl, Read, true, AUT)),
     featured(tool("repl_wait", Repl, Read, true, AUT)),
+    // 안드로이드 기기(결정 0073): 보기는 읽기, 누르기·글 넣기·스와이프·키·앱 열기는 도구 안에서 동작마다 판정해 승인 카드를
+    // 거친다(`crate::android::gate`). 사람이 대화 중일 때만 되는 동작(로그아웃, 비밀번호 칸)은 도구 안에서 본다.
+    tool("android_devices", Android, Read, false, AND),
+    tool("android_apps", Android, Read, false, AND),
+    tool("android_look", Android, Read, false, AND),
+    tool("android_tap", Android, ExternalWrite, false, AND),
+    tool("android_type", Android, ExternalWrite, false, AND),
+    tool("android_swipe", Android, ExternalWrite, false, AND),
+    tool("android_key", Android, ExternalWrite, false, AND),
+    tool("android_launch", Android, ExternalWrite, false, AND),
 ];
 
 /// 사용 기록으로 바로 보이게 올리는 도구 수와 문턱(결정 0022, [제안]): 최근 30일에 5번 넘게 쓴 것 가운데 많이 쓴 5개.
@@ -469,7 +490,8 @@ impl Policy {
             | Images.bit()
             | Packages.bit()
             | Approvals.bit()
-            | App.bit();
+            | App.bit()
+            | Android.bit();
         Policy {
             groups: self.groups & !drop,
             max_grade: self.max_grade,

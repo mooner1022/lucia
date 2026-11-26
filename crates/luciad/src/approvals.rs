@@ -5,6 +5,8 @@
 //!   `browser::logins`가 만들고, 승인되면 [`SiteLoginExec`]가 로그인한다.
 //! - 브라우저 동작(결정 0008): POST 폼 제출·모르는 스크립트 단추. 요청은 `browser::tools`가 만들고 도구 호출이
 //!   잠깐 기다린다. 승인되면 [`BrowserActionExec`]가 같은 주소·같은 요소인지 다시 확인한 뒤 실행한다.
+//! - 안드로이드 기기 동작(결정 0073): 보내기·결제·설치 같은 누르기, Enter, 비밀번호 칸. 요청은 `android_tools`가 만들고
+//!   도구 호출이 잠깐 기다린다. 승인되면 [`AndroidActionExec`]가 화면을 다시 읽어 같은 앱의 같은 요소인지 확인한 뒤 실행한다.
 //! - 종류(`kind`)마다 카드 모양과 실행이 다르다. 종류는 [`ApprovalKind`]로 등록한다(결정 0013, `kinds`).
 //! - 데스크 작업 하나가 카드 올리기, 버튼 누름, 만료 정리를 차례로 처리한다(동시에 두 번 보내지 않게).
 //! - 승인은 `pending`인 행만 바꾸는 조건부 갱신이다. 보내기 실패는 다시 시도하지 않는다.
@@ -31,9 +33,9 @@ use crate::engine::{Access, access_allows};
 
 mod kinds;
 pub use kinds::{
-    ApprovalKind, BrowserActionKind, DiscordActionKind, Executed, GitPushKind, HeldWriteKind,
-    KindCtx, LoginCodeKind, MailKind, RoutineReviewKind, SiteLoginKind, SkillReviewKind,
-    TaskDoneKind, UnknownKind, WatchReviewKind,
+    AndroidActionKind, ApprovalKind, BrowserActionKind, DiscordActionKind, Executed, GitPushKind,
+    HeldWriteKind, KindCtx, LoginCodeKind, MailKind, RoutineReviewKind, SiteLoginKind,
+    SkillReviewKind, TaskDoneKind, UnknownKind, WatchReviewKind,
 };
 
 pub const KIND_MAIL_SEND: &str = "mail_send";
@@ -41,6 +43,8 @@ pub const KIND_MAIL_SEND: &str = "mail_send";
 pub const KIND_SITE_LOGIN: &str = "site_login";
 /// 브라우저 동작(결정 0008).
 pub const KIND_BROWSER_ACTION: &str = "browser_action";
+/// 안드로이드 기기 동작(결정 0073).
+pub const KIND_ANDROID_ACTION: &str = "android_action";
 /// 인젝션 검사에 걸려 보류한 쓰기(기억 항목·후속 조치, 결정 0010). 승인 = 적용, 거절 = 버리기.
 pub const KIND_HELD_WRITE: &str = "held_write";
 /// 스킬 검토(결정 0018). `notice`: 승인 = 고정, 거절 = 폐기, 만료 = 그대로. `approve`: 승인 = 쓰기 시작,
@@ -221,6 +225,22 @@ pub fn request_held_write(
 /// 승인된 브라우저 동작을 실행한다(`browser::tools::BrowserTools`). 결과 문구 또는 실패 이유.
 /// 기다리는 도구 호출이 있으면 결과를 그쪽에도 넘긴다.
 pub trait BrowserActionExec: Send + Sync {
+    fn run_approved<'a>(
+        &'a self,
+        id: &'a str,
+        payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>>;
+    /// 거절·만료로 닫혔다(기다리는 도구 호출에 알린다).
+    fn closed(&self, id: &str, why: &str);
+    /// 승인된 결과를 기다리던 도구 호출이 받아 갔는가(그러면 실행이 이어 하므로 다시 맡기지 않는다, 결정 0030).
+    fn delivered_live(&self, _id: &str) -> bool {
+        false
+    }
+}
+
+/// 승인된 안드로이드 기기 동작을 실행한다(`android_tools::AndroidTools`). 결과 문구 또는 실패 이유.
+/// 기다리는 도구 호출이 있으면 결과를 그쪽에도 넘긴다.
+pub trait AndroidActionExec: Send + Sync {
     fn run_approved<'a>(
         &'a self,
         id: &'a str,
@@ -711,6 +731,144 @@ pub fn browser_card(
         _ => "승인하면 데몬이 같은 페이지의 같은 요소인지 다시 확인한 뒤 한 번 실행합니다."
             .to_owned(),
     };
+    Card {
+        conversation,
+        headline,
+        title,
+        fields,
+        body,
+        footer: Some(footer),
+        tone,
+        buttons,
+    }
+}
+
+/// 안드로이드 기기 동작 승인 카드(결정 0073): 기기 이름, 앞에 있는 앱, 누를 요소의 이름, 동작을 그대로 보인다.
+/// 요소의 이름과 앱 이름은 기기가 준 글이라 모두 이스케이프한다. 비밀번호 칸의 글은 카드에도 저장소에도 없다(글자 수만).
+pub fn android_card(
+    approval: &Approval,
+    conversation: ConversationId,
+    tz: chrono_tz::Tz,
+    state: CardState<'_>,
+) -> Card {
+    use crate::android::{Act, Target};
+    let e = escape_markdown;
+    let p = &approval.payload;
+    let act: Option<Act> = serde_json::from_value(p["act"].clone()).ok();
+    let target: Option<Target> = serde_json::from_value(p["target"].clone()).ok();
+    let device = p["device_name"].as_str().unwrap_or("").to_owned();
+    let package = p["package"].as_str().unwrap_or("").to_owned();
+    let critical = p["critical"].as_bool() == Some(true);
+    let secret_len = p["secret_len"].as_u64();
+    let what = match (&target, &act) {
+        (Some(t), _) if !t.label.is_empty() => format!("“{}”", clip_raw(&t.label, 60)),
+        (_, Some(a)) => a.summary(),
+        _ => String::new(),
+    };
+    let headline = if critical {
+        format!(
+            "💳 **돈이 오가는 동작으로 보입니다. 안드로이드에서 이 동작을 할까요?** {} {}",
+            e(&clip_raw(&device, 40)),
+            e(&what)
+        )
+    } else {
+        format!(
+            "📱 **안드로이드 기기에서 이 동작을 할까요?** {} {}",
+            e(&clip_raw(&device, 40)),
+            e(&what)
+        )
+    };
+    let (headline, tone, buttons, footer) = open_or_closed(
+        approval,
+        tz,
+        state,
+        headline,
+        "실행",
+        "거절",
+        "실행하지 않고 닫습니다",
+    );
+    let title = "안드로이드 동작 승인 요청".to_owned();
+    let field = |name: &str, value: String, inline: bool| CardField {
+        name: name.to_owned(),
+        value,
+        inline,
+    };
+    let Some(act) = act else {
+        return Card {
+            conversation,
+            headline,
+            title,
+            fields: Vec::new(),
+            body: "저장된 내용을 읽을 수 없습니다.".into(),
+            footer: Some(footer),
+            tone,
+            buttons,
+        };
+    };
+    let mut fields: Vec<CardField> = risk_field(approval).into_iter().collect();
+    fields.extend([
+        field("기기", e(&clip_raw(&device, 80)), true),
+        field("앞에 있는 앱", e(&clip_raw(&package, 120)), true),
+        field("동작", e(&act.summary()), true),
+    ]);
+    match &target {
+        Some(t) => fields.push(field(
+            "대상",
+            format!(
+                "“{}” ({},{}–{},{})",
+                e(&clip_raw(&t.label, 100)),
+                t.bounds[0],
+                t.bounds[1],
+                t.bounds[2],
+                t.bounds[3]
+            ),
+            false,
+        )),
+        None if matches!(act, Act::Tap { .. }) => fields.push(field(
+            "대상",
+            "화면 요소에 맞지 않는 자리입니다(데몬이 그 자리의 요소를 찾지 못했습니다).".into(),
+            false,
+        )),
+        None => {}
+    }
+    if let Act::Type { text, .. } = &act {
+        fields.push(field(
+            "넣을 글",
+            match secret_len {
+                Some(n) => format!("비밀번호 칸이라 글은 카드에 남기지 않습니다({n}자)"),
+                None => e(&clip_raw(text, 900)),
+            },
+            false,
+        ));
+    }
+    // 누르기 카드: 화면의 입력 칸 글(보내기라면 나갈 글일 수 있다). 남의 앱 화면의 글이라 이스케이프한다.
+    let screen_fields: Vec<String> = p["screen_fields"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| e(&clip_raw(s, 300)))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !screen_fields.is_empty() {
+        fields.push(field(
+            "화면의 입력 칸(나갈 글일 수 있습니다)",
+            screen_fields.join("\n───\n"),
+            false,
+        ));
+    }
+    let reason = p["reason"].as_str().unwrap_or("");
+    if !reason.is_empty() {
+        fields.push(field("승인이 필요한 까닭", e(reason), false));
+    }
+    let body = if critical {
+        "결제·구매·송금처럼 돈이 오가는 동작으로 보입니다. 금액과 받는 곳은 기기 화면에서 직접 확인하세요. \
+         승인하면 데몬이 화면을 다시 읽어 같은 앱의 같은 요소인지 확인한 뒤 한 번 실행합니다. 화면이 바뀌었으면 하지 않습니다."
+    } else {
+        "승인하면 데몬이 화면을 다시 읽어 같은 앱의 같은 요소인지 확인한 뒤 한 번 실행합니다. 화면이 바뀌었으면 하지 않습니다."
+    }
+    .to_owned();
     Card {
         conversation,
         headline,
@@ -1607,6 +1765,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
     /// Discord 글 올리기·서버 관리(결정 0024). Discord가 없는 실행(개발용 ask 등)에서는 실행하지 않는다.
     pub fn with_discord(self, exec: Option<Arc<dyn DiscordActionExec>>) -> Self {
         self.register(DiscordActionKind { exec })
+    }
+
+    /// 안드로이드 기기 동작(결정 0073). 기기 도구가 없는 실행에서는 실행하지 않는다.
+    pub fn with_android(self, exec: Option<Arc<dyn AndroidActionExec>>) -> Self {
+        self.register(AndroidActionKind { exec })
     }
 
     /// 주간 보고의 제안 카드(결정 0035). 대화 입구가 없는 실행(개발용)에서는 넘기지 않는다.

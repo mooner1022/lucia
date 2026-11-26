@@ -39,8 +39,11 @@ describe('연결 화면: Discord DM의 파일 받기 범위', () => {
     expect(issue?.querySelector('input[type="checkbox"][name="scope_owner_files"]')).not.toBeNull();
     expect(issue?.textContent).toContain('Discord DM의 파일 받기 허용');
     expect(issue?.textContent).toContain('기본은 꺼짐. Discord DM의 파일도 받습니다(다른 앱 대화의 파일은 늘 받습니다).');
-    const forms = [...body.querySelectorAll('form')].filter((f) => /^\/clients\/[^/]+\/scopes$/.test(f.getAttribute('action') ?? ''));
-    // 취소하지 않은 앱 하나(기기와 취소한 앱에는 범위 폼이 없다).
+    const forms = [...body.querySelectorAll('form')]
+      .filter((f) => /^\/clients\/[^/]+\/scopes$/.test(f.getAttribute('action') ?? ''))
+      // 브리지와 기기의 범위 폼(결정 0072·0073)은 앱의 범위 상자가 없다.
+      .filter((f) => f.querySelector('input[name="scope_security_mode"]') !== null);
+    // 취소하지 않은 앱 하나(취소한 앱에는 범위 폼이 없다).
     expect(forms).toHaveLength(1);
     const box = forms[0].querySelector<HTMLInputElement>('input[type="checkbox"][name="scope_owner_files"]');
     expect(box).not.toBeNull();
@@ -138,5 +141,105 @@ describe('초기 설정 화면: 알림 받을 곳(앱 모두)', () => {
     const p = page('open', '/start');
     const body = render(p.data, p.url);
     expect(body.textContent).toContain(BADGE);
+  });
+});
+
+// 메신저 브리지(결정 0072)와 안드로이드 기기(결정 0073): 발급 폼, 목록의 줄, 범위. 기능 보존 기준 목록에는 없는 새 기능이다.
+describe('연결 화면: 메신저 브리지와 안드로이드 기기', () => {
+  type Row = ReturnType<typeof page>['data']['snapshot']['clients'][number];
+  const rowsOf = (set: string) => page(set, '/connections').data.snapshot.clients as Row[];
+  const bridgeOf = (set: string) => rowsOf(set).find(([c]) => c.ui.is_bridge)![0];
+  const androidOf = (set: string) => rowsOf(set).find(([c]) => c.ui.is_android)![0];
+
+  it('발급 폼은 같은 주소로 종류·플랫폼 이름·주인 ID·단체방 상자를 보낸다', () => {
+    const p = page('full', '/connections');
+    const forms = [...render(p.data, p.url).querySelectorAll('form[action="/clients/new"]')];
+    // 앱 폼은 그대로(role을 보내지 않는다 = 앱), 둘째 폼이 브리지·기기를 발급한다.
+    expect(forms).toHaveLength(2);
+    expect(forms[0].querySelector('input[name="role"]')).toBeNull();
+    const kinds = forms[1].querySelectorAll<HTMLInputElement>('input[type="radio"][name="role"]');
+    expect([...kinds].map((r) => r.value)).toEqual(['bridge', 'android', 'device']);
+    expect([...kinds].map((r) => r.checked)).toEqual([true, false, false]);
+    const platform = forms[1].querySelector<HTMLInputElement>('input[name="platform"]');
+    expect(platform?.getAttribute('maxlength')).toBe('20');
+    expect(forms[1].querySelector('input[name="owner"]')).not.toBeNull();
+    expect(forms[1].querySelector('input[type="checkbox"][name="group_calls"]')).not.toBeNull();
+    expect(forms[1].textContent).toContain('대화 ID 앞머리. 영문 소문자로 시작하는 2~20자(예: kakao)');
+  });
+
+  it('브리지 줄: 플랫폼, 주인 ID, 능력, 이름뿐인 ID 경고, 주인 ID 폼', () => {
+    const p = page('full', '/connections');
+    const bridge = bridgeOf('full');
+    const body = render(p.data, p.url);
+    expect(body.textContent).toContain(`플랫폼: ${bridge.ui.platform}`);
+    expect(body.textContent).toContain(`주인 ID: ${bridge.ui.owner_id}`);
+    expect(body.textContent).toContain(bridge.ui.hello_text!);
+    expect(bridge.ui.identity_warning).toContain('이름으로만 알려 줍니다');
+    expect(body.textContent).toContain(bridge.ui.identity_warning!);
+    const owner = body.querySelector<HTMLInputElement>(`form[action="/clients/${bridge.id}/owner"] input[name="owner"]`);
+    expect(owner?.value).toBe(bridge.ui.owner_id);
+    expect(owner?.getAttribute('maxlength')).toBe('200');
+    // 그 브리지의 범위 폼에는 앱의 범위 상자가 없고 단체방 상자만 있다.
+    const scopes = body.querySelector(`form[action="/clients/${bridge.id}/scopes"]`)!;
+    expect(scopes.querySelector('input[name="scope_group_calls"]')).not.toBeNull();
+    expect(scopes.querySelector('input[name="scope_security_mode"]')).toBeNull();
+    expect((scopes.querySelector('input[name="scope_group_calls"]') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('받지 않은 보낸 사람마다 줄이 있고, 주인이 아닌 사람에게만 "주인으로 정하기"가 있다', () => {
+    const p = page('full', '/connections');
+    const bridge = bridgeOf('full');
+    expect(bridge.ui.ignored.length).toBeGreaterThanOrEqual(2);
+    const body = render(p.data, p.url);
+    for (const g of bridge.ui.ignored) {
+      expect(body.textContent).toContain(g.sender_id);
+      expect(body.textContent).toContain(g.reason_label);
+      const post = [...body.querySelectorAll(`form[action="/clients/${bridge.id}/owner"]`)].filter(
+        (f) => f.querySelector<HTMLInputElement>('input[type="hidden"][name="owner"]')?.value === g.sender_id,
+      );
+      expect(post, g.sender_id).toHaveLength(g.is_owner ? 0 : 1);
+    }
+    expect(bridge.ui.ignored.some((g) => g.is_owner)).toBe(true);
+    expect(bridge.ui.ignored.some((g) => !g.is_owner)).toBe(true);
+  });
+
+  it('주인 ID가 비고 안정된 ID로 알리는 브리지(alt)는 경고 대신 안내를 보인다', () => {
+    const p = page('alt', '/connections');
+    const bridge = bridgeOf('alt');
+    expect(bridge.ui.owner_id).toBeNull();
+    expect(bridge.ui.identity_warning).toBeNull();
+    const body = render(p.data, p.url);
+    expect(body.textContent).toContain('주인 ID가 비어 있어 아무 말도 받지 않습니다');
+    expect(body.textContent).not.toContain('이름으로만 알려 줍니다');
+    expect(body.textContent).toContain('주인 ID 없음');
+  });
+
+  it('안드로이드 기기 줄: 모델·SDK·화면·명령 수와 조작 범위 상자', () => {
+    const p = page('full', '/connections');
+    const phone = androidOf('full');
+    const body = render(p.data, p.url);
+    expect(phone.ui.role_label).toBe('안드로이드 기기');
+    expect(body.textContent).toContain(phone.ui.android_text!);
+    expect(body.textContent).toContain(phone.ui.android_abilities_text!);
+    expect(body.textContent).toContain(phone.ui.android_control_text!);
+    const box = body.querySelector<HTMLInputElement>(`form[action="/clients/${phone.id}/scopes"] input[name="scope_android_control"]`);
+    expect(box?.checked).toBe(true);
+    // 조작이 꺼진 기기(alt)도 알린 정보와 켜는 상자는 남는다.
+    const alt = page('alt', '/connections');
+    const off = androidOf('alt');
+    const altBody = render(alt.data, alt.url);
+    expect(off.ui.has_android_control).toBe(false);
+    expect(altBody.textContent).toContain('조작은 꺼져 있습니다');
+    expect(
+      altBody.querySelector<HTMLInputElement>(`form[action="/clients/${off.id}/scopes"] input[name="scope_android_control"]`)?.checked,
+    ).toBe(false);
+  });
+
+  it('이벤트만 보내는 기기도 안드로이드 조작 상자를 가진다', () => {
+    const p = page('full', '/connections');
+    const plain = rowsOf('full').find(([c]) => c.ui.is_device && !c.ui.is_android)![0];
+    expect(plain.ui.role_label).toBe('기기');
+    const body = render(p.data, p.url);
+    expect(body.querySelector(`form[action="/clients/${plain.id}/scopes"] input[name="scope_android_control"]`)).not.toBeNull();
   });
 });

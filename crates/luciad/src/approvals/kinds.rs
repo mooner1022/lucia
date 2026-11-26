@@ -11,9 +11,9 @@ use lucia_precheck::google::assist::SendError;
 use lucia_store::{Approval, Store};
 
 use super::{
-    BrowserActionExec, CardState, KIND_BROWSER_ACTION, KIND_HELD_WRITE, KIND_MAIL_SEND,
-    KIND_SITE_LOGIN, KIND_TASK_DONE, Mailer, SiteLoginExec, browser_card, held_card, login_card,
-    mail_card, mail_of, task_card,
+    AndroidActionExec, BrowserActionExec, CardState, KIND_ANDROID_ACTION, KIND_BROWSER_ACTION,
+    KIND_HELD_WRITE, KIND_MAIL_SEND, KIND_SITE_LOGIN, KIND_TASK_DONE, Mailer, SiteLoginExec,
+    android_card, browser_card, held_card, login_card, mail_card, mail_of, task_card,
 };
 use crate::browser::BoxFut;
 
@@ -348,6 +348,81 @@ impl ApprovalKind for BrowserActionKind {
             "browser_failed",
             "실행 도중 데몬이 멈춤(결과 모름)",
             "⚠️ 실행 도중 데몬이 멈춰 결과를 모릅니다. 필요하면 다시 요청해 주세요.",
+        )
+    }
+}
+
+/// 안드로이드 기기 동작(결정 0073): 화면을 다시 읽어 같은 앱의 같은 요소인지 확인한 뒤 한 번 실행한다.
+pub struct AndroidActionKind {
+    pub exec: Option<Arc<dyn AndroidActionExec>>,
+}
+
+impl ApprovalKind for AndroidActionKind {
+    fn kind(&self) -> &'static str {
+        KIND_ANDROID_ACTION
+    }
+    fn label(&self) -> &'static str {
+        "안드로이드 동작"
+    }
+    fn not_done(&self) -> &'static str {
+        "실행하지 않았습니다"
+    }
+    fn card(
+        &self,
+        approval: &Approval,
+        conversation: ConversationId,
+        tz: chrono_tz::Tz,
+        state: CardState<'_>,
+    ) -> Card {
+        android_card(approval, conversation, tz, state)
+    }
+    fn resume_wanted(&self, approval: &Approval) -> bool {
+        // 기다리던 도구 호출이 결과를 받아 갔으면 그 실행이 이어 한다.
+        !self
+            .exec
+            .as_ref()
+            .is_some_and(|e| e.delivered_live(&approval.id))
+    }
+    fn execute<'a>(
+        &'a self,
+        approval: &'a Approval,
+        _ctx: &'a KindCtx,
+        _input: Option<&'a lucia_core::SecretText>,
+    ) -> BoxFut<'a, Executed> {
+        Box::pin(async move {
+            let result = match &self.exec {
+                Some(exec) => exec.run_approved(&approval.id, &approval.payload).await,
+                None => Err("안드로이드 기기 도구가 꺼져 있다".to_owned()),
+            };
+            tracing::info!(id = %approval.id, ok = result.is_ok(), "승인된 안드로이드 동작 결과");
+            match result {
+                Ok(note) => Executed {
+                    ok: true,
+                    activity: "android_act",
+                    status: format!("✅ {note}"),
+                    record: note,
+                    tone: CardTone::Success,
+                },
+                Err(why) => Executed {
+                    ok: false,
+                    activity: "android_failed",
+                    record: format!("실행 안 함: {why}"),
+                    status: format!("❌ 실행하지 않았습니다: {why}"),
+                    tone: CardTone::Danger,
+                },
+            }
+        })
+    }
+    fn closed(&self, approval: &Approval, why: &str, _ctx: &KindCtx) {
+        if let Some(exec) = &self.exec {
+            exec.closed(&approval.id, why);
+        }
+    }
+    fn interrupted(&self) -> (&'static str, &'static str, &'static str) {
+        (
+            "android_failed",
+            "실행 도중 데몬이 멈춤(결과 모름)",
+            "⚠️ 실행 도중 데몬이 멈춰 결과를 모릅니다. 기기 화면을 확인하고 필요하면 다시 요청해 주세요.",
         )
     }
 }

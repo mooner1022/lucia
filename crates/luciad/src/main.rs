@@ -7,6 +7,8 @@
 mod actions;
 mod admin;
 mod agent;
+mod android;
+mod android_tools;
 mod app;
 mod apppush;
 mod approvals;
@@ -41,6 +43,7 @@ mod imagegen;
 mod leak;
 mod mask;
 mod mcp;
+mod messenger;
 mod models;
 mod notes;
 mod office;

@@ -67,6 +67,8 @@ pub const DIRECT_IN_CODE_MODE: &[&str] = &[
     "skill_run",
     "app_call",
     "app_result",
+    // 화면 그림을 돌려준다(결정 0073).
+    "android_look",
 ];
 /// 활동 기록·도구 흔적에서 프로그램 안의 호출에 붙는 실행 ID 꼬리.
 pub const RUN_SUFFIX: &str = "-repl";
@@ -858,7 +860,7 @@ impl Repl {
     pub fn background_allowed(&self) -> bool {
         self.store
             .lock()
-            .is_ok_and(|s| crate::security::mode(&s) == crate::security::Mode::Open)
+            .is_ok_and(|s| crate::security::mode_for_caller(&s) == crate::security::Mode::Open)
     }
 
     async fn detach(&self, program: &Arc<Program>) -> Result<(), String> {

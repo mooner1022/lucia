@@ -4,6 +4,8 @@ use lucia_channel::contract::{self, ContractHarness};
 use lucia_core::{CardButton, CardField, ConversationId};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+mod android;
+mod bridges;
 mod desk;
 mod shared;
 

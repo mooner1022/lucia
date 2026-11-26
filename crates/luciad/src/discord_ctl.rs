@@ -157,7 +157,7 @@ impl DiscordControl {
                     .ok()
                     .flatten()
                     .and_then(|o| o.parse().ok()),
-                store.setting(keys::DISCORD_PREFIX).ok().flatten(),
+                crate::messenger::prefix(&store),
                 guild_calls_on(&store),
             )
         };

@@ -97,7 +97,7 @@ const LOGOUT_WORDS: &[&str] = &[
     "sign-out",
 ];
 /// 이 말이 든 스크립트 단추는 바깥에 남는 쓰기로 본다(글 올리기, 보내기, 지우기).
-const WRITE_WORDS: &[&str] = &[
+pub(crate) const WRITE_WORDS: &[&str] = &[
     "등록",
     "게시",
     "올리기",
@@ -833,7 +833,7 @@ impl BrowserTools {
             return Reply::Note("먼저 browser_open으로 페이지를 연다.".into());
         };
         let host = crate::delegation::host_of(&url).unwrap_or_default();
-        let mode = crate::security::mode(&self.store.lock().expect("store lock"));
+        let mode = crate::security::mode_for_caller(&self.store.lock().expect("store lock"));
         let strict = mode == crate::security::Mode::Strict;
         let money = payment_page(&url);
         let acts = script_acts(code);
@@ -1607,7 +1607,7 @@ impl BrowserTools {
         }
         // 권한 모드(결정 0040): 엄격이면 그냥 하던 입력도 묻고 위임의 "동작"을 쓰지 않는다. 해제이고 사람이 대화
         // 중이면 승인을 그냥으로 바꾼다(금지는 그대로). 판정 함수(`classify*`)는 그대로 두고 여기서만 고친다.
-        let mode = crate::security::mode(&self.store.lock().expect("store lock"));
+        let mode = crate::security::mode_for_caller(&self.store.lock().expect("store lock"));
         let human = crate::delegation::caller().is_some_and(|c| c.human);
         // 결정 0059: 부른 쪽에 맞게 등급을 푼다.
         // - 사람 전용 동작(로그아웃, 비밀번호 칸·로그인 폼)은 사람이 대화 중이면 그냥, 아니면 하지 않는다.
@@ -1941,7 +1941,7 @@ impl BrowserTools {
                 .unwrap_or_default();
             // 권한 모드(결정 0040): 엄격이면 위임의 "로그인"을 쓰지 않고, 해제이고 사람이 대화 중이면 저장된 로그인을
             // 묻지 않고 쓴다.
-            let mode = crate::security::mode(&self.store.lock().expect("store lock"));
+            let mode = crate::security::mode_for_caller(&self.store.lock().expect("store lock"));
             let human = crate::delegation::caller().is_some_and(|c| c.human);
             let delegated =
                 mode != crate::security::Mode::Strict && self.grant(&host).is_some_and(|g| g.login);

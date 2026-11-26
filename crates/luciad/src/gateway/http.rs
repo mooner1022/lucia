@@ -1,5 +1,7 @@
 //! 접속 API의 HTTP 부분(결정 0043): WebSocket에 싣기 어려운 것(파일)과 연결 없이 하는 것(기록 읽기, 푸시 토큰
-//! 등록 — 백그라운드에서 토큰이 바뀔 때). 모두 `Authorization: Bearer <토큰>`이고, `app` 역할만 받는다.
+//! 등록 — 백그라운드에서 토큰이 바뀔 때). 모두 `Authorization: Bearer <토큰>`이다. 역할마다 받는 요청이 정해져 있다:
+//! `app`은 전부, 메신저 브리지(`bridge`, 결정 0072)는 파일 올리기·받기만(자기 플랫폼의 대화 것만), 기기(`device`)는
+//! 범위 `android_control`이 있을 때 화면 그림 올리기(`POST /v1/files`, 그림만·4 MiB까지, 결정 0073)뿐이다. 그 밖은 `403`이다.
 //! 출처 확인(집 안·믿는 프록시)과 인증 실패 막기는 WebSocket과 같다.
 
 use std::net::SocketAddr;
@@ -44,12 +46,23 @@ fn error(status: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
-/// 출처와 토큰을 확인하고 클라이언트를 돌려준다(거절이면 바로 돌려줄 응답).
+/// 출처와 토큰을 확인하고 앱 클라이언트를 돌려준다(거절이면 바로 돌려줄 응답). 앱 말고는 받지 않는다.
 #[allow(clippy::result_large_err)]
 fn authorize(
     gw: &Gateway,
     peer: SocketAddr,
     headers: &HeaderMap,
+) -> Result<lucia_store::Client, Response> {
+    authorize_for(gw, peer, headers, &[Role::App])
+}
+
+/// 출처와 토큰을 확인하고, 이 역할들의 클라이언트만 받는다(역할별 허용 목록). 다른 역할은 `403`.
+#[allow(clippy::result_large_err)]
+fn authorize_for(
+    gw: &Gateway,
+    peer: SocketAddr,
+    headers: &HeaderMap,
+    allowed: &[Role],
 ) -> Result<lucia_store::Client, Response> {
     let ip = gw
         .admit(peer, headers)
@@ -79,11 +92,15 @@ fn authorize(
             "토큰이 틀렸거나 취소됐다",
         ));
     };
-    if Role::parse(&client.role) != Some(Role::App) {
+    if !Role::parse(&client.role).is_some_and(|r| allowed.contains(&r)) {
         return Err(error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            "앱 토큰만 받는다",
+            if allowed == [Role::App] {
+                "앱 토큰만 받는다"
+            } else {
+                "이 역할의 토큰은 이 요청을 받지 않는다"
+            },
         ));
     }
     gw.touch(&client.id);
@@ -155,6 +172,8 @@ async fn history(
 #[derive(Deserialize)]
 struct UploadQuery {
     name: Option<String>,
+    /// 메신저 브리지가 올릴 때 파일이 속한 방 ID(결정 0072, 필수). 앱은 쓰지 않는다.
+    room: Option<String>,
     /// `short`면 짧게 둔다(결정 0066): 1시간 뒤 지우고, 최근 파일 목록·보관함·답 첨부에서 뺀다.
     keep: Option<String>,
 }
@@ -167,11 +186,65 @@ async fn upload(
     req: axum::extract::Request,
 ) -> Response {
     // 토큰을 먼저 본다: 본문(최대 30 MB)은 인증한 뒤에야 읽는다.
-    let client = match authorize(&gw, peer, req.headers()) {
+    let client = match authorize_for(
+        &gw,
+        peer,
+        req.headers(),
+        &[Role::App, Role::Bridge, Role::Device],
+    ) {
         Ok(c) => c,
         Err(r) => return r,
     };
-    let limit = crate::files::MAX_DOWNLOAD as usize;
+    // 기기(결정 0073): 범위가 있는 안드로이드 기기만, 화면 그림을 올린다.
+    let device = Role::parse(&client.role) == Some(Role::Device);
+    if device {
+        if !client
+            .scopes
+            .iter()
+            .any(|s| s == super::scopes::ANDROID_CONTROL)
+        {
+            return error(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "이 토큰에는 그 권한이 없다",
+            );
+        }
+        if !gw.androids.take_upload(&client.id) {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_uploads",
+                "한 시간에 올릴 수 있는 화면 그림 수를 넘었다",
+            );
+        }
+    }
+    // 파일이 속할 대화: 앱은 자기 대화, 브리지는 자기 플랫폼의 그 방(`<플랫폼>:<방 ID>`), 기기는 `android:<클라이언트>`.
+    let upload_conversation = match Role::parse(&client.role) {
+        Some(Role::Device) => format!("android:{}", client.id),
+        Some(Role::Bridge) => {
+            let room = q.room.as_deref().unwrap_or("");
+            let Some(platform) = client.platform.as_deref() else {
+                return error(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "플랫폼 이름이 없는 브리지다",
+                );
+            };
+            if !(1..=200).contains(&room.chars().count()) || room.chars().any(char::is_control) {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_params",
+                    "room(방 ID)은 제어 문자 없는 1~200자로 줘야 한다",
+                );
+            }
+            format!("{platform}:{room}")
+        }
+        _ => conversation(&client.id).0,
+    };
+    let limit = if device {
+        super::android::MAX_SCREEN_BYTES
+    } else {
+        crate::files::MAX_DOWNLOAD as usize
+    };
     let body = match axum::body::to_bytes(req.into_body(), limit).await {
         Ok(b) => b,
         Err(_) => {
@@ -201,8 +274,22 @@ async fn upload(
         }
     };
     let name = q.name.unwrap_or_else(|| "file".into());
+    // 기기는 그림(PNG·JPEG·WebP)만, 이름이 아니라 내용으로 가린다. 화면 사본이라 늘 짧게만 둔다.
+    if device
+        && !matches!(
+            crate::files::detect(&body, &name).1.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        )
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "bad_file",
+            "기기는 화면 그림(PNG·JPEG·WebP)만 올릴 수 있다",
+        );
+    }
+    let short = short || device;
     let now = chrono::Utc::now();
-    match files.save("in", &name, &body, Some(&conversation(&client.id).0), now) {
+    match files.save("in", &name, &body, Some(&upload_conversation), now) {
         Ok(rec) => {
             let mut out = json!({
                 "id": rec.id,
@@ -224,24 +311,27 @@ async fn upload(
 }
 
 /// 파일 받기: 이 앱 대화로 오간 파일, 그 대화로 보낸 파일. 범위 `owner_files`가 있으면 소유자의 다른 대화 것도
-/// (결정 0066, [`methods::can_download`]).
+/// (결정 0066, [`methods::can_download`]). 메신저 브리지는 자기 플랫폼의 대화 파일만(그 밖은 `404`).
 async fn download(
     State(gw): State<Arc<Gateway>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    let client = match authorize(&gw, peer, &headers) {
+    let client = match authorize_for(&gw, peer, &headers, &[Role::App, Role::Bridge]) {
         Ok(c) => c,
         Err(r) => return r,
     };
     let Some(files) = gw.files.get() else {
         return error(StatusCode::NOT_FOUND, "not_found", "없는 파일");
     };
-    let Some(rec) = files
-        .get(&id)
-        .filter(|f| methods::can_download(&gw.store.lock().expect("store lock"), &client, f))
-    else {
+    let Some(rec) = files.get(&id).filter(|f| {
+        let store = gw.store.lock().expect("store lock");
+        match Role::parse(&client.role) {
+            Some(Role::Bridge) => super::bridge::can_download(&store, &client, f),
+            _ => methods::can_download(&store, &client, f),
+        }
+    }) else {
         return error(StatusCode::NOT_FOUND, "not_found", "없는 파일");
     };
     let bytes = match files.read(&rec) {

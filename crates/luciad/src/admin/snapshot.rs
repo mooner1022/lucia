@@ -270,6 +270,26 @@ pub struct CodeModeView {
     pub programs: Vec<lucia_store::ReplProgram>,
 }
 
+/// 메신저 브리지 하나가 알린 능력과 최근에 받지 않은 보낸 사람(결정 0072). 화면은 이것을 직접 읽지 않고
+/// `clients[i][0].ui`에 풀어 담긴 글을 읽는다([`super::derive`]).
+#[derive(Debug, Clone)]
+pub struct BridgeView {
+    pub client_id: String,
+    /// 마지막으로 알린 능력. 아직 연결한 적이 없으면 `None`.
+    pub hello: Option<crate::gateway::BridgeHello>,
+    /// 최근에 받지 않은 보낸 사람(새것부터, 데몬 메모리의 기록이라 데몬을 다시 켜면 비어 있다).
+    pub ignored: Vec<crate::gateway::IgnoredSender>,
+}
+
+/// 안드로이드 기기 하나가 마지막으로 알린 것(결정 0073). 화면이 읽는 길은 [`BridgeView`]와 같다.
+#[derive(Debug, Clone)]
+pub struct AndroidView {
+    pub client_id: String,
+    pub hello: crate::gateway::AndroidHello,
+    /// 그 알림을 받은 때.
+    pub seen_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Snapshot {
     pub now: DateTime<Utc>,
@@ -351,6 +371,12 @@ pub struct Snapshot {
     pub signals: SignalsView,
     /// 접속 API 클라이언트와 지금 연결 여부(결정 0021).
     pub clients: Vec<(lucia_store::Client, bool)>,
+    /// 취소하지 않은 브리지의 능력과 받지 않은 보낸 사람(결정 0072). JSON에는 싣지 않는다: `clients[i][0].ui`가 글로 푼다.
+    #[serde(skip)]
+    pub bridges: Vec<BridgeView>,
+    /// 취소하지 않은 기기 가운데 안드로이드로 알린 적이 있는 것(결정 0073). JSON에는 싣지 않는다.
+    #[serde(skip)]
+    pub androids: Vec<AndroidView>,
     /// 접속 API가 열린 주소. 비면 꺼져 있다.
     pub gateway_binds: Vec<std::net::SocketAddr>,
     /// 외부 노출과 2단계 인증(결정 0043).
@@ -634,6 +660,12 @@ pub fn activity_label(kind: &str) -> &'static str {
         "browser_approval" => "브라우저 승인 요청",
         "browser_refused" => "브라우저 동작 거부",
         "browser_failed" => "브라우저 동작 실패",
+        "android_look" => "안드로이드 화면 보기",
+        "android_act" => "안드로이드 동작",
+        "android_approval" => "안드로이드 승인 요청",
+        "android_refused" => "안드로이드 동작 거부",
+        "android_failed" => "안드로이드 동작 실패",
+        "android_open_mode" => "안드로이드 동작(해제라 묻지 않음)",
         "login_requested" => "로그인 요청",
         "login_ok" => "로그인",
         "login_failed" => "로그인 실패",

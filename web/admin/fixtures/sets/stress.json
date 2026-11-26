@@ -94,6 +94,35 @@
     "gateway": {
       "all_apps": "*",
       "app_role": "app",
+      "bridge_scopes": [
+        {
+          "key": "group_calls",
+          "label": "단체방에서 부르기"
+        }
+      ],
+      "device_scopes": [
+        {
+          "key": "android_control",
+          "label": "Lucia가 이 안드로이드 기기 조작"
+        }
+      ],
+      "issue_roles": [
+        {
+          "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다. 만드는 법은 docs/bridge-api.md에 있습니다.",
+          "key": "bridge",
+          "label": "메신저 브리지"
+        },
+        {
+          "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다. 만드는 법은 docs/android-device-api.md에 있습니다.",
+          "key": "android",
+          "label": "안드로이드 기기"
+        },
+        {
+          "help": "센서처럼 이벤트만 보내는 기기입니다. 명령은 받지 않습니다.",
+          "key": "device",
+          "label": "기기(이벤트만)"
+        }
+      ],
       "roles": [
         {
           "key": "app",
@@ -102,10 +131,16 @@
         {
           "key": "device",
           "label": "기기"
+        },
+        {
+          "key": "bridge",
+          "label": "메신저 브리지"
         }
       ],
+      "scope_android_control": "android_control",
       "scope_app_tools": "app_tools",
       "scope_browser_handover": "browser_handover",
+      "scope_group_calls": "group_calls",
       "scope_owner_files": "owner_files",
       "scope_security_mode": "security_mode",
       "scopes": [
@@ -996,13 +1031,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1024,13 +1074,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1052,13 +1117,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1080,13 +1160,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1108,13 +1203,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1132,13 +1242,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1156,13 +1281,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1180,13 +1320,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1206,13 +1361,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1230,13 +1400,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1254,13 +1439,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1278,18 +1478,649 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
         },
         false
+      ],
+      [
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "bridge",
+          "scopes": [
+            "group_calls"
+          ],
+          "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": true,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "sender_label": "qz-ignored-a-name"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "qz-ignored-a-name-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+                "sender_label": "qz-ignored-a-name-d2"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+                "sender_label": "qz-ignored-a-name-d3"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "role_label": "메신저 브리지",
+            "scope_labels": [
+              "단체방에서 부르기"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "bridge",
+          "scopes": [
+            "group_calls"
+          ],
+          "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": true,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "qz-ignored-a-name-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "qz-ignored-a-name-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "qz-ignored-a-name-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "qz-ignored-a-name-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "role_label": "메신저 브리지",
+            "scope_labels": [
+              "단체방에서 부르기"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d2",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "bridge",
+          "scopes": [
+            "group_calls"
+          ],
+          "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": true,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+                "sender_label": "qz-ignored-a-name-d2"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d2",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d2",
+                "sender_label": "qz-ignored-a-name-d1-d2"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d2",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d2",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d2",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d2",
+                "sender_label": "qz-ignored-a-name-d2-d2"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d2",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d2",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d2",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d2",
+                "sender_label": "qz-ignored-a-name-d3-d2"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d2",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d2",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+            "role_label": "메신저 브리지",
+            "scope_labels": [
+              "단체방에서 부르기"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d3",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "bridge",
+          "scopes": [
+            "group_calls"
+          ],
+          "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": true,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+                "sender_label": "qz-ignored-a-name-d3"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d3",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d3",
+                "sender_label": "qz-ignored-a-name-d1-d3"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d3",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d3",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d3",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d3",
+                "sender_label": "qz-ignored-a-name-d2-d3"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d3",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d3",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d3",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d3",
+                "sender_label": "qz-ignored-a-name-d3-d3"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d3",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d3",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+            "role_label": "메신저 브리지",
+            "scope_labels": [
+              "단체방에서 부르기"
+            ]
+          }
+        },
+        true
+      ],
+      [
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "device",
+          "scopes": [
+            "android_control"
+          ],
+          "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "has_android_control": true,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": false,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
+            "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
+            "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "device",
+          "scopes": [
+            "android_control"
+          ],
+          "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "has_android_control": true,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": false,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
+            "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
+            "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d2",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "device",
+          "scopes": [
+            "android_control"
+          ],
+          "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2",
+            "has_android_control": true,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": false,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
+            "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
+            "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
+          }
+        },
+        true,
+        {
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d3",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3",
+          "push_at": null,
+          "push_platform": null,
+          "revoked_at": null,
+          "role": "device",
+          "scopes": [
+            "android_control"
+          ],
+          "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3",
+            "has_android_control": true,
+            "has_app_tools": false,
+            "has_browser_handover": false,
+            "has_group_calls": false,
+            "has_owner_files": false,
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
+            "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
+            "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
+          }
+        },
+        true
       ],
       [
         {
@@ -1306,13 +2137,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1334,13 +2180,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1362,13 +2223,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1390,13 +2266,28 @@
             "security_mode"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": true,
             "has_security_mode": true,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": true,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": [
               "권한 모드 바꾸기(/권한)"
@@ -1418,13 +2309,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1442,13 +2348,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1466,13 +2387,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1490,13 +2426,28 @@
           "role": "device",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "기기",
             "scope_labels": []
           }
@@ -1516,13 +2467,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1540,13 +2506,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1564,13 +2545,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1588,13 +2584,28 @@
           "role": "app",
           "scopes": [],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": false,
             "is_app": true,
+            "is_bridge": false,
+            "is_device": false,
             "is_notify_target": false,
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
             "role_label": "앱",
             "scope_labels": []
           }
@@ -1603,113 +2614,441 @@
       ],
       [
         {
-          "acked_seq": 3,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-a-d2",
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d1",
           "last_seen_at": "2026-11-16T09:30:00Z",
-          "name": "qz-client-a-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
-          "push_at": "2026-11-16T08:30:00Z",
-          "push_platform": "android",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+          "push_at": null,
+          "push_platform": null,
           "revoked_at": null,
-          "role": "app",
+          "role": "bridge",
           "scopes": [
-            "security_mode"
+            "group_calls"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": true,
             "has_owner_files": false,
-            "has_push_token": true,
-            "has_security_mode": true,
-            "is_app": true,
-            "is_notify_target": true,
-            "role_label": "앱",
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "qz-ignored-a-name-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "qz-ignored-a-name-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "qz-ignored-a-name-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "qz-ignored-a-name-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "role_label": "메신저 브리지",
             "scope_labels": [
-              "권한 모드 바꾸기(/권한)"
+              "단체방에서 부르기"
             ]
           }
         },
         true,
         {
-          "acked_seq": 3,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-a-d1-d2",
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d1-d1",
           "last_seen_at": "2026-11-16T09:30:00Z",
-          "name": "qz-client-a-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d2",
-          "push_at": "2026-11-16T08:30:00Z",
-          "push_platform": "android",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+          "push_at": null,
+          "push_platform": null,
           "revoked_at": null,
-          "role": "app",
+          "role": "bridge",
           "scopes": [
-            "security_mode"
+            "group_calls"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": true,
             "has_owner_files": false,
-            "has_push_token": true,
-            "has_security_mode": true,
-            "is_app": true,
-            "is_notify_target": true,
-            "role_label": "앱",
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "qz-ignored-a-name-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1-d1",
+                "sender_label": "qz-ignored-a-name-d1-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1-d1",
+                "sender_label": "qz-ignored-a-name-d2-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1-d1",
+                "sender_label": "qz-ignored-a-name-d3-d1-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d1-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1-d1",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+            "role_label": "메신저 브리지",
             "scope_labels": [
-              "권한 모드 바꾸기(/권한)"
+              "단체방에서 부르기"
             ]
           }
         },
         true,
         {
-          "acked_seq": 3,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-a-d2-d2",
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d2-d1",
           "last_seen_at": "2026-11-16T09:30:00Z",
-          "name": "qz-client-a-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d2",
-          "push_at": "2026-11-16T08:30:00Z",
-          "push_platform": "android",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+          "push_at": null,
+          "push_platform": null,
           "revoked_at": null,
-          "role": "app",
+          "role": "bridge",
           "scopes": [
-            "security_mode"
+            "group_calls"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": true,
             "has_owner_files": false,
-            "has_push_token": true,
-            "has_security_mode": true,
-            "is_app": true,
-            "is_notify_target": true,
-            "role_label": "앱",
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "qz-ignored-a-name-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d2-d1",
+                "sender_label": "qz-ignored-a-name-d1-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d2-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d2-d1",
+                "sender_label": "qz-ignored-a-name-d2-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d2-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d2-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d2-d1",
+                "sender_label": "qz-ignored-a-name-d3-d2-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d2-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d2-d1",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+            "role_label": "메신저 브리지",
             "scope_labels": [
-              "권한 모드 바꾸기(/권한)"
+              "단체방에서 부르기"
             ]
           }
         },
         true,
         {
-          "acked_seq": 3,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-a-d3-d2",
+          "acked_seq": 0,
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-d-d3-d1",
           "last_seen_at": "2026-11-16T09:30:00Z",
-          "name": "qz-client-a-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d2",
-          "push_at": "2026-11-16T08:30:00Z",
-          "push_platform": "android",
+          "name": "qz-client-d-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1",
+          "owner_sender": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+          "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+          "push_at": null,
+          "push_platform": null,
           "revoked_at": null,
-          "role": "app",
+          "role": "bridge",
           "scopes": [
-            "security_mode"
+            "group_calls"
           ],
           "ui": {
+            "android_abilities_text": null,
+            "android_control_text": null,
+            "android_seen_at": null,
+            "android_text": null,
+            "has_android_control": false,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": true,
             "has_owner_files": false,
-            "has_push_token": true,
-            "has_security_mode": true,
-            "is_app": true,
-            "is_notify_target": true,
-            "role_label": "앱",
+            "has_push_token": false,
+            "has_security_mode": false,
+            "hello_text": "브리지 qz-bridge-agent · 한 번에 1000자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일 · 링크는 눌리지 않는 글로 바꿔 보냄",
+            "identity_warning": "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.",
+            "ignored": [
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "qz-ignored-a-name-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d3-d1",
+                "sender_label": "qz-ignored-a-name-d1-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d1-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d3-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d3-d1",
+                "sender_label": "qz-ignored-a-name-d2-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d2-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d3-d1",
+                "sender_label": "(이름 없음)"
+              },
+              {
+                "at": "2026-11-16T08:30:00+00:00",
+                "is_owner": false,
+                "reason_label": "주인이 아님",
+                "room_label": "qz-ignored-a-room-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d3-d1",
+                "sender_id": "qz-ignored-a_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d3-d1",
+                "sender_label": "qz-ignored-a-name-d3-d3-d1"
+              },
+              {
+                "at": "2026-11-16T07:30:00+00:00",
+                "is_owner": true,
+                "reason_label": "단체방 꺼짐",
+                "room_label": "qz-ignored-b-room-d3-d3-d1",
+                "sender_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d3-d1",
+                "sender_label": "(이름 없음)"
+              }
+            ],
+            "is_android": false,
+            "is_app": false,
+            "is_bridge": true,
+            "is_device": false,
+            "is_notify_target": false,
+            "owner_id": "qz-bridge-owner_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+            "owner_missing_text": null,
+            "platform": "qz-bridge-platform_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+            "role_label": "메신저 브리지",
             "scope_labels": [
-              "권한 모드 바꾸기(/권한)"
+              "단체방에서 부르기"
             ]
           }
         },
@@ -1718,198 +3057,176 @@
       [
         {
           "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-b-d2",
-          "last_seen_at": null,
-          "name": "qz-client-b-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1",
           "push_at": null,
           "push_platform": null,
           "revoked_at": null,
           "role": "device",
-          "scopes": [],
+          "scopes": [
+            "android_control"
+          ],
           "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1",
+            "has_android_control": true,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
-            "role_label": "기기",
-            "scope_labels": []
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
           }
         },
-        false,
+        true,
         {
           "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-b-d1-d2",
-          "last_seen_at": null,
-          "name": "qz-client-b-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d2",
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d1-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d1",
           "push_at": null,
           "push_platform": null,
           "revoked_at": null,
           "role": "device",
-          "scopes": [],
+          "scopes": [
+            "android_control"
+          ],
           "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d1-d1",
+            "has_android_control": true,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
-            "role_label": "기기",
-            "scope_labels": []
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
           }
         },
-        false,
+        true,
         {
           "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-b-d2-d2",
-          "last_seen_at": null,
-          "name": "qz-client-b-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d2",
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d2-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d1",
           "push_at": null,
           "push_platform": null,
           "revoked_at": null,
           "role": "device",
-          "scopes": [],
+          "scopes": [
+            "android_control"
+          ],
           "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d2-d1",
+            "has_android_control": true,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
-            "role_label": "기기",
-            "scope_labels": []
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
           }
         },
-        false,
+        true,
         {
           "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-b-d3-d2",
-          "last_seen_at": null,
-          "name": "qz-client-b-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d2",
+          "created_at": "2026-11-15T04:30:00Z",
+          "id": "qz-client-e-d3-d1",
+          "last_seen_at": "2026-11-16T09:30:00Z",
+          "name": "qz-client-e-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d1",
           "push_at": null,
           "push_platform": null,
           "revoked_at": null,
           "role": "device",
-          "scopes": [],
+          "scopes": [
+            "android_control"
+          ],
           "ui": {
+            "android_abilities_text": "할 수 있는 명령 7개: info, screen, ui, tap, type, key, launch",
+            "android_control_text": "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다.",
+            "android_seen_at": "2026-11-16T09:30:00+00:00",
+            "android_text": "qz-android-model · 안드로이드 SDK 34 · 화면 1080×2400 · 에이전트 qz-android-agent_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-d3-d1",
+            "has_android_control": true,
             "has_app_tools": false,
             "has_browser_handover": false,
+            "has_group_calls": false,
             "has_owner_files": false,
             "has_push_token": false,
             "has_security_mode": false,
+            "hello_text": null,
+            "identity_warning": null,
+            "ignored": [],
+            "is_android": true,
             "is_app": false,
+            "is_bridge": false,
+            "is_device": true,
             "is_notify_target": false,
-            "role_label": "기기",
-            "scope_labels": []
+            "owner_id": null,
+            "owner_missing_text": null,
+            "platform": null,
+            "role_label": "안드로이드 기기",
+            "scope_labels": [
+              "Lucia가 이 안드로이드 기기 조작"
+            ]
           }
         },
-        false
-      ],
-      [
-        {
-          "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-c-d2",
-          "last_seen_at": "2026-11-15T14:30:00Z",
-          "name": "qz-client-c-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2",
-          "push_at": null,
-          "push_platform": null,
-          "revoked_at": "2026-11-16T00:30:00Z",
-          "role": "app",
-          "scopes": [],
-          "ui": {
-            "has_app_tools": false,
-            "has_browser_handover": false,
-            "has_owner_files": false,
-            "has_push_token": false,
-            "has_security_mode": false,
-            "is_app": true,
-            "is_notify_target": false,
-            "role_label": "앱",
-            "scope_labels": []
-          }
-        },
-        false,
-        {
-          "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-c-d1-d2",
-          "last_seen_at": "2026-11-15T14:30:00Z",
-          "name": "qz-client-c-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d1-d2",
-          "push_at": null,
-          "push_platform": null,
-          "revoked_at": "2026-11-16T00:30:00Z",
-          "role": "app",
-          "scopes": [],
-          "ui": {
-            "has_app_tools": false,
-            "has_browser_handover": false,
-            "has_owner_files": false,
-            "has_push_token": false,
-            "has_security_mode": false,
-            "is_app": true,
-            "is_notify_target": false,
-            "role_label": "앱",
-            "scope_labels": []
-          }
-        },
-        false,
-        {
-          "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-c-d2-d2",
-          "last_seen_at": "2026-11-15T14:30:00Z",
-          "name": "qz-client-c-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d2-d2",
-          "push_at": null,
-          "push_platform": null,
-          "revoked_at": "2026-11-16T00:30:00Z",
-          "role": "app",
-          "scopes": [],
-          "ui": {
-            "has_app_tools": false,
-            "has_browser_handover": false,
-            "has_owner_files": false,
-            "has_push_token": false,
-            "has_security_mode": false,
-            "is_app": true,
-            "is_notify_target": false,
-            "role_label": "앱",
-            "scope_labels": []
-          }
-        },
-        false,
-        {
-          "acked_seq": 0,
-          "created_at": "2026-11-14T18:30:00Z",
-          "id": "qz-client-c-d3-d2",
-          "last_seen_at": "2026-11-15T14:30:00Z",
-          "name": "qz-client-c-name 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.-d3-d2",
-          "push_at": null,
-          "push_platform": null,
-          "revoked_at": "2026-11-16T00:30:00Z",
-          "role": "app",
-          "scopes": [],
-          "ui": {
-            "has_app_tools": false,
-            "has_browser_handover": false,
-            "has_owner_files": false,
-            "has_push_token": false,
-            "has_security_mode": false,
-            "is_app": true,
-            "is_notify_target": false,
-            "role_label": "앱",
-            "scope_labels": []
-          }
-        },
-        false
+        true
       ]
     ],
     "code_mode": {

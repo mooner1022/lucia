@@ -912,6 +912,39 @@ fn last_run(store: &Store, action: &str) -> Option<crate::worker::LastRun> {
 }
 
 /// 화면에 쓸 데이터를 모은다.
+/// 브리지의 능력·받지 않은 보낸 사람과 안드로이드 기기의 능력을 모은다(취소한 것은 뺀다). 능력은 클라이언트의 역할을
+/// 먼저 보고 읽는다: 브리지와 기기가 같은 설정 키를 쓰고, 안드로이드의 글은 `kind`로 가려진다. `ignored`는 게이트웨이에서
+/// 저장소 잠금 없이 미리 모은 브리지별 목록이다.
+fn client_views(
+    store: &Store,
+    clients: &[(lucia_store::Client, bool)],
+    mut ignored: std::collections::HashMap<String, Vec<crate::gateway::IgnoredSender>>,
+) -> (Vec<snapshot::BridgeView>, Vec<snapshot::AndroidView>) {
+    use crate::gateway::Role;
+    let mut bridges = Vec::new();
+    let mut androids = Vec::new();
+    for (c, _) in clients.iter().filter(|(c, _)| c.revoked_at.is_none()) {
+        match Role::parse(&c.role) {
+            Some(Role::Bridge) => bridges.push(snapshot::BridgeView {
+                client_id: c.id.clone(),
+                hello: crate::gateway::stored_hello(store, &c.id),
+                ignored: ignored.remove(&c.id).unwrap_or_default(),
+            }),
+            Some(Role::Device) => {
+                if let Some((hello, seen_at)) = crate::gateway::stored_android(store, &c.id) {
+                    androids.push(snapshot::AndroidView {
+                        client_id: c.id.clone(),
+                        hello,
+                        seen_at,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    (bridges, androids)
+}
+
 async fn gather(state: &Arc<AdminState>) -> Snapshot {
     use crate::worker::actions;
     let tz = state.config.tz().unwrap_or(chrono_tz::Asia::Seoul);
@@ -953,6 +986,28 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
     } else {
         None
     };
+    // 접속 API 클라이언트와 지금 연결 여부, 브리지가 받지 않은 보낸 사람. 게이트웨이의 잠금(`Gateway::online`은 연결 표를
+    // 잠그는데, 브리지에 보내는 쪽은 그 잠금을 쥔 채 저장소를 잠근다)이라 저장소를 길게 잠그기 전에 모은다: 저장소를 쥔
+    // 채 부르면 서로 기다려 교착된다. 목록은 짧게 잠가 읽는다.
+    let gateway = state.gateway.get();
+    let clients: Vec<(lucia_store::Client, bool)> = state
+        .store()
+        .clients()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| {
+            let online = c.revoked_at.is_none() && gateway.is_some_and(|g| g.online(&c.id));
+            (c, online)
+        })
+        .collect();
+    let ignored: std::collections::HashMap<String, Vec<crate::gateway::IgnoredSender>> = clients
+        .iter()
+        .filter(|(c, _)| c.revoked_at.is_none() && c.role == crate::gateway::Role::Bridge.as_str())
+        .map(|(c, _)| {
+            let list = gateway.map(|g| g.bridge_ignored(&c.id)).unwrap_or_default();
+            (c.id.clone(), list)
+        })
+        .collect();
     let store = state.store();
     let local_midnight = now
         .with_timezone(&tz)
@@ -962,6 +1017,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or(now - chrono::Duration::hours(24));
     let setting = |key: &str| store.setting(key).ok().flatten();
+    let (bridges, androids) = client_views(&store, &clients, ignored);
     Snapshot {
         browser,
         now,
@@ -974,7 +1030,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             owner: setting(lucia_store::keys::OWNER_DISCORD_USER_ID),
             notify: setting(lucia_store::keys::NOTIFY_CONVERSATION),
             guild_calls: crate::discord_ctl::guild_calls_on(&store),
-            prefix: setting(lucia_store::keys::DISCORD_PREFIX),
+            prefix: crate::messenger::prefix(&store),
             content_refused: state.discord.content_refused(),
             servers,
         },
@@ -1088,16 +1144,9 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             .ok()
             .flatten()
             .unwrap_or_default(),
-        clients: store
-            .clients()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| {
-                let online =
-                    c.revoked_at.is_none() && state.gateway.get().is_some_and(|g| g.online(&c.id));
-                (c, online)
-            })
-            .collect(),
+        clients,
+        bridges,
+        androids,
         gateway_binds: state.config.gateway.bind.clone(),
         access: crate::admin::snapshot::AccessView {
             admin_url: state.config.public.admin_url.clone(),
@@ -2861,7 +2910,7 @@ async fn discord_guild_calls(
     };
     let on = f.calls.is_some();
     let prefix = f.prefix.trim();
-    if !prefix.is_empty() && !lucia_channel::discord::valid_prefix(prefix) {
+    if !prefix.is_empty() && !lucia_channel::address::valid_prefix(prefix) {
         flash(
             &state,
             &id,
@@ -2879,12 +2928,14 @@ async fn discord_guild_calls(
         } else {
             store.delete_setting(lucia_store::keys::DISCORD_GUILD_CALLS)
         };
+        // 머리말은 모든 메신저 공통 키에 쓴다(결정 0072). 예전 키는 읽기만 하던 것이라 저장하면 지운다.
         let r2 = if prefix.is_empty() {
-            store.delete_setting(lucia_store::keys::DISCORD_PREFIX)
+            store.delete_setting(lucia_store::keys::MESSENGER_PREFIX)
         } else {
-            store.set_setting(lucia_store::keys::DISCORD_PREFIX, prefix, now)
+            store.set_setting(lucia_store::keys::MESSENGER_PREFIX, prefix, now)
         };
-        r1.and(r2).map_err(|e| e.to_string())
+        let r3 = store.delete_setting(lucia_store::keys::DISCORD_PREFIX);
+        r1.and(r2).and(r3).map_err(|e| e.to_string())
     };
     let (tone, text) = match saved {
         Err(e) => (Tone::Bad, format!("저장하지 않았습니다: {e}")),
@@ -3296,6 +3347,16 @@ struct ApiClientForm {
     csrf: String,
     #[serde(default)]
     name: String,
+    /// 발급할 토큰의 종류(결정 0072·0073): 비우면 앱, `bridge`(메신저 브리지), `android`(안드로이드 기기), `device`(이벤트만).
+    /// 범위 화면은 보내지 않는다(그 클라이언트의 역할로 정한다).
+    #[serde(default)]
+    role: String,
+    /// 브리지의 플랫폼 이름(대화 ID의 앞머리). 브리지가 아니면 무시한다.
+    #[serde(default)]
+    platform: String,
+    /// 브리지의 주인 ID(그 메신저에서 소유자를 가리키는 보낸 사람 ID). 비우면 나중에 채운다. 브리지가 아니면 무시한다.
+    #[serde(default)]
+    owner: String,
     /// 범위 체크 상자(결정 0043): 있으면 켠다.
     #[serde(default)]
     scope_security_mode: Option<String>,
@@ -3308,40 +3369,75 @@ struct ApiClientForm {
     /// 다른 대화(Discord DM, 다른 앱)의 파일을 이 앱에서 받는다(결정 0066).
     #[serde(default)]
     scope_owner_files: Option<String>,
+    /// 브리지가 단체방에서 부르면 받는다(결정 0072). 발급 폼은 `group_calls`, 범위 폼은 `scope_group_calls`로 보낸다.
+    #[serde(default, alias = "group_calls")]
+    scope_group_calls: Option<String>,
+    /// Lucia가 이 안드로이드 기기를 조작한다(결정 0073).
+    #[serde(default)]
+    scope_android_control: Option<String>,
 }
 
-fn form_scopes(f: &ApiClientForm) -> Vec<String> {
-    let mut out = Vec::new();
-    if f.scope_security_mode.is_some() {
-        out.push(crate::gateway::scopes::SECURITY_MODE.to_owned());
-    }
-    if f.scope_app_tools.is_some() {
-        out.push(crate::gateway::scopes::APP_TOOLS.to_owned());
-    }
-    if f.scope_browser_handover.is_some() {
-        out.push(crate::gateway::scopes::BROWSER_HANDOVER.to_owned());
-    }
-    if f.scope_owner_files.is_some() {
-        out.push(crate::gateway::scopes::OWNER_FILES.to_owned());
-    }
-    out
+/// 폼의 범위 상자 가운데 이 역할에 줄 수 있는 것(`scopes::for_role`)만 고른다. 다른 역할의 상자는 조용히 버린다:
+/// 브리지에 앱의 범위를, 앱에 `android_control`을 줄 수 없다.
+fn form_scopes(f: &ApiClientForm, role: crate::gateway::Role) -> Vec<String> {
+    use crate::gateway::scopes;
+    let checked = |name: &str| match name {
+        scopes::SECURITY_MODE => f.scope_security_mode.is_some(),
+        scopes::APP_TOOLS => f.scope_app_tools.is_some(),
+        scopes::BROWSER_HANDOVER => f.scope_browser_handover.is_some(),
+        scopes::OWNER_FILES => f.scope_owner_files.is_some(),
+        scopes::GROUP_CALLS => f.scope_group_calls.is_some(),
+        scopes::ANDROID_CONTROL => f.scope_android_control.is_some(),
+        _ => false,
+    };
+    scopes::for_role(role)
+        .iter()
+        .map(|(name, _)| *name)
+        .filter(|name| checked(name))
+        .map(str::to_owned)
+        .collect()
 }
 
-/// 앱 토큰 발급. 토큰은 이 응답의 안내에 한 번만 보이고, 저장소에는 해시만 남는다.
+/// 발급 폼의 종류: 역할과, 안드로이드 기기면 처음부터 줄 범위(결정 0073: 기기 역할 + `android_control`).
+fn issue_kind(role: &str) -> Option<(crate::gateway::Role, bool)> {
+    use crate::gateway::Role;
+    match role.trim() {
+        "" | "app" => Some((Role::App, false)),
+        "bridge" => Some((Role::Bridge, false)),
+        "device" => Some((Role::Device, false)),
+        "android" => Some((Role::Device, true)),
+        _ => None,
+    }
+}
+
+/// 토큰 발급. 토큰은 이 응답의 안내에 한 번만 보이고, 저장소에는 해시만 남는다.
+/// 앱(기본), 메신저 브리지(결정 0072), 안드로이드 기기와 이벤트만 보내는 기기(결정 0073)를 발급한다. 종류에 맞지 않는
+/// 칸(앱의 범위, 브리지의 플랫폼·주인 ID)은 무시한다.
 async fn client_new(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
     Form(f): Form<ApiClientForm>,
 ) -> Response {
+    use crate::gateway::{Role, scopes};
     let id = match authorize(&state, &headers, &f.csrf) {
         Ok(id) => id,
         Err(r) => return r.into_response(),
     };
     let name = f.name.trim();
-    let result = (|| -> Result<String, String> {
+    let result = (|| -> Result<(String, &'static str), String> {
         if name.is_empty() || name.chars().count() > 40 || name.chars().any(char::is_control) {
             return Err("이름은 1~40자 한 줄입니다.".into());
         }
+        let (role, android) = issue_kind(&f.role)
+            .ok_or("토큰의 종류는 앱, 메신저 브리지, 안드로이드 기기, 기기 가운데 하나입니다.")?;
+        // 브리지는 만들기 전에 플랫폼 이름과 주인 ID를 모두 검사한다(틀린 값 때문에 토큰이 안 보이는 브리지가 남지 않게).
+        let platform = f.platform.trim();
+        let owner = if role == Role::Bridge {
+            lucia_store::check_bridge_platform(platform)?;
+            lucia_store::check_owner_sender(&f.owner)?
+        } else {
+            None
+        };
         let store = state.store();
         let active = store
             .clients()
@@ -3357,31 +3453,62 @@ async fn client_new(
         }
         let token = crate::gateway::new_token();
         let client_id = crate::gateway::new_client_id();
+        let hash = crate::gateway::token_hash(&token);
+        let now = Utc::now();
+        match role {
+            Role::Bridge => store
+                .create_bridge_client(&client_id, name, platform, &hash, now)
+                .map_err(|e| e.to_string())?,
+            _ => store
+                .create_client(&client_id, name, role.as_str(), &hash, now)
+                .map_err(|e| e.to_string())?,
+        }
+        let granted = match role {
+            Role::Device if android => vec![scopes::ANDROID_CONTROL.to_owned()],
+            Role::Device => Vec::new(),
+            _ => form_scopes(&f, role),
+        };
+        if role == Role::Bridge {
+            store
+                .set_client_owner_sender(&client_id, owner)
+                .map_err(|e| e.to_string())?;
+        }
         store
-            .create_client(
-                &client_id,
-                name,
-                crate::gateway::Role::App.as_str(),
-                &crate::gateway::token_hash(&token),
-                Utc::now(),
+            .set_client_scopes(&client_id, &granted)
+            .map_err(|e| e.to_string())?;
+        let (kind, spec) = match (role, android) {
+            (Role::Bridge, _) => ("브리지", "docs/bridge-api.md"),
+            (Role::Device, true) => ("안드로이드 기기", "docs/android-device-api.md"),
+            (Role::Device, false) => ("기기", "docs/app-api.md"),
+            (Role::App, _) => ("앱", ""),
+        };
+        let detail = if role == Role::Bridge {
+            format!(
+                "플랫폼 {platform}, 주인 ID {}, ",
+                owner.unwrap_or("비어 있음")
             )
-            .map_err(|e| e.to_string())?;
-        let scopes = form_scopes(&f);
-        store
-            .set_client_scopes(&client_id, &scopes)
-            .map_err(|e| e.to_string())?;
+        } else {
+            String::new()
+        };
         let _ = store.add_activity(
             "client_admin",
-            &format!("앱 토큰 발급: {name} ({client_id}, 범위 {scopes:?})"),
+            &format!("{kind} 토큰 발급: {name} ({client_id}, {detail}범위 {granted:?})"),
             None,
-            Utc::now(),
+            now,
         );
-        Ok(token)
+        Ok((token, spec))
     })();
     let (tone, text) = match result {
-        Ok(token) => (
+        Ok((token, "")) => (
             Tone::Ok,
             format!("{name}의 토큰입니다. 지금 한 번만 보이니 앱에 넣어 두세요: {token}"),
+        ),
+        // 토큰 다음에 사양을 적는다(앞의 "lucia_"로 토큰을 찾는 곳이 있다).
+        Ok((token, spec)) => (
+            Tone::Ok,
+            format!(
+                "{name}의 토큰입니다. 지금 한 번만 보이니 프로그램에 넣어 두세요: {token} 만드는 법은 {spec}에 있습니다."
+            ),
         ),
         Err(e) => (Tone::Bad, e),
     };
@@ -3421,7 +3548,10 @@ async fn client_revoke(
     Redirect::to(Page::Connections.path()).into_response()
 }
 
-/// 클라이언트 범위 바꾸기(결정 0043). 바꾼 범위는 다음 프레임부터 듣는다.
+/// 클라이언트 범위 바꾸기(결정 0043). 바꾼 범위는 다음 프레임부터 듣는다. 역할마다 줄 수 있는 범위가 달라(앱: 앱의 범위,
+/// 브리지: 단체방에서 부르기, 기기: 안드로이드 조작) 그 역할의 범위만 받는다.
+/// 안드로이드 조작은 기기가 연결할 때(`hello`) 한 번 보므로, 연결된 기기에서 그 범위를 빼면 연결을 끊는다(다시 연결하면
+/// 범위가 없어 이벤트만 받는다).
 async fn client_scopes(
     State(state): State<Arc<AdminState>>,
     headers: HeaderMap,
@@ -3432,26 +3562,93 @@ async fn client_scopes(
         Ok(id) => id,
         Err(r) => return r.into_response(),
     };
-    let scopes = form_scopes(&f);
-    let result = (|| -> Result<(), String> {
+    let result = (|| -> Result<bool, String> {
         let store = state.store();
-        store
+        let client = store
             .active_client(&cid)
             .map_err(|e| e.to_string())?
             .ok_or("없거나 취소한 클라이언트입니다.")?;
+        let role = crate::gateway::Role::parse(&client.role)
+            .ok_or("역할을 알 수 없는 클라이언트입니다.")?;
+        let scopes = form_scopes(&f, role);
         store
             .set_client_scopes(&cid, &scopes)
             .map_err(|e| e.to_string())?;
         let _ = store.add_activity(
             "client_admin",
-            &format!("앱 토큰 범위: {cid} → {scopes:?}"),
+            &format!("{} 토큰 범위: {cid} → {scopes:?}", role.label()),
             None,
             Utc::now(),
         );
-        Ok(())
+        let control = crate::gateway::scopes::ANDROID_CONTROL;
+        Ok(client.scopes.iter().any(|s| s == control) && !scopes.iter().any(|s| s == control))
     })();
     let (tone, text) = match result {
-        Ok(()) => (Tone::Ok, "범위를 바꿨습니다.".to_owned()),
+        Ok(false) => (Tone::Ok, "범위를 바꿨습니다.".to_owned()),
+        Ok(true) => {
+            // 저장소 잠금을 놓은 뒤에 끊는다.
+            if let Some(g) = state.gateway.get() {
+                g.disconnect(&cid);
+            }
+            (
+                Tone::Ok,
+                "범위를 바꿨습니다. 안드로이드 조작을 껐으니 연결도 끊었습니다. 다시 연결하면 이벤트만 보냅니다."
+                    .to_owned(),
+            )
+        }
+        Err(e) => (Tone::Bad, e),
+    };
+    flash(&state, &id, tone, text);
+    Redirect::to(Page::Connections.path()).into_response()
+}
+
+#[derive(Deserialize)]
+struct ClientOwnerForm {
+    csrf: String,
+    /// 비우면 주인 ID를 지운다(브리지가 보낸 말을 하나도 받지 않는다).
+    #[serde(default)]
+    owner: String,
+}
+
+/// 브리지의 주인 ID 정하기·지우기(결정 0072). "최근에 받지 않은 보낸 사람"의 "주인으로 정하기"도 같은 길이다.
+/// 메신저 브리지에만 있는 값이라 다른 역할과 취소한 클라이언트는 받지 않는다.
+async fn client_owner(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Path(cid): Path<String>,
+    Form(f): Form<ClientOwnerForm>,
+) -> Response {
+    let id = match authorize(&state, &headers, &f.csrf) {
+        Ok(id) => id,
+        Err(r) => return r.into_response(),
+    };
+    let result = (|| -> Result<String, String> {
+        let store = state.store();
+        let client = store
+            .active_client(&cid)
+            .map_err(|e| e.to_string())?
+            .ok_or("없거나 취소한 클라이언트입니다.")?;
+        if client.role != crate::gateway::Role::Bridge.as_str() {
+            return Err("주인 ID는 메신저 브리지에만 있습니다.".into());
+        }
+        let owner = lucia_store::check_owner_sender(&f.owner)?;
+        store
+            .set_client_owner_sender(&cid, owner)
+            .map_err(|e| e.to_string())?;
+        let _ = store.add_activity(
+            "client_admin",
+            &format!("브리지 주인 ID: {cid} → {}", owner.unwrap_or("비움")),
+            None,
+            Utc::now(),
+        );
+        Ok(match owner {
+            Some(_) => "주인 ID를 정했습니다. 그 보낸 사람의 말부터 받습니다.".to_owned(),
+            None => "주인 ID를 비웠습니다. 다시 정할 때까지 브리지가 보낸 말을 받지 않습니다."
+                .to_owned(),
+        })
+    })();
+    let (tone, text) = match result {
+        Ok(text) => (Tone::Ok, text),
         Err(e) => (Tone::Bad, e),
     };
     flash(&state, &id, tone, text);
@@ -5498,6 +5695,7 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/clients/new", post(client_new))
         .route("/clients/{cid}/revoke", post(client_revoke))
         .route("/clients/{cid}/scopes", post(client_scopes))
+        .route("/clients/{cid}/owner", post(client_owner))
         .route("/app/notify", post(app_notify))
         .route("/app/push-preview", post(app_push_preview))
         .route("/app/fcm", post(app_fcm))

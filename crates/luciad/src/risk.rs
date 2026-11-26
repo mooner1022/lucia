@@ -147,6 +147,26 @@ pub fn assess_browser(store: &lucia_store::Store, host: &str, typed: Option<&str
     out
 }
 
+/// 안드로이드 기기 동작 요청의 위험 줄(결정 0073): 처음 승인하는 기기, 넣는 글의 개인정보.
+pub fn assess_android(
+    store: &lucia_store::Store,
+    device: &str,
+    typed: Option<&str>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let known = !device.is_empty()
+        && seen(store, crate::approvals::KIND_ANDROID_ACTION, |p| {
+            p["device"].as_str() == Some(device)
+        });
+    if !known {
+        out.push("처음 승인하는 기기".to_owned());
+    }
+    if let Some(t) = typed {
+        out.extend(patterns(t).into_iter().map(str::to_owned));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

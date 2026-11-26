@@ -105,7 +105,8 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 
 ### 3.1 토큰
 
-- 관리 페이지 → 연결 → "앱·기기 연결"에서 이름을 붙여 발급한다. 역할은 `app`이다.
+- 관리 페이지 → 연결 → "앱·기기 연결"에서 이름을 붙여 발급한다. 이 문서의 앱 토큰은 역할이 `app`이다.
+  - 같은 화면에서 다른 역할도 발급한다(결정 0072·0073): 메신저 브리지(`bridge`, `docs/bridge-api.md`), 안드로이드 기기(`device` + 범위 `android_control`, `docs/android-device-api.md`). 그 역할은 앱의 기능을 쓰지 못하고, 앱은 그 역할의 프레임을 보내지 않는다.
 - 형식: `lucia_` 다음에 소문자 16진수 64자. 약 244비트이고 길이는 70자다.
 - **발급 직후 한 번만 보인다.** 서버에는 SHA-256 해시만 남는다. 앱은 기기의 안전한 저장소(Android Keystore 기반 암호화 저장소, iOS Keychain)에 둔다.
 - 사용자가 관리 페이지에서 취소할 수 있다. 취소되면:
@@ -121,7 +122,7 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 | WebSocket | 연결 후 첫 프레임 `hello{token}`(10초 안). 업그레이드 요청의 머리는 보지 않는다. |
 | HTTP | `Authorization: Bearer <토큰>`. `Bearer `(대문자 B, 띄어쓰기 하나)로 시작해야 한다. |
 
-`/v1/health` 말고 모든 HTTP 요청에 인증이 필요하다. 기기 역할 토큰은 HTTP API를 쓸 수 없다(`403 forbidden`).
+`/v1/health` 말고 모든 HTTP 요청에 인증이 필요하다. 앱이 아닌 역할의 토큰은 그 역할에 정한 것만 쓴다(그 밖은 `403 forbidden`): 기기는 `android_control` 범위가 있을 때 화면 그림 올리기(`POST /v1/files?keep=short`)만, 메신저 브리지는 자기 방의 파일 올리기·받기만.
 
 ### 3.3 인증 실패 막기
 
@@ -1071,7 +1072,7 @@ Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준�
 | 상태 | code | 경우 |
 |---|---|---|
 | 400 | `forbidden` | 출처를 알 수 없다(2.2) |
-| 403 | `forbidden` | 받지 않는 출처, 또는 기기 역할 토큰 |
+| 403 | `forbidden` | 받지 않는 출처, 또는 그 역할이 쓸 수 없는 API(앱이 아닌 토큰, 3.2) |
 | 401 | `unauthorized` | 토큰이 없거나 틀렸거나 취소됐다 |
 | 429 | `too_many_attempts` | 그 주소가 막혀 있다(3.3) |
 
@@ -1731,7 +1732,9 @@ Content-Type: application/json
 | `bad_ref` | 앱 카드가 아닌 `press`(`app:`으로 시작하지 않는 `ref`. 어느 앱의 카드든 누를 수 있다, 결정 0067), 기다리는 부탁이 아닌 `result`(시간이 지나 데몬이 버린 부탁의 늦은 답 포함) | 유지 |
 | `too_many_events` | 이벤트 한 시간 상한 | 유지 |
 | `unsupported` | 이벤트 입구가 없는 데몬 | 유지 |
-| `forbidden` | (기기 연결) 이벤트가 아닌 프레임 | 유지 |
+| `forbidden` | (기기·브리지 연결) 그 역할이 보내지 않는 프레임 | 유지 |
+| `rate_limited` | (브리지) 받은 말 한 시간 상한(`docs/bridge-api.md` 5장) | 유지 |
+| `replaced` | (브리지·안드로이드 기기) 같은 토큰으로 새 연결이 붙었다 | 끊음 |
 | `closed` | 데몬이 멈추는 중 | 곧 끊김 |
 
 ### 15.2 메서드 `result.error.code`
@@ -1760,7 +1763,7 @@ Content-Type: application/json
 | 400 | `bad_params` | 기록·푸시·올리기 매개변수가 틀렸다(`history`의 `scope`·`shape`, `files`의 `keep`). `shape`가 정수가 아니면 프레임워크의 `400`이고 본문 형식이 다르다. |
 | 400 | `bad_file` | 올린 파일이 비었거나 너무 크다 |
 | 401 | `unauthorized` | 토큰 문제 |
-| 403 | `forbidden` | 받지 않는 출처, 기기 토큰, `browser_handover` 범위가 없는 토큰(8.9) |
+| 403 | `forbidden` | 받지 않는 출처, 그 역할이 쓸 수 없는 API(앱이 아닌 토큰, 3.2), `browser_handover` 범위가 없는 토큰(8.9) |
 | 404 | `not_found` | 없는 파일, 이 토큰이 받을 수 없는 파일(`owner_files` 범위가 없는 Discord DM의 파일, 다른 앱이 짧게 둔 파일), 시각이 지난 짧게 둔 파일, 없는 넘겨받기 탭(8.9) |
 | 404 | `unavailable` | 브라우저가 꺼진 데몬(8.9) |
 | 409 | `not_active` | 넘겨받은 상태가 아니다(8.9) |
@@ -1779,7 +1782,9 @@ Content-Type: application/json
 
 ## 16. 기기 역할(`device`)
 
-센서·가젯처럼 사람이 아닌 기기용이다. 관리 페이지 화면에서는 아직 발급하지 않는다.
+센서·가젯처럼 사람이 아닌 기기용이다. 관리 페이지 화면에서 역할 "기기"나 "안드로이드 기기"로 발급한다.
+
+- 토큰에 범위 `android_control`이 있는 기기는 `hello.android`를 보내 Lucia의 조작 명령(`command`)을 받고 답(`command_result`)하며, 화면 그림을 HTTP로 올린다. 그 부분은 `docs/android-device-api.md`(결정 0073)에 있다. 아래는 모든 기기에 공통인 것이다.
 
 - 연결과 `hello`는 앱과 같다. `welcome`은 짧다.
 
@@ -1788,8 +1793,9 @@ Content-Type: application/json
  "capabilities": {"events": true, "max_event_chars": 1000}}
 ```
 
-- 받는 프레임은 `event`(5.6과 같은 규칙, 연결마다 한 시간 60개), `activity`(5.6, 결정 0071: PC 활동 데몬·매크로패드가 보낸다, 답 `{"type":"activity_ok"}`), `ping`뿐이다. 그 밖의 프레임은 `forbidden`이다. `welcome.capabilities.activity`가 있을 때만 `activity`를 보낸다.
-- 번호 붙는 프레임, 카드, 메서드, HTTP API는 없다.
+- 받는 프레임은 `event`(5.6과 같은 규칙, 연결마다 한 시간 60개), `activity`(5.6, 결정 0071: PC 활동 데몬·매크로패드가 보낸다, 답 `{"type":"activity_ok"}`), `ping`, 그리고 `android_control` 기기의 `command_result`뿐이다. 그 밖의 프레임은 `forbidden`이다. `welcome.capabilities.activity`가 있을 때만 `activity`를 보낸다.
+- 번호 붙는 프레임, 카드, 메서드는 없다. HTTP는 `android_control` 기기의 화면 그림 올리기뿐이다.
+- 기기는 사람이 아니다. 말을 보내거나 카드를 누를 수 없다.
 - 이벤트 입구가 없는 데몬은 기기 연결을 `unsupported_role`로 거절한다.
 
 ---

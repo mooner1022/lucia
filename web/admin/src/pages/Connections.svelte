@@ -14,6 +14,7 @@
     Confirm,
     Disclosure,
     Empty,
+    FieldSet,
     Item,
     Items,
     KV,
@@ -302,8 +303,8 @@
         <ActionForm action="/discord/guild-calls">
           <CheckField name="calls" label="다른 서버에서 부르기" checked={d.guild_calls} />
           <TextField
-            label="머리말"
-            help="머리말과 대화 기록 읽기는 개발자 포털에서 Message Content Intent를 켜야 합니다. 멘션은 없이도 됩니다."
+            label="머리말(모든 메신저 공통)"
+            help="머리말과 대화 기록 읽기는 개발자 포털에서 Message Content Intent를 켜야 합니다. 멘션은 없이도 됩니다. 카카오톡 같은 다른 메신저의 단체방에서도 같은 머리말로 부릅니다."
             name="prefix"
             maxlength={20}
             placeholder="예: !루시아 (비우면 멘션·답장으로만)"
@@ -373,40 +374,98 @@
               {#snippet clientScopes()}
                 <Disclosure kind="more" summary="범위">
                   <ActionForm action={`/clients/${c.id}/scopes`}>
-                    <CheckField
-                      name="scope_security_mode"
-                      label="권한 모드 바꾸기(/권한) 허용"
-                      help="토큰이 새면 해제 모드로 바꿀 수 있습니다. 바꾸면 알림이 갑니다."
-                      checked={c.ui.has_security_mode}
-                    />
-                    <CheckField
-                      name="scope_app_tools"
-                      label="Lucia가 이 앱의 기능 부르기 허용"
-                      help="앱이 내준 기능(휴대폰 위치, 알림 읽기 등)을 Lucia가 필요할 때 부릅니다. 무엇을 내줄지는 앱이 정합니다."
-                      checked={c.ui.has_app_tools}
-                    />
-                    <CheckField
-                      name="scope_browser_handover"
-                      label="브라우저 화면 넘겨받기 허용"
-                      help="사이트가 사람 확인(캡차 등)을 띄울 때 이 앱에서 그 화면을 보고 풉니다. 토큰이 새면 로그인된 브라우저를 보고 조작할 수 있습니다."
-                      checked={c.ui.has_browser_handover}
-                    />
-                    <CheckField
-                      name="scope_owner_files"
-                      label="Discord DM의 파일 받기 허용"
-                      help="Discord DM에서 오간 파일도 이 앱에서 받습니다(다른 앱 대화의 파일은 늘 받습니다). 토큰이 새면 그 파일을 모두 내려받을 수 있습니다."
-                      checked={c.ui.has_owner_files}
-                    />
+                    {#if c.ui.is_app}
+                      <CheckField
+                        name="scope_security_mode"
+                        label="권한 모드 바꾸기(/권한) 허용"
+                        help="토큰이 새면 해제 모드로 바꿀 수 있습니다. 바꾸면 알림이 갑니다."
+                        checked={c.ui.has_security_mode}
+                      />
+                      <CheckField
+                        name="scope_app_tools"
+                        label="Lucia가 이 앱의 기능 부르기 허용"
+                        help="앱이 내준 기능(휴대폰 위치, 알림 읽기 등)을 Lucia가 필요할 때 부릅니다. 무엇을 내줄지는 앱이 정합니다."
+                        checked={c.ui.has_app_tools}
+                      />
+                      <CheckField
+                        name="scope_browser_handover"
+                        label="브라우저 화면 넘겨받기 허용"
+                        help="사이트가 사람 확인(캡차 등)을 띄울 때 이 앱에서 그 화면을 보고 풉니다. 토큰이 새면 로그인된 브라우저를 보고 조작할 수 있습니다."
+                        checked={c.ui.has_browser_handover}
+                      />
+                      <CheckField
+                        name="scope_owner_files"
+                        label="Discord DM의 파일 받기 허용"
+                        help="Discord DM에서 오간 파일도 이 앱에서 받습니다(다른 앱 대화의 파일은 늘 받습니다). 토큰이 새면 그 파일을 모두 내려받을 수 있습니다."
+                        checked={c.ui.has_owner_files}
+                      />
+                    {:else if c.ui.is_bridge}
+                      <CheckField
+                        name="scope_group_calls"
+                        label="단체방에서 부르기 허용"
+                        help="여러 사람이 있는 방에서 멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다. 그 방의 답은 모두에게 보입니다."
+                        checked={c.ui.has_group_calls}
+                      />
+                    {:else if c.ui.is_device}
+                      <CheckField
+                        name="scope_android_control"
+                        label="Lucia가 이 안드로이드 기기 조작 허용"
+                        help="기기가 알린 화면을 Lucia가 읽고 누르고 글을 넣습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다. 토큰이 새면 그 기기의 화면을 볼 수 있습니다."
+                        checked={c.ui.has_android_control}
+                      />
+                    {/if}
                     <Cluster><Button type="submit" size="sm">범위 저장</Button></Cluster>
                   </ActionForm>
                 </Disclosure>
+              {/snippet}
+              {#snippet clientExtra()}
+                {#if c.ui.is_bridge}
+                  {#if c.ui.identity_warning !== null}<Callout tone="warn">{c.ui.identity_warning}</Callout>{/if}
+                  <ActionForm action={`/clients/${c.id}/owner`}>
+                    <TextField
+                      label="주인 ID"
+                      help="그 메신저에서 소유자를 가리키는 보낸 사람 ID입니다(브리지가 알려 주는 값 그대로). 비우고 저장하면 브리지가 보낸 말을 하나도 받지 않습니다."
+                      name="owner"
+                      maxlength={200}
+                      placeholder="브리지가 알려 주는 보낸 사람 ID"
+                      value={c.ui.owner_id ?? ''}
+                    >
+                      {#snippet action()}<Button type="submit">저장</Button>{/snippet}
+                    </TextField>
+                  </ActionForm>
+                  {#if c.ui.ignored.length > 0}
+                    <h3>최근에 받지 않은 보낸 사람</h3>
+                    <Text size="sm" tone="muted" block>
+                      주인 ID를 아직 모르면 소유자가 이 브리지로 말을 보낸 뒤 여기서 골라 정하세요. 데몬을 다시 켜면 목록이 비워집니다.
+                    </Text>
+                    <Items>
+                      {#each c.ui.ignored as g (g.sender_id)}
+                        {#snippet ignoredEnd()}
+                          {#if !g.is_owner}
+                            <PostButton action={`/clients/${c.id}/owner`} fields={{ owner: g.sender_id }}>주인으로 정하기</PostButton>
+                          {/if}
+                        {/snippet}
+                        <Item title={g.sender_label} end={ignoredEnd}>
+                          <p>
+                            ID <code>{g.sender_id}</code>{' · 방 '}{g.room_label}{' · '}{g.reason_label}{' · '}<Time at={g.at} />
+                          </p>
+                        </Item>
+                      {/each}
+                    </Items>
+                  {:else if c.ui.owner_id === null}
+                    <Text size="sm" tone="muted" block>
+                      소유자가 이 브리지로 말을 보내면, 받지 않은 보낸 사람이 여기에 보입니다. 거기서 골라 주인 ID로 정할 수 있습니다.
+                    </Text>
+                  {/if}
+                {/if}
+                {@render clientScopes()}
               {/snippet}
               <Item
                 heading={clientHeading}
                 icon="link"
                 tone={online && !revoked ? 'ok' : 'muted'}
                 end={revoked ? undefined : clientEnd}
-                extra={!revoked && c.ui.is_app ? clientScopes : undefined}
+                extra={revoked ? undefined : clientExtra}
               >
                 <p>
                   {c.ui.role_label} · <code>{c.id}</code> · 발급 <Time at={c.created_at} />
@@ -422,6 +481,21 @@
                   <p>취소함 <Time at={c.revoked_at} /></p>
                 {:else if c.ui.is_app}
                   <p>범위: {#if c.scopes.length === 0}기본(대화·카드·기록·파일·푸시){:else}{c.ui.scope_labels.join(', ')}{/if}</p>
+                {:else}
+                  <p>범위: {#if c.scopes.length === 0}없음{:else}{c.ui.scope_labels.join(', ')}{/if}</p>
+                {/if}
+                {#if !revoked && c.ui.is_bridge}
+                  <p>
+                    플랫폼: <code>{c.ui.platform}</code>{' · '}{#if c.ui.owner_id !== null}주인 ID: <code>{c.ui.owner_id}</code>{:else}{c.ui.owner_missing_text}{/if}
+                  </p>
+                  <p>{c.ui.hello_text}</p>
+                {/if}
+                {#if !revoked && c.ui.is_android}
+                  <p>
+                    {c.ui.android_text}{#if c.ui.android_seen_at !== null}{' · 정보 받음 '}<Time at={c.ui.android_seen_at} />{/if}
+                  </p>
+                  {#if c.ui.android_abilities_text !== null}<p>{c.ui.android_abilities_text}</p>{/if}
+                  <p>{c.ui.android_control_text}</p>
                 {/if}
               </Item>
             {/each}
@@ -455,7 +529,45 @@
             help="기본은 꺼짐. Discord DM의 파일도 받습니다(다른 앱 대화의 파일은 늘 받습니다)."
           />
         </ActionForm>
-        <Text size="sm" tone="muted" block>외부 기기 토큰은 아직 이 화면에서 발급하지 않습니다(기기는 이벤트만 보냅니다).</Text>
+        <Disclosure kind="more" summary="메신저 브리지·기기 토큰 발급">
+          <ActionForm action="/clients/new">
+            <TextField
+              label="새 토큰 이름"
+              help="토큰은 발급 직후 한 번만 보입니다. 메신저 브리지의 이름은 Lucia가 받는 요청의 장소 안내에도 쓰입니다."
+              name="name"
+              maxlength={40}
+              required
+              placeholder="예: 카카오톡"
+            />
+            <FieldSet legend="종류" help="앱 토큰은 위에서 발급합니다.">
+              {#each consts.gateway.issue_roles as r, i (r.key)}
+                <CheckField type="radio" name="role" value={r.key} label={r.label} help={r.help} checked={i === 0} />
+              {/each}
+            </FieldSet>
+            <FieldSet legend="메신저 브리지일 때" help="다른 종류에서는 쓰지 않는 칸입니다.">
+              <TextField
+                label="플랫폼 이름"
+                help="대화 ID 앞머리. 영문 소문자로 시작하는 2~20자(예: kakao)"
+                name="platform"
+                maxlength={20}
+                placeholder="예: kakao"
+              />
+              <TextField
+                label="주인 ID"
+                help="그 메신저에서 소유자를 가리키는 보낸 사람 ID입니다. 비워 두면 브리지가 보낸 말을 하나도 받지 않습니다. 브리지가 연결된 뒤 위 목록의 '최근에 받지 않은 보낸 사람'에서 골라 채울 수도 있습니다."
+                name="owner"
+                maxlength={200}
+                placeholder="브리지가 알려 주는 보낸 사람 ID"
+              />
+              <CheckField
+                name="group_calls"
+                label="단체방에서 부르기"
+                help="기본은 꺼짐. 여러 사람이 있는 방에서 멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다."
+              />
+            </FieldSet>
+            <Cluster><Button type="submit" variant="primary">발급</Button></Cluster>
+          </ActionForm>
+        </Disclosure>
       </Section>
 
       <Section

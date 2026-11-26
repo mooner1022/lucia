@@ -15,7 +15,7 @@ use lucia_store::{
 };
 
 use crate::admin::snapshot::{
-    BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView,
+    self, BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView,
     RoutineView, SetupView, Snapshot, SourceView, Tone,
 };
 use crate::check::Check;
@@ -353,6 +353,8 @@ pub(super) fn healthy() -> Snapshot {
         egress_block: false,
         signals: Default::default(),
         clients: vec![],
+        bridges: vec![],
+        androids: vec![],
         gateway_binds: vec![],
         access: Default::default(),
         app: Default::default(),
@@ -850,6 +852,8 @@ pub(super) fn full() -> Snapshot {
                 push_platform: Some("android".into()),
                 push_at: Some(h(2)),
                 acked_seq: 3,
+                platform: None,
+                owner_sender: None,
             },
             true,
         ),
@@ -866,6 +870,8 @@ pub(super) fn full() -> Snapshot {
                 push_platform: None,
                 push_at: None,
                 acked_seq: 0,
+                platform: None,
+                owner_sender: None,
             },
             false,
         ),
@@ -882,10 +888,98 @@ pub(super) fn full() -> Snapshot {
                 push_platform: None,
                 push_at: None,
                 acked_seq: 0,
+                platform: None,
+                owner_sender: None,
             },
             false,
         ),
     ];
+    // 메신저 브리지(결정 0072): 보낸 사람을 이름으로만 알리는 브리지, 받지 않은 보낸 사람 둘. 안드로이드 기기(결정 0073).
+    let blank = |id: &str, name: &str, role: &str, scopes: &[&str]| lucia_store::Client {
+        id: q(id),
+        name: q(name),
+        role: role.into(),
+        created_at: h(30),
+        last_seen_at: Some(h(1)),
+        revoked_at: None,
+        scopes: scopes.iter().map(|x| (*x).to_owned()).collect(),
+        push_token: None,
+        push_platform: None,
+        push_at: None,
+        acked_seq: 0,
+        platform: None,
+        owner_sender: None,
+    };
+    s.clients.push((
+        lucia_store::Client {
+            platform: Some(q("bridge-platform")),
+            owner_sender: Some(q("bridge-owner")),
+            ..blank(
+                "client-d",
+                "client-d-name",
+                "bridge",
+                &[crate::gateway::scopes::GROUP_CALLS],
+            )
+        },
+        true,
+    ));
+    s.clients.push((
+        blank(
+            "client-e",
+            "client-e-name",
+            "device",
+            &[crate::gateway::scopes::ANDROID_CONTROL],
+        ),
+        true,
+    ));
+    s.bridges = vec![snapshot::BridgeView {
+        client_id: q("client-d"),
+        hello: Some(crate::gateway::BridgeHello {
+            max_message_chars: 1000,
+            markdown: false,
+            files: true,
+            typing: false,
+            notes: false,
+            link_previews: true,
+            stable_identity: false,
+            agent: Some(q("bridge-agent")),
+        }),
+        ignored: vec![
+            crate::gateway::IgnoredSender {
+                sender_id: q("ignored-a"),
+                sender_name: Some(q("ignored-a-name")),
+                room_id: q("ignored-a-room"),
+                room_name: Some(q("ignored-a-room-name")),
+                reason: "not_owner",
+                at: h(2),
+            },
+            crate::gateway::IgnoredSender {
+                sender_id: q("bridge-owner"),
+                sender_name: None,
+                room_id: q("ignored-b-room"),
+                room_name: None,
+                reason: "group_off",
+                at: h(3),
+            },
+        ],
+    }];
+    s.androids = vec![snapshot::AndroidView {
+        client_id: q("client-e"),
+        hello: crate::gateway::AndroidHello {
+            model: Some(q("android-model")),
+            agent: Some(q("android-agent")),
+            sdk: Some(34),
+            screen: Some(crate::gateway::AndroidScreen {
+                width: 1080,
+                height: 2400,
+                density: Some(2.625),
+            }),
+            abilities: ["info", "screen", "ui", "tap", "type", "key", "launch"]
+                .map(String::from)
+                .to_vec(),
+        },
+        seen_at: Some(h(1)),
+    }];
     s.gateway_binds = vec!["192.168.0.10:8790".parse().unwrap()];
     let routine = |id: &str,
                    status: lucia_store::RoutineStatus,
@@ -1280,6 +1374,39 @@ pub(super) fn alt() -> Snapshot {
     s.code_mode.session_is_code = false;
     s.scripts_sandbox = None;
     s.gateway_binds = Vec::new();
+    // 브리지는 주인이 비어 있고 보낸 사람을 안정된 ID로 알린다. 안드로이드 기기는 조작이 꺼져 있고 연결돼 있지 않다.
+    if let Some((bridge, online)) = s.clients.iter_mut().find(|(c, _)| c.role == "bridge") {
+        bridge.owner_sender = None;
+        bridge.scopes.clear();
+        *online = false;
+    }
+    if let Some(view) = s.bridges.first_mut() {
+        if let Some(hello) = view.hello.as_mut() {
+            hello.stable_identity = true;
+            hello.markdown = true;
+            hello.link_previews = false;
+            hello.max_message_chars = 4000;
+        }
+        view.ignored = vec![crate::gateway::IgnoredSender {
+            sender_id: q("ignored-c"),
+            sender_name: None,
+            room_id: q("ignored-c-room"),
+            room_name: Some(q("ignored-c-room-name")),
+            reason: "owner_unbound",
+            at: kst(16, 17, 30),
+        }];
+    }
+    if let Some((android, online)) = s
+        .clients
+        .iter_mut()
+        .find(|(c, _)| c.role == "device" && c.name == q("client-e-name"))
+    {
+        android.scopes.clear();
+        *online = false;
+    }
+    if let Some(view) = s.androids.first_mut() {
+        view.seen_at = None;
+    }
     s.browser = None;
     s.signals.enabled = false;
     s.checks_at = None;

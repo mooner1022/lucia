@@ -140,12 +140,24 @@ pub async fn build<C: ChannelAdapter>(
     // 되돌릴 수 없는 바깥 동작의 승인(결정 0059). 승인 데스크가 없는 실행에서는 카드를 올리지 못해 늘 거절한다.
     let mut actions = None;
     let mut discord_access = None;
+    // 안드로이드 기기 도구(결정 0073): 승인 데스크가 있는 실행에서는 카드를 올릴 수 있다.
+    let mut android_tools: Option<Arc<crate::android_tools::AndroidTools>> = None;
     // 서버 스티커(결정 0044)는 Discord 제어가 있을 때만.
     let setup_discord = assist.as_ref().and_then(|a| a.discord.clone());
     let assist_access = match assist {
         Some(setup) => {
             let (posts_tx, posts_rx) = mpsc::unbounded_channel();
             held_posts = Some(posts_tx.clone());
+            android_tools = Some(Arc::new(crate::android_tools::AndroidTools::new(
+                Arc::new(crate::android_tools::SlotDevices(app_slot.clone())),
+                files.clone(),
+                store.clone(),
+                Some(posts_tx.clone()),
+                crate::browser::tools::ToolsConfig {
+                    tz,
+                    ..crate::browser::tools::ToolsConfig::default()
+                },
+            )));
             let action_gate =
                 crate::actions::ActionGate::new(store.clone(), Some(posts_tx.clone()));
             actions = Some(action_gate.clone());
@@ -242,6 +254,11 @@ pub async fn build<C: ChannelAdapter>(
                         .map(|t| t as Arc<dyn crate::approvals::BrowserActionExec>),
                 )
                 .with_dev(Some(dev.clone()))
+                .with_android(
+                    android_tools
+                        .clone()
+                        .map(|t| t as Arc<dyn crate::approvals::AndroidActionExec>),
+                )
                 .register(crate::actions::ActionKind { gate: action_gate })
                 .with_models(models.clone())
                 .with_calendar(Some(
@@ -462,6 +479,19 @@ pub async fn build<C: ChannelAdapter>(
         let _ = repl.self_test().await;
         repl
     };
+    // 승인 데스크가 없는 실행(개발용 ask 등)에서는 승인이 필요한 기기 동작을 하지 않는다.
+    let android_tools = android_tools.unwrap_or_else(|| {
+        Arc::new(crate::android_tools::AndroidTools::new(
+            Arc::new(crate::android_tools::SlotDevices(app_slot.clone())),
+            files.clone(),
+            store.clone(),
+            None,
+            crate::browser::tools::ToolsConfig {
+                tz,
+                ..crate::browser::tools::ToolsConfig::default()
+            },
+        ))
+    });
     let mcp = mcp::serve(
         ServeOptions {
             bind: cfg.mcp.bind,
@@ -496,6 +526,7 @@ pub async fn build<C: ChannelAdapter>(
             notes: Some(notes.clone()),
             images: Some(images),
             app: Some(app_slot.clone()),
+            android: Some(android_tools),
             repl: Some(repl.clone()),
         },
         reports_tx,

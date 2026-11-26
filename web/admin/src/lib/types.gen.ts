@@ -100,19 +100,43 @@ export interface Snapshot {
     id: string;
     last_seen_at: string | null;
     name: string;
+    owner_sender?: string;
+    platform?: string;
     push_at: string | null;
     push_platform: string | null;
     revoked_at: string | null;
     role: string;
     scopes: Array<string>;
     ui: {
+      android_abilities_text: string | null;
+      android_control_text: string | null;
+      android_seen_at: string | null;
+      android_text: string | null;
+      has_android_control: boolean;
       has_app_tools: boolean;
       has_browser_handover: boolean;
+      has_group_calls: boolean;
       has_owner_files: boolean;
       has_push_token: boolean;
       has_security_mode: boolean;
+      hello_text: string | null;
+      identity_warning: string | null;
+      ignored: Array<{
+        at: string;
+        is_owner: boolean;
+        reason_label: string;
+        room_label: string;
+        sender_id: string;
+        sender_label: string;
+      }>;
+      is_android: boolean;
       is_app: boolean;
+      is_bridge: boolean;
+      is_device: boolean;
       is_notify_target: boolean;
+      owner_id: string | null;
+      owner_missing_text: string | null;
+      platform: string | null;
       role_label: string;
       scope_labels: Array<string>;
     };
@@ -848,12 +872,27 @@ export interface Consts {
   gateway: {
     all_apps: string;
     app_role: string;
+    bridge_scopes: Array<{
+      key: string;
+      label: string;
+    }>;
+    device_scopes: Array<{
+      key: string;
+      label: string;
+    }>;
+    issue_roles: Array<{
+      help: string;
+      key: string;
+      label: string;
+    }>;
     roles: Array<{
       key: string;
       label: string;
     }>;
+    scope_android_control: string | null;
     scope_app_tools: string | null;
     scope_browser_handover: string | null;
+    scope_group_calls: string | null;
     scope_owner_files: string | null;
     scope_security_mode: string | null;
     scopes: Array<{

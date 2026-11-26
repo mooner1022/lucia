@@ -277,6 +277,8 @@ const POSTS: &[(&str, &str)] = &[
     ("/dev/settings", "&cost_cap=2"),
     ("/clients/new", "&name=x"),
     ("/clients/cl-x/revoke", ""),
+    ("/clients/cl-x/owner", "&owner=x"),
+    ("/clients/cl-x/scopes", ""),
     ("/files/f_x/unkeep", ""),
     ("/images/key", "&key=x"),
     ("/images/key/remove", ""),
@@ -2048,6 +2050,667 @@ async fn owner_files_scope_is_set_at_issue_and_changed_later() {
     let v = page_json(&f, "/connections").await;
     assert!(mark_of(&v, "plain").0);
     assert!(!mark_of(&v, "both").0);
+}
+
+/// 클라이언트 하나를 이름으로 찾는다(시험용).
+fn client_named(f: &Fixture, name: &str) -> lucia_store::Client {
+    f.state
+        .store()
+        .clients()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == name)
+        .unwrap_or_else(|| panic!("{name} 클라이언트가 없다"))
+}
+
+/// 화면 데이터에서 클라이언트 하나의 `ui`.
+fn client_ui_of(v: &Value, name: &str) -> Value {
+    v["snapshot"]["clients"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| &pair[0])
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name}이 화면 데이터에 없다"))["ui"]
+        .clone()
+}
+
+/// 발급 요청을 보내고 돌아온 화면의 안내(결, 글)를 돌려준다.
+async fn issue(f: &Fixture, pairs: &[(&str, &str)]) -> (String, String) {
+    let mut all = vec![("csrf", CSRF)];
+    all.extend_from_slice(pairs);
+    let r = f.send(post("/clients/new", true, &form(&all))).await;
+    assert_eq!(location(&r), "/connections");
+    let v = page_json(f, "/connections").await;
+    (
+        v["flash"]["tone"].as_str().unwrap_or("").to_owned(),
+        flash_text(&v).to_owned(),
+    )
+}
+
+/// 메신저 브리지 토큰(결정 0072): 플랫폼 이름·주인 ID·단체방 범위를 발급할 때 정하고, 틀린 값은 만들기 전에 거절한다.
+#[tokio::test]
+async fn bridge_tokens_are_issued_with_platform_owner_and_group_calls() {
+    let f = fixture().await;
+    f.log_in();
+    let (tone, text) = issue(
+        &f,
+        &[
+            ("name", "카카오톡"),
+            ("role", "bridge"),
+            ("platform", " kakao "),
+            ("owner", "  나의ID  "),
+            ("group_calls", "1"),
+            // 앱의 범위 상자는 브리지에 줄 수 없다.
+            ("scope_security_mode", "1"),
+            ("scope_android_control", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(tone, "ok", "{text}");
+    assert!(
+        text.contains("lucia_") && text.contains("docs/bridge-api.md"),
+        "{text}"
+    );
+    let token = format!("lucia_{}", &text.split("lucia_").nth(1).unwrap()[..64]);
+    let c = client_named(&f, "카카오톡");
+    assert_eq!(c.role, "bridge");
+    assert_eq!(c.platform.as_deref(), Some("kakao"));
+    assert_eq!(
+        c.owner_sender.as_deref(),
+        Some("나의ID"),
+        "앞뒤 공백은 지운다"
+    );
+    assert_eq!(c.scopes, [crate::gateway::scopes::GROUP_CALLS]);
+    assert_eq!(
+        f.state
+            .store()
+            .client_by_token_hash(&crate::gateway::token_hash(&token))
+            .unwrap()
+            .unwrap()
+            .id,
+        c.id
+    );
+    let acts = f.state.store().recent_activity(5).unwrap();
+    assert!(
+        acts.iter()
+            .any(|a| a.kind == "client_admin" && a.summary.contains("브리지 토큰 발급")),
+        "{acts:?}"
+    );
+
+    // 주인 ID와 단체방 상자 없이: 주인이 비고 범위도 없다. 범위 폼 이름(`scope_group_calls`)도 받는다.
+    let (tone, text) = issue(
+        &f,
+        &[
+            ("name", "라인"),
+            ("role", "bridge"),
+            ("platform", "line"),
+            ("scope_group_calls", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(tone, "ok", "{text}");
+    let line = client_named(&f, "라인");
+    assert_eq!(line.owner_sender, None);
+    assert_eq!(line.scopes, [crate::gateway::scopes::GROUP_CALLS]);
+
+    // 틀린 플랫폼 이름: 만들지 않고 까닭을 알린다(대문자, 짧음, 김, 숫자로 시작, 예약된 이름, 비어 있음).
+    let before = f.state.store().clients().unwrap().len();
+    for bad in [
+        "Kakao",
+        "k",
+        "abcdefghijklmnopqrstu",
+        "1abc",
+        "discord",
+        "app",
+        "",
+    ] {
+        let (tone, text) = issue(
+            &f,
+            &[("name", "나쁨"), ("role", "bridge"), ("platform", bad)],
+        )
+        .await;
+        assert_eq!(tone, "bad", "{bad}: {text}");
+        assert!(!text.contains("lucia_"), "{bad}: 토큰이 나오면 안 된다");
+    }
+    // 다른 브리지가 쓰는 이름.
+    let (tone, text) = issue(
+        &f,
+        &[("name", "겹침"), ("role", "bridge"), ("platform", "kakao")],
+    )
+    .await;
+    assert_eq!(tone, "bad");
+    assert!(
+        text.contains("kakao") && text.contains("쓰고 있는"),
+        "{text}"
+    );
+    // 틀린 주인 ID(너무 김, 제어 문자)도 브리지를 남기지 않는다.
+    let long = "가".repeat(lucia_store::OWNER_SENDER_MAX + 1);
+    for bad in [long.as_str(), "a\nb"] {
+        let (tone, _) = issue(
+            &f,
+            &[
+                ("name", "주인틀림"),
+                ("role", "bridge"),
+                ("platform", "owner-bad"),
+                ("owner", bad),
+            ],
+        )
+        .await;
+        assert_eq!(tone, "bad");
+    }
+    assert_eq!(
+        f.state.store().clients().unwrap().len(),
+        before,
+        "거절한 것은 남지 않는다"
+    );
+    // 취소하면 그 이름을 다시 쓸 수 있다.
+    let kakao = c.id.clone();
+    f.send(post(
+        &format!("/clients/{kakao}/revoke"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    let (tone, text) = issue(
+        &f,
+        &[
+            ("name", "카카오톡2"),
+            ("role", "bridge"),
+            ("platform", "kakao"),
+        ],
+    )
+    .await;
+    assert_eq!(tone, "ok", "{text}");
+    // 알 수 없는 종류.
+    let (tone, _) = issue(&f, &[("name", "이상함"), ("role", "root")]).await;
+    assert_eq!(tone, "bad");
+}
+
+/// 안드로이드 기기와 이벤트만 보내는 기기, 그리고 종류를 보내지 않는 앱 폼(결정 0073).
+#[tokio::test]
+async fn android_and_plain_device_tokens_are_issued_with_their_scopes() {
+    let f = fixture().await;
+    f.log_in();
+    let (tone, text) = issue(&f, &[("name", "폰"), ("role", "android")]).await;
+    assert_eq!(tone, "ok", "{text}");
+    assert!(text.contains("docs/android-device-api.md"), "{text}");
+    let phone = client_named(&f, "폰");
+    assert_eq!(phone.role, "device");
+    assert_eq!(phone.scopes, [crate::gateway::scopes::ANDROID_CONTROL]);
+    assert_eq!((phone.platform, phone.owner_sender), (None, None));
+
+    // 이벤트만: 범위 상자를 보내도 범위가 없다.
+    let (tone, text) = issue(
+        &f,
+        &[
+            ("name", "센서"),
+            ("role", "device"),
+            ("scope_android_control", "1"),
+            ("scope_app_tools", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(tone, "ok", "{text}");
+    let sensor = client_named(&f, "센서");
+    assert_eq!(sensor.role, "device");
+    assert!(sensor.scopes.is_empty());
+
+    // 종류를 비우면(예전 폼, 초기 설정 화면) 앱이다. 다른 역할의 칸(플랫폼, 주인 ID, 단체방, 안드로이드 조작)은 무시한다.
+    let (tone, text) = issue(
+        &f,
+        &[
+            ("name", "앱"),
+            ("platform", "kakao"),
+            ("owner", "x"),
+            ("scope_group_calls", "1"),
+            ("scope_android_control", "1"),
+            ("scope_app_tools", "1"),
+        ],
+    )
+    .await;
+    assert_eq!(tone, "ok", "{text}");
+    assert!(!text.contains("docs/"), "앱의 안내는 그대로다: {text}");
+    let app = client_named(&f, "앱");
+    assert_eq!(app.role, "app");
+    assert_eq!(app.scopes, [crate::gateway::scopes::APP_TOOLS]);
+    assert_eq!((app.platform, app.owner_sender), (None, None));
+
+    // 화면 데이터: 역할 이름과 안드로이드 표시.
+    let v = page_json(&f, "/connections").await;
+    let ui = client_ui_of(&v, "폰");
+    assert_eq!(ui["role_label"], "안드로이드 기기");
+    assert_eq!(ui["is_android"], true);
+    assert_eq!(ui["has_android_control"], true);
+    assert_eq!(ui["is_app"], false);
+    assert_eq!(client_ui_of(&v, "센서")["role_label"], "기기");
+    assert_eq!(client_ui_of(&v, "센서")["is_android"], false);
+    assert_eq!(client_ui_of(&v, "앱")["role_label"], "앱");
+    let kinds: Vec<&str> = v["consts"]["gateway"]["issue_roles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["bridge", "android", "device"]);
+}
+
+/// 범위 폼은 역할마다 그 역할의 범위만 받는다(결정 0072·0073): 브리지에 앱의 범위를, 앱에 단체방·안드로이드 범위를 줄 수 없다.
+#[tokio::test]
+async fn scopes_are_limited_to_the_role_of_the_client() {
+    use crate::gateway::scopes;
+    let f = fixture().await;
+    f.log_in();
+    issue(&f, &[("name", "앱"), ("scope_app_tools", "1")]).await;
+    issue(
+        &f,
+        &[
+            ("name", "브리지"),
+            ("role", "bridge"),
+            ("platform", "kakao"),
+        ],
+    )
+    .await;
+    issue(&f, &[("name", "기기"), ("role", "device")]).await;
+    let all = "scope_security_mode=1&scope_app_tools=1&scope_browser_handover=1&scope_owner_files=1&scope_group_calls=1&scope_android_control=1";
+    let set = |name: &str| {
+        let id = client_named(&f, name).id;
+        let body = format!("csrf={CSRF}&{all}");
+        post(&format!("/clients/{id}/scopes"), true, &body)
+    };
+    for name in ["앱", "브리지", "기기"] {
+        let r = f.send(set(name)).await;
+        assert_eq!(location(&r), "/connections");
+    }
+    assert_eq!(
+        client_named(&f, "앱").scopes,
+        [
+            scopes::SECURITY_MODE,
+            scopes::APP_TOOLS,
+            scopes::BROWSER_HANDOVER,
+            scopes::OWNER_FILES
+        ],
+        "앱은 앱의 범위만"
+    );
+    assert_eq!(client_named(&f, "브리지").scopes, [scopes::GROUP_CALLS]);
+    assert_eq!(client_named(&f, "기기").scopes, [scopes::ANDROID_CONTROL]);
+
+    // 상자를 비우면 그 범위가 빠지고, 다른 역할의 상자는 계속 무시한다.
+    for (name, body) in [
+        ("브리지", "scope_security_mode=1"),
+        ("기기", "scope_group_calls=1&scope_app_tools=1"),
+        ("앱", "scope_android_control=1"),
+    ] {
+        let id = client_named(&f, name).id;
+        f.send(post(
+            &format!("/clients/{id}/scopes"),
+            true,
+            &format!("csrf={CSRF}&{body}"),
+        ))
+        .await;
+        assert!(client_named(&f, name).scopes.is_empty(), "{name}");
+    }
+    // 화면 데이터: 켜짐 표시와 범위 이름.
+    let id = client_named(&f, "브리지").id;
+    f.send(post(
+        &format!("/clients/{id}/scopes"),
+        true,
+        &format!("csrf={CSRF}&scope_group_calls=1"),
+    ))
+    .await;
+    let v = page_json(&f, "/connections").await;
+    let ui = client_ui_of(&v, "브리지");
+    assert_eq!(ui["has_group_calls"], true);
+    assert_eq!(ui["scope_labels"][0], "단체방에서 부르기");
+    assert_eq!(v["consts"]["gateway"]["scope_group_calls"], "group_calls");
+    assert_eq!(
+        v["consts"]["gateway"]["scope_android_control"],
+        "android_control"
+    );
+    assert_eq!(
+        v["consts"]["gateway"]["bridge_scopes"][0]["key"],
+        "group_calls"
+    );
+    assert_eq!(
+        v["consts"]["gateway"]["device_scopes"][0]["key"],
+        "android_control"
+    );
+    // 취소한 것과 없는 것은 바꾸지 못한다.
+    f.send(post(
+        &format!("/clients/{id}/revoke"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    f.send(post(
+        &format!("/clients/{id}/scopes"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    assert_eq!(client_named(&f, "브리지").scopes, [scopes::GROUP_CALLS]);
+    let r = f
+        .send(post("/clients/nope/scopes", true, &format!("csrf={CSRF}")))
+        .await;
+    assert_eq!(location(&r), "/connections");
+    assert_eq!(page_json(&f, "/connections").await["flash"]["tone"], "bad");
+}
+
+/// 브리지의 주인 ID(결정 0072): 정하고, 지우고, 받지 않은 보낸 사람 목록에서 고른다. 브리지가 아닌 것은 받지 않는다.
+#[tokio::test]
+async fn bridge_owner_is_set_cleared_and_picked_from_ignored_senders() {
+    let f = fixture().await;
+    f.log_in();
+    let (itx, _irx) = mpsc::channel(1);
+    let (ptx, _prx) = mpsc::channel(1);
+    let gw = crate::gateway::Gateway::new(f.state.store.clone(), itx, ptx);
+    f.state.set_gateway(gw.clone());
+    issue(
+        &f,
+        &[("name", "카톡"), ("role", "bridge"), ("platform", "kakao")],
+    )
+    .await;
+    issue(&f, &[("name", "앱"), ("scope_app_tools", "1")]).await;
+    issue(&f, &[("name", "폰"), ("role", "android")]).await;
+    let bridge = client_named(&f, "카톡").id;
+    let owner_of = || client_named(&f, "카톡").owner_sender;
+    let owner_post = |id: &str, owner: &str| {
+        post(
+            &format!("/clients/{id}/owner"),
+            true,
+            &form(&[("csrf", CSRF), ("owner", owner)]),
+        )
+    };
+    let tone = |v: &Value| v["flash"]["tone"].as_str().unwrap_or("").to_owned();
+
+    // 처음엔 주인이 없어 아무 말도 받지 않는다고 알린다.
+    let v = page_json(&f, "/connections").await;
+    let ui = client_ui_of(&v, "카톡");
+    assert!(ui["owner_id"].is_null());
+    assert_eq!(
+        ui["owner_missing_text"],
+        "주인 ID가 비어 있어 아무 말도 받지 않습니다"
+    );
+    assert_eq!(
+        ui["hello_text"],
+        "아직 연결한 적이 없어 알려 준 정보가 없습니다."
+    );
+    assert!(
+        ui["identity_warning"].is_null(),
+        "알린 적 없으면 경고도 없다"
+    );
+    assert_eq!(ui["ignored"], serde_json::json!([]));
+
+    // 정하기: 앞뒤 공백은 지운다.
+    let r = f.send(owner_post(&bridge, "  u-1234  ")).await;
+    assert_eq!(location(&r), "/connections");
+    assert_eq!(owner_of().as_deref(), Some("u-1234"));
+    let v = page_json(&f, "/connections").await;
+    assert_eq!(tone(&v), "ok");
+    assert_eq!(client_ui_of(&v, "카톡")["owner_id"], "u-1234");
+    assert!(client_ui_of(&v, "카톡")["owner_missing_text"].is_null());
+
+    // 받지 않은 보낸 사람(데몬 메모리의 기록): 화면에 한국어 까닭과 함께 새것부터 나오고, 주인과 같은 사람은 표시한다.
+    let entry = |id: &str, name: Option<&str>, reason: &'static str, mins: i64| {
+        crate::gateway::IgnoredSender {
+            sender_id: id.into(),
+            sender_name: name.map(Into::into),
+            room_id: "room-9".into(),
+            room_name: Some("우리 방".into()),
+            reason,
+            at: Utc::now() - chrono::Duration::minutes(mins),
+        }
+    };
+    gw.remember_ignored(&bridge, entry("u-1234", None, "group_off", 9));
+    gw.remember_ignored(&bridge, entry("낯선이", Some("김철수"), "not_owner", 5));
+    gw.remember_ignored(&bridge, entry("u-9", None, "owner_unbound", 1));
+    let v = page_json(&f, "/connections").await;
+    let ignored = client_ui_of(&v, "카톡")["ignored"].clone();
+    let labels: Vec<(&str, &str, &str, bool)> = ignored
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["sender_id"].as_str().unwrap(),
+                g["sender_label"].as_str().unwrap(),
+                g["reason_label"].as_str().unwrap(),
+                g["is_owner"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("u-9", "(이름 없음)", "주인 ID 없음", false),
+            ("낯선이", "김철수", "주인이 아님", false),
+            ("u-1234", "(이름 없음)", "단체방 꺼짐", true),
+        ]
+    );
+    assert_eq!(ignored[1]["room_label"], "우리 방");
+    assert!(
+        ignored[1]["at"].as_str().unwrap().contains('T'),
+        "시각은 RFC3339"
+    );
+
+    // 목록에서 고르기: 그 보낸 사람의 ID를 같은 길로 보낸다.
+    f.send(owner_post(&bridge, "낯선이")).await;
+    assert_eq!(owner_of().as_deref(), Some("낯선이"));
+    let v = page_json(&f, "/connections").await;
+    let ignored = &client_ui_of(&v, "카톡")["ignored"];
+    assert!(
+        ignored
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["is_owner"] == (g["sender_id"] == "낯선이")),
+        "새 주인은 목록에서 주인으로 표시된다: {ignored}"
+    );
+
+    // 비우고 저장하면 지운다.
+    f.send(owner_post(&bridge, "   ")).await;
+    assert_eq!(owner_of(), None);
+    assert_eq!(tone(&page_json(&f, "/connections").await), "ok");
+
+    // 틀린 값(너무 김, 제어 문자)은 그대로 둔다.
+    f.send(owner_post(&bridge, "u-1")).await;
+    for bad in [
+        "가".repeat(lucia_store::OWNER_SENDER_MAX + 1),
+        "a\tb".to_owned(),
+    ] {
+        f.send(owner_post(&bridge, &bad)).await;
+        assert_eq!(tone(&page_json(&f, "/connections").await), "bad");
+        assert_eq!(owner_of().as_deref(), Some("u-1"));
+    }
+
+    // 브리지가 아닌 것(앱, 기기)과 없는 것, 취소한 것은 받지 않는다.
+    for id in [
+        client_named(&f, "앱").id,
+        client_named(&f, "폰").id,
+        "nope".to_owned(),
+    ] {
+        f.send(owner_post(&id, "x")).await;
+        assert_eq!(tone(&page_json(&f, "/connections").await), "bad", "{id}");
+    }
+    assert_eq!(client_named(&f, "앱").owner_sender, None);
+    assert_eq!(client_named(&f, "폰").owner_sender, None);
+    f.send(post(
+        &format!("/clients/{bridge}/revoke"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    f.send(owner_post(&bridge, "after-revoke")).await;
+    assert_eq!(owner_of().as_deref(), Some("u-1"), "취소한 브리지는 그대로");
+    // CSRF가 틀리면 거절한다.
+    let r = f
+        .send(post(
+            &format!("/clients/{bridge}/owner"),
+            true,
+            &form(&[("csrf", "bad"), ("owner", "x")]),
+        ))
+        .await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+/// 브리지와 기기의 `ui`: 알린 능력, 이름뿐인 ID 경고, 안드로이드 정보(결정 0072·0073).
+#[tokio::test]
+async fn bridge_and_android_hello_are_spelled_out_for_the_page() {
+    use crate::gateway::hello_key;
+    let f = fixture().await;
+    f.log_in();
+    issue(
+        &f,
+        &[("name", "카톡"), ("role", "bridge"), ("platform", "kakao")],
+    )
+    .await;
+    issue(
+        &f,
+        &[("name", "텔레"), ("role", "bridge"), ("platform", "tele")],
+    )
+    .await;
+    issue(&f, &[("name", "폰"), ("role", "android")]).await;
+    issue(&f, &[("name", "센서"), ("role", "device")]).await;
+    let (kakao, tele, phone) = (
+        client_named(&f, "카톡").id,
+        client_named(&f, "텔레").id,
+        client_named(&f, "폰").id,
+    );
+    let now = Utc::now();
+    {
+        let store = f.state.store();
+        store
+            .set_setting(
+                &hello_key(&kakao),
+                &serde_json::json!({
+                    "max_message_chars": 1500, "markup": "plain", "files": true, "typing": false,
+                    "notes": true, "link_previews": true, "identity": "name",
+                    "agent": "kakao-bridge 0.1", "seen_at": now.to_rfc3339(),
+                })
+                .to_string(),
+                now,
+            )
+            .unwrap();
+        store
+            .set_setting(
+                &hello_key(&tele),
+                &serde_json::json!({
+                    "max_message_chars": 4000, "markup": "markdown", "files": false, "typing": true,
+                    "notes": false, "link_previews": false, "identity": "stable",
+                    "seen_at": now.to_rfc3339(),
+                })
+                .to_string(),
+                now,
+            )
+            .unwrap();
+        store
+            .set_setting(
+                &hello_key(&phone),
+                &serde_json::json!({
+                    "kind": "android", "model": "Pixel 8", "agent": "lucia-android 0.1", "sdk": 35,
+                    "screen": {"width": 1080, "height": 2400, "density": 2.6},
+                    "abilities": ["info", "screen", "tap"], "seen_at": now.to_rfc3339(),
+                })
+                .to_string(),
+                now,
+            )
+            .unwrap();
+    }
+    let v = page_json(&f, "/connections").await;
+    let kakao_ui = client_ui_of(&v, "카톡");
+    assert_eq!(
+        kakao_ui["hello_text"],
+        "브리지 kakao-bridge 0.1 · 한 번에 1500자까지 · 일반 글 · 보낸 사람 ID: 보이는 이름뿐 · 지원: 파일, 진행 안내 · 링크는 눌리지 않는 글로 바꿔 보냄"
+    );
+    assert_eq!(
+        kakao_ui["identity_warning"],
+        "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요."
+    );
+    assert_eq!(kakao_ui["platform"], "kakao");
+    let tele_ui = client_ui_of(&v, "텔레");
+    assert_eq!(
+        tele_ui["hello_text"],
+        "한 번에 4000자까지 · 마크다운 · 보낸 사람 ID: 메신저가 준 값 · 지원: 입력 중 표시"
+    );
+    assert!(
+        tele_ui["identity_warning"].is_null(),
+        "안정된 ID면 경고가 없다"
+    );
+
+    let phone_ui = client_ui_of(&v, "폰");
+    assert_eq!(
+        phone_ui["android_text"],
+        "Pixel 8 · 안드로이드 SDK 35 · 화면 1080×2400 · 에이전트 lucia-android 0.1"
+    );
+    assert_eq!(
+        phone_ui["android_abilities_text"],
+        "할 수 있는 명령 3개: info, screen, tap"
+    );
+    assert!(phone_ui["android_seen_at"].as_str().is_some());
+    assert!(
+        phone_ui["android_control_text"]
+            .as_str()
+            .unwrap()
+            .contains("읽고 누를 수")
+    );
+    // 아직 알린 적 없는 기기와 이벤트만 보내는 기기, 앱·브리지에는 안드로이드 칸이 비어 있다.
+    let sensor_ui = client_ui_of(&v, "센서");
+    assert_eq!(sensor_ui["is_device"], true);
+    for key in [
+        "android_text",
+        "android_abilities_text",
+        "android_seen_at",
+        "android_control_text",
+    ] {
+        assert!(sensor_ui[key].is_null(), "{key}");
+        assert!(kakao_ui[key].is_null(), "{key}");
+    }
+    assert!(phone_ui["hello_text"].is_null() && phone_ui["platform"].is_null());
+    // 범위를 빼도 알린 적이 있는 기기는 안드로이드로 남고 조작이 꺼졌다고 말한다. 조작을 끄면 연결도 끊는다고 알린다
+    // (연결할 때만 범위를 보므로). 켠 적 없는 기기의 범위를 저장할 때는 그 말이 없다.
+    f.send(post(
+        &format!("/clients/{phone}/scopes"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    assert!(flash_text(&page_json(&f, "/connections").await).contains("연결도 끊었습니다"));
+    f.send(post(
+        &format!("/clients/{phone}/scopes"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    assert_eq!(
+        flash_text(&page_json(&f, "/connections").await),
+        "범위를 바꿨습니다."
+    );
+    let off = client_ui_of(&page_json(&f, "/connections").await, "폰");
+    assert_eq!(
+        (
+            off["is_android"].clone(),
+            off["has_android_control"].clone()
+        ),
+        (true.into(), false.into())
+    );
+    assert!(
+        off["android_control_text"]
+            .as_str()
+            .unwrap()
+            .contains("꺼져")
+    );
+    // 취소한 브리지의 능력은 싣지 않는다(목록은 줄을 남기지만 보일 것이 없다).
+    f.send(post(
+        &format!("/clients/{kakao}/revoke"),
+        true,
+        &format!("csrf={CSRF}"),
+    ))
+    .await;
+    let v = page_json(&f, "/connections").await;
+    assert!(
+        client_ui_of(&v, "카톡")["identity_warning"].is_null(),
+        "취소한 브리지는 경고하지 않는다"
+    );
 }
 
 /// 알림 받을 곳은 "앱 모두"(`*`)와 Discord DM 둘뿐이다(결정 0066·0067): 앱으로 받으면 설정에는 늘 `*`가 저장되고,
@@ -4000,4 +4663,59 @@ async fn login_lands_on_the_setup_screen_only_while_it_is_unfinished() {
             .unwrap();
     }
     assert_eq!(login().await, "/");
+}
+
+/// 결정 0072: 머리말은 모든 메신저 공통 키에 저장하고, 예전 `discord.prefix`는 읽기만 하다가 저장하면 지운다.
+/// 화면이 보여 주는 값도 같은 규칙(새 키 → 예전 키)으로 읽는다.
+#[tokio::test]
+async fn the_prefix_is_saved_under_the_messenger_key_and_the_old_key_is_dropped() {
+    let f = fixture().await;
+    f.log_in();
+    // 예전 키만 있던 설치: 화면은 예전 값을 보여 준다.
+    f.state
+        .store()
+        .set_setting(lucia_store::keys::DISCORD_PREFIX, "!예전", Utc::now())
+        .unwrap();
+    let v = page_json(&f, "/connections").await;
+    assert_eq!(v["snapshot"]["discord"]["prefix"], "!예전");
+
+    // 저장하면 새 키에 쓰고 예전 키는 지운다.
+    let r = f
+        .send(post(
+            "/discord/guild-calls",
+            true,
+            &form(&[("csrf", CSRF), ("prefix", "!루시아")]),
+        ))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    {
+        let store = f.state.store();
+        assert_eq!(
+            store
+                .setting(lucia_store::keys::MESSENGER_PREFIX)
+                .unwrap()
+                .as_deref(),
+            Some("!루시아")
+        );
+        assert_eq!(
+            store.setting(lucia_store::keys::DISCORD_PREFIX).unwrap(),
+            None
+        );
+    }
+
+    // 비우고 저장하면 머리말이 없다(예전 키가 되살아나지 않는다).
+    f.state
+        .store()
+        .set_setting(lucia_store::keys::DISCORD_PREFIX, "!예전", Utc::now())
+        .unwrap();
+    let r = f
+        .send(post(
+            "/discord/guild-calls",
+            true,
+            &form(&[("csrf", CSRF), ("prefix", "")]),
+        ))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let store = f.state.store();
+    assert_eq!(crate::messenger::prefix(&store), None);
 }

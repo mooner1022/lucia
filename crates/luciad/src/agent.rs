@@ -157,6 +157,8 @@ impl RunProfile {
                     Packages,
                     App,
                     Approvals,
+                    // 격리된 안드로이드 기기(결정 0073): 대화와 맡긴 작업에서만(브리핑·후속 조치·루틴에는 없다).
+                    Android,
                 ],
                 ExternalWrite,
                 true,
@@ -181,6 +183,8 @@ impl RunProfile {
                     // 맡긴 작업은 필요한 패키지를 설치할 수 있다(결정 0047).
                     Packages,
                     App,
+                    // 맡긴 작업은 안드로이드 기기를 쓸 수 있다(결정 0073). 사람이 없어 사람만 하는 동작은 도구가 거절한다.
+                    Android,
                 ],
                 ExternalWrite,
                 false,

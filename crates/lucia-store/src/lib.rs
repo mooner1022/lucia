@@ -43,7 +43,10 @@ use rusqlite::Connection;
 pub use admin::{Alert, keys};
 pub use approvals::{Activity, Approval, ApprovalStatus, Decided, NewApproval};
 pub use character::CharacterRevision;
-pub use clients::{Client, OutboxFrame};
+pub use clients::{
+    Client, OWNER_SENDER_MAX, OutboxFrame, RESERVED_PLATFORMS, check_bridge_platform,
+    check_owner_sender,
+};
 pub use episodes::{Episode, EpisodeFile, EpisodeKind, EpisodeShape, NewEpisode, Origin};
 pub use expressions::{
     Expression, ExpressionCategory, ExpressionFile, name_key as expression_name_key,
@@ -128,6 +131,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0031_repl_programs.sql"),
     include_str!("../migrations/0032_situation.sql"),
     include_str!("../migrations/0033_thought_delivery.sql"),
+    include_str!("../migrations/0034_bridges.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -340,5 +344,146 @@ mod migration_tests {
         }
         conn.pragma_update(None, "user_version", 5).unwrap();
         assert!(Store::init(conn).unwrap().memories().unwrap().is_empty());
+    }
+    /// 0034: `clients`를 다시 만들어도 클라이언트와 보낸 프레임 상자가 그대로이고, 외래 키가 계속 지켜진다.
+    /// 운영과 같이 외래 키를 켠 채로 적용한다(마이그레이션은 그 트랜잭션 안에서 끌 수 없다).
+    #[test]
+    fn migration_0034_keeps_clients_and_the_outbox_and_allows_bridges() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for sql in &MIGRATIONS[..33] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 33).unwrap();
+        conn.execute_batch(
+            "INSERT INTO clients (id, name, role, token_hash, created_at, last_seen_at, revoked_at,
+                                  scopes, push_token, push_platform, push_at, acked_seq, out_seq) VALUES
+                ('cl-a', '휴대폰', 'app', 'h-a', '2026-11-16T00:00:00.000Z', '2026-11-20T00:00:00.000Z', NULL,
+                 '[\"security_mode\"]', 'fcm-tok', 'android', '2026-11-17T00:00:00.000Z', 2, 3),
+                ('cl-d', '센서', 'device', 'h-d', '2026-11-16T01:00:00.000Z', NULL, '2026-11-18T00:00:00.000Z',
+                 '[]', NULL, NULL, NULL, 0, 0);
+             INSERT INTO app_outbox (client_id, seq, kind, frame, created_at) VALUES
+                ('cl-a', 1, 'text', '{\"seq\":1}', '2026-11-20T00:00:01.000Z'),
+                ('cl-a', 2, 'card', '{\"seq\":2}', '2026-11-20T00:00:02.000Z'),
+                ('cl-a', 3, 'text', '{\"seq\":3}', '2026-11-20T00:00:03.000Z');",
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as u32);
+
+        // 열 값이 그대로다.
+        let a = store.active_client("cl-a").unwrap().unwrap();
+        assert_eq!(a.name, "휴대폰");
+        assert_eq!(a.scopes, vec!["security_mode".to_owned()]);
+        assert_eq!(a.push_token.as_deref(), Some("fcm-tok"));
+        assert_eq!(a.push_platform.as_deref(), Some("android"));
+        assert_eq!((a.acked_seq, store.outbox_last("cl-a").unwrap()), (2, 3));
+        assert_eq!((a.platform, a.owner_sender), (None, None));
+        assert!(a.last_seen_at.is_some());
+        assert_eq!(store.clients().unwrap().len(), 2);
+        assert!(store.client_by_token_hash("h-a").unwrap().is_some());
+        let frames = store.outbox_after("cl-a", 0, 10).unwrap();
+        assert_eq!(
+            frames
+                .iter()
+                .map(|f| (f.seq, f.kind.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "text"), (2, "card"), (3, "text")]
+        );
+
+        // 외래 키: 없는 클라이언트의 상자 줄은 들어가지 않고, 있는 클라이언트의 것은 들어간다. 검사가 깨끗하다.
+        assert!(
+            store
+                .conn
+                .execute(
+                    "INSERT INTO app_outbox (client_id, seq, kind, frame, created_at) VALUES ('nope', 1, 'text', '{}', 't')",
+                    [],
+                )
+                .is_err()
+        );
+        assert_eq!(
+            store
+                .outbox_push("cl-a", "text", "{}", test_util::at(9, 0))
+                .unwrap(),
+            4
+        );
+        let broken: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(broken, 0);
+
+        // 이제 브리지 역할을 받는다. 예전 두 역할 말고는 여전히 받지 않는다.
+        store
+            .create_bridge_client("cl-b", "카카오톡", "kakao", "h-b", test_util::at(9, 1))
+            .unwrap();
+        assert_eq!(
+            store
+                .outbox_push("cl-b", "send", "{}", test_util::at(9, 2))
+                .unwrap(),
+            1
+        );
+        assert!(
+            store
+                .create_client("cl-x", "이상한", "robot", "h-x", test_util::at(9, 3))
+                .is_err()
+        );
+        // 취소하면 그 클라이언트의 상자만 지워진다(외래 키가 막지 않는다).
+        store.revoke_client("cl-b", test_util::at(9, 4)).unwrap();
+        assert!(store.outbox_after("cl-b", 0, 10).unwrap().is_empty());
+        assert_eq!(store.outbox_after("cl-a", 0, 10).unwrap().len(), 4);
+        // 임시 표는 남지 않는다.
+        let leftover: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_temp_master WHERE name = 'app_outbox_keep'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftover, 0);
+    }
+
+    /// 운영 저장소의 백업 사본에 새 마이그레이션을 적용해 본다(수동 점검용). 환경 변수 `LUCIA_STORE_COPY`에 사본의
+    /// 경로를 준다. 운영 저장소는 열지 않는다. 사본을 읽기 전용으로 먼저 세고, 열어서(마이그레이션) 다시 센다.
+    #[test]
+    #[ignore = "운영 백업 사본이 필요하다: LUCIA_STORE_COPY=<사본 경로>"]
+    fn migration_applies_to_a_copy_of_the_production_backup() {
+        let path = std::env::var("LUCIA_STORE_COPY").expect("LUCIA_STORE_COPY");
+        let count = |conn: &Connection, table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap()
+        };
+        let (version, clients, outbox) = {
+            let raw =
+                Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .unwrap();
+            let v: u32 = raw
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
+            (v, count(&raw, "clients"), count(&raw, "app_outbox"))
+        };
+        eprintln!("before: user_version={version} clients={clients} app_outbox={outbox}");
+        let store = Store::open(&path).unwrap();
+        let after = (
+            store.schema_version().unwrap(),
+            count(&store.conn, "clients"),
+            count(&store.conn, "app_outbox"),
+        );
+        let broken: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        eprintln!(
+            "after: user_version={} clients={} app_outbox={} foreign_key_check_rows={broken}",
+            after.0, after.1, after.2
+        );
+        assert_eq!(after, (MIGRATIONS.len() as u32, clients, outbox));
+        assert_eq!(broken, 0);
+        assert_eq!(store.clients().unwrap().len() as i64, clients);
     }
 }

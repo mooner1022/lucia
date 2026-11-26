@@ -183,6 +183,8 @@ fn activity_icon(kind: &str) -> &'static str {
         "web_search" => "search",
         "browser_open" | "browser_act" => "link",
         "browser_approval" | "browser_refused" | "browser_failed" => "shield",
+        "android_look" | "android_act" | "android_open_mode" => "link",
+        "android_approval" | "android_refused" | "android_failed" => "shield",
         "action_requested" | "action_approved" | "action_denied" => "shield",
         "shell_net" => "link",
         "login_requested" | "login_ok" | "login_failed" | "login_input" => "shield",
@@ -662,23 +664,7 @@ pub(super) fn skill_revision_ui(r: &lucia_store::SkillRevision) -> Value {
 /// 연결: 접속 API 클라이언트와 이미지 생성 요청.
 fn decorate_connections(snap: &mut Value, s: &Snapshot) {
     let notify = s.app.notify_client.as_deref();
-    each_first(snap, "/clients", &s.clients, |c| {
-        let scope_labels: Vec<String> = c.scopes.iter().map(|sc| scope_label(sc)).collect();
-        let is_app = c.role == Role::App.as_str();
-        json!({
-            "role_label": Role::parse(&c.role).map(|r| r.label()).unwrap_or("?"),
-            "is_app": is_app,
-            // 알림 받는 곳 배지(결정 0066·0067): 알림을 앱으로 받으면 취소하지 않은 앱 모두.
-            "is_notify_target": is_app && c.revoked_at.is_none() && notify.is_some(),
-            "has_security_mode": c.scopes.iter().any(|x| x == crate::gateway::scopes::SECURITY_MODE),
-            "has_app_tools": c.scopes.iter().any(|x| x == crate::gateway::scopes::APP_TOOLS),
-            "has_browser_handover": c.scopes.iter().any(|x| x == crate::gateway::scopes::BROWSER_HANDOVER),
-            "has_owner_files": c.scopes.iter().any(|x| x == crate::gateway::scopes::OWNER_FILES),
-            "scope_labels": scope_labels,
-            // 푸시 등록 토큰 자체는 내보내지 않는다. 있는지만 알린다("시험 푸시" 단추).
-            "has_push_token": c.push_token.is_some(),
-        })
-    });
+    each_first(snap, "/clients", &s.clients, |c| client_ui(c, s, notify));
     each(snap, "/images/recent", &s.images.recent, |g| {
         let (tone, label) = match g.status.as_str() {
             "done" => (Tone::Ok, "만듦"),
@@ -689,10 +675,164 @@ fn decorate_connections(snap: &mut Value, s: &Snapshot) {
     });
 }
 
+/// 접속 API 클라이언트 하나의 `ui`(결정 0021·0072·0073). 모든 클라이언트가 같은 칸을 가진다: 그 역할에 없는 값은
+/// `null`, `[]`, `false`다(화면 타입이 칸마다 `null`을 다루게 한다).
+fn client_ui(c: &lucia_store::Client, s: &Snapshot, notify: Option<&str>) -> Value {
+    use crate::gateway::scopes;
+    let role = Role::parse(&c.role);
+    let has = |name: &str| c.scopes.iter().any(|x| x == name);
+    let scope_labels: Vec<String> = c.scopes.iter().map(|sc| scope_label(sc)).collect();
+    let is_app = role == Some(Role::App);
+    let is_bridge = role == Some(Role::Bridge);
+    let is_device = role == Some(Role::Device);
+    let android = s.androids.iter().find(|a| is_device && a.client_id == c.id);
+    let has_android_control = has(scopes::ANDROID_CONTROL);
+    // 안드로이드 기기: 조작 범위가 있거나, 안드로이드로 알린 적이 있다(범위를 뺀 뒤에도 정보와 켜는 상자는 남는다).
+    let is_android = is_device && (has_android_control || android.is_some());
+    let role_label = match role {
+        Some(Role::Device) if is_android => "안드로이드 기기",
+        Some(r) => r.label(),
+        None => "?",
+    };
+    let bridge = s.bridges.iter().find(|b| is_bridge && b.client_id == c.id);
+    let owner = c.owner_sender.as_deref().filter(|_| is_bridge);
+    let hello = bridge.and_then(|b| b.hello.as_ref());
+    json!({
+        "role_label": role_label,
+        "is_app": is_app,
+        "is_bridge": is_bridge,
+        "is_device": is_device,
+        "is_android": is_android,
+        // 알림 받는 곳 배지(결정 0066·0067): 알림을 앱으로 받으면 취소하지 않은 앱 모두.
+        "is_notify_target": is_app && c.revoked_at.is_none() && notify.is_some(),
+        "has_security_mode": has(scopes::SECURITY_MODE),
+        "has_app_tools": has(scopes::APP_TOOLS),
+        "has_browser_handover": has(scopes::BROWSER_HANDOVER),
+        "has_owner_files": has(scopes::OWNER_FILES),
+        "has_group_calls": has(scopes::GROUP_CALLS),
+        "has_android_control": has_android_control,
+        "scope_labels": scope_labels,
+        // 푸시 등록 토큰 자체는 내보내지 않는다. 있는지만 알린다("시험 푸시" 단추).
+        "has_push_token": c.push_token.is_some(),
+        // 메신저 브리지(결정 0072).
+        "platform": c.platform.as_deref().filter(|_| is_bridge),
+        "owner_id": owner,
+        "owner_missing_text": (is_bridge && owner.is_none()).then_some(OWNER_MISSING_TEXT),
+        "hello_text": is_bridge.then(|| hello.map_or_else(|| NEVER_CONNECTED_TEXT.to_owned(), bridge_hello_text)),
+        "identity_warning": hello.filter(|h| !h.stable_identity).map(|_| IDENTITY_WARNING),
+        "ignored": bridge.map_or_else(Vec::new, |b| {
+            b.ignored.iter().map(|g| ignored_ui(g, owner)).collect()
+        }),
+        // 안드로이드 기기(결정 0073).
+        "android_text": is_android.then(|| android.map_or_else(|| NEVER_CONNECTED_TEXT.to_owned(), |a| android_text(&a.hello))),
+        "android_abilities_text": android.and_then(|a| android_abilities_text(&a.hello)),
+        "android_seen_at": android.and_then(|a| a.seen_at).map(|t| t.to_rfc3339()),
+        "android_control_text": is_android.then_some(if has_android_control {
+            "Lucia가 이 기기의 화면을 읽고 누를 수 있습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다."
+        } else {
+            "조작은 꺼져 있습니다. 이 기기는 이벤트만 보냅니다."
+        }),
+    })
+}
+
+const OWNER_MISSING_TEXT: &str = "주인 ID가 비어 있어 아무 말도 받지 않습니다";
+const NEVER_CONNECTED_TEXT: &str = "아직 연결한 적이 없어 알려 준 정보가 없습니다.";
+/// 보낸 사람을 이름으로만 아는 브리지(결정 0072)의 경고.
+const IDENTITY_WARNING: &str = "이 메신저는 보낸 사람을 이름으로만 알려 줍니다. 남이 같은 이름을 쓰면 소유자로 보일 수 있어, Lucia 계정은 소유자만 친구로 두세요.";
+
+/// 브리지가 알린 능력 한 줄.
+fn bridge_hello_text(h: &crate::gateway::BridgeHello) -> String {
+    let mut parts = Vec::new();
+    if let Some(agent) = &h.agent {
+        parts.push(format!("브리지 {agent}"));
+    }
+    parts.push(format!("한 번에 {}자까지", h.max_message_chars));
+    parts.push(
+        (if h.markdown {
+            "마크다운"
+        } else {
+            "일반 글"
+        })
+        .to_owned(),
+    );
+    parts.push(
+        (if h.stable_identity {
+            "보낸 사람 ID: 메신저가 준 값"
+        } else {
+            "보낸 사람 ID: 보이는 이름뿐"
+        })
+        .to_owned(),
+    );
+    let features: Vec<&str> = [
+        (h.files, "파일"),
+        (h.typing, "입력 중 표시"),
+        (h.notes, "진행 안내"),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, name)| name)
+    .collect();
+    if !features.is_empty() {
+        parts.push(format!("지원: {}", features.join(", ")));
+    }
+    if h.link_previews {
+        parts.push("링크는 눌리지 않는 글로 바꿔 보냄".to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// 받지 않은 보낸 사람 한 줄. `owner`가 지금의 주인 ID다(이미 주인이면 "주인으로 정하기"를 보이지 않는다).
+fn ignored_ui(g: &crate::gateway::IgnoredSender, owner: Option<&str>) -> Value {
+    let reason = match g.reason {
+        "owner_unbound" => "주인 ID 없음",
+        "not_owner" => "주인이 아님",
+        "group_off" => "단체방 꺼짐",
+        "not_called" => "부르지 않음",
+        "duplicate" => "이미 받음",
+        "empty" => "빈 말",
+        other => other,
+    };
+    json!({
+        "sender_id": g.sender_id,
+        "sender_label": g.sender_name.as_deref().unwrap_or("(이름 없음)"),
+        "room_label": g.room_name.as_deref().unwrap_or(&g.room_id),
+        "reason_label": reason,
+        "at": g.at.to_rfc3339(),
+        "is_owner": owner == Some(g.sender_id.as_str()),
+    })
+}
+
+/// 안드로이드 기기가 알린 것 한 줄: 모델, 안드로이드 판, 화면, 에이전트.
+fn android_text(h: &crate::gateway::AndroidHello) -> String {
+    let mut parts = vec![h.model.clone().unwrap_or_else(|| "모델 모름".to_owned())];
+    if let Some(sdk) = h.sdk {
+        parts.push(format!("안드로이드 SDK {sdk}"));
+    }
+    if let Some(screen) = &h.screen {
+        parts.push(format!("화면 {}×{}", screen.width, screen.height));
+    }
+    if let Some(agent) = &h.agent {
+        parts.push(format!("에이전트 {agent}"));
+    }
+    parts.join(" · ")
+}
+
+/// 기기가 할 수 있다고 알린 명령. 하나도 없으면 `None`.
+fn android_abilities_text(h: &crate::gateway::AndroidHello) -> Option<String> {
+    (!h.abilities.is_empty()).then(|| {
+        format!(
+            "할 수 있는 명령 {}개: {}",
+            h.abilities.len(),
+            h.abilities.join(", ")
+        )
+    })
+}
+
 /// 접속 API 권한 범위의 이름. 모르는 범위는 이름 그대로.
 fn scope_label(name: &str) -> String {
-    crate::gateway::scopes::ALL
-        .iter()
+    [Role::App, Role::Bridge, Role::Device]
+        .into_iter()
+        .flat_map(|r| crate::gateway::scopes::for_role(r).iter())
         .find(|(n, _)| *n == name)
         .map_or(name.to_owned(), |(_, l)| (*l).to_owned())
 }
@@ -940,17 +1080,42 @@ fn watch_table() -> Value {
 
 /// 접속 API(결정 0021·0043)의 역할과 권한 범위.
 fn gateway_table() -> Value {
-    let roles: Vec<Value> = [Role::App, Role::Device]
+    let roles: Vec<Value> = [Role::App, Role::Device, Role::Bridge]
         .iter()
         .map(|r| json!({ "key": r.as_str(), "label": r.label() }))
         .collect();
+    let scope_table = |role: Role| {
+        crate::gateway::scopes::for_role(role)
+            .iter()
+            .map(|(key, label)| json!({ "key": key, "label": label }))
+            .collect::<Vec<_>>()
+    };
     json!({
         "roles": roles,
         "app_role": Role::App.as_str(),
-        "scopes": crate::gateway::scopes::ALL
-            .iter()
-            .map(|(key, label)| json!({ "key": key, "label": label }))
-            .collect::<Vec<_>>(),
+        // 앱 말고 발급 폼에서 고르는 종류(결정 0072·0073). `key`가 `/clients/new`의 `role` 값이다.
+        "issue_roles": [
+            {
+                "key": "bridge",
+                "label": Role::Bridge.label(),
+                "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다. 만드는 법은 docs/bridge-api.md에 있습니다.",
+            },
+            {
+                "key": "android",
+                "label": "안드로이드 기기",
+                "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다. 만드는 법은 docs/android-device-api.md에 있습니다.",
+            },
+            {
+                "key": "device",
+                "label": "기기(이벤트만)",
+                "help": "센서처럼 이벤트만 보내는 기기입니다. 명령은 받지 않습니다.",
+            },
+        ],
+        "scopes": scope_table(Role::App),
+        "bridge_scopes": scope_table(Role::Bridge),
+        "device_scopes": scope_table(Role::Device),
+        "scope_group_calls": crate::gateway::scopes::GROUP_CALLS,
+        "scope_android_control": crate::gateway::scopes::ANDROID_CONTROL,
         "scope_security_mode": crate::gateway::scopes::SECURITY_MODE,
         "scope_app_tools": crate::gateway::scopes::APP_TOOLS,
         "scope_browser_handover": crate::gateway::scopes::BROWSER_HANDOVER,

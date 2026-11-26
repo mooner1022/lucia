@@ -4,7 +4,10 @@
 //! - **클라이언트**: 관리 페이지가 이름과 역할을 붙여 토큰을 발급하고, 해시만 남긴다. 언제든 취소한다.
 //!   - 역할 `app`: 사람(소유자)이 쓰는 앱. 채팅과 승인 카드를 Discord와 똑같이 다룬다. 기본 밖의 권한(예: 권한 모드
 //!     바꾸기)은 발급할 때 고르는 범위(`scopes`)로만 준다.
-//!   - 역할 `device`: 외부 기기. 이벤트 프레임(`event`)만 받아 이벤트 입구로 넘긴다(결정 0031).
+//!   - 역할 `device`: 외부 기기. 이벤트 프레임(`event`)만 받아 이벤트 입구로 넘긴다(결정 0031). 토큰에 범위
+//!     `android_control`이 있고 `hello.android`를 실으면 안드로이드 기기로 명령(`command`)도 받는다(결정 0073, [`android`]).
+//!   - 역할 `bridge`: 메신저 하나(카카오톡 등)를 잇는 프로그램(결정 0072, [`bridge`]). 사람이 아니라 중계라 받은 말
+//!     (`inbound`)과 보낼 글(`send`)만 오가고, 카드·명령은 없다. 대화는 `<플랫폼>:<방 ID>`다.
 //! - **연결**: `GET /v1/ws`(WebSocket). 첫 프레임 `hello{token}`으로 인증한다. 집 LAN·VPN에서 온 연결과, 설정
 //!   `[public] gateway_url`이 있으면 믿는 리버스 프록시를 거친 연결을 받는다. 실패가 많은 주소는 잠시 막는다.
 //!   HTTP(`/v1/files`, `/v1/history`, `/v1/push` 등, [`http`])는 `Authorization: Bearer <토큰>`.
@@ -19,6 +22,8 @@
 //!   둔다([`NotifyTarget`]). 닿는 앱이 하나도 없으면 Discord DM으로 간다.
 
 mod alerts;
+mod android;
+mod bridge;
 mod handover;
 mod http;
 mod methods;
@@ -26,6 +31,18 @@ mod notes;
 mod tasks;
 
 // 앱에서만 되는 연동 모듈이 메서드를 구현할 때 쓴다(지금은 기본 메서드뿐).
+pub use bridge::{BridgeChannel, bridge_of, bridge_of_platform, stored_hello};
+// 관리 페이지가 브리지의 능력과 받지 않은 보낸 사람을 읽을 때 쓴다.
+pub use bridge::{BridgeHello, IgnoredSender};
+// 안드로이드 기기(결정 0073): 관리 페이지가 기기가 마지막으로 알린 것을 읽을 때 쓴다.
+pub use android::{AndroidHello, stored_android};
+// 안드로이드 기기(결정 0073): Lucia의 도구가 명령을 보낸다.
+#[allow(unused_imports)]
+pub use android::{
+    AndroidDevice, AndroidError, AndroidScreen, COMMAND_TIMEOUT as ANDROID_COMMAND_TIMEOUT,
+    MAX_NODES as ANDROID_MAX_NODES, MAX_RESULT_BYTES as ANDROID_MAX_RESULT_BYTES,
+    MAX_SCREEN_BYTES as ANDROID_MAX_SCREEN_BYTES,
+};
 pub use handover::Handover;
 #[allow(unused_imports)]
 pub use methods::{AppMethod, CallContext, CallError, CallFuture};
@@ -108,13 +125,38 @@ pub mod scopes {
     /// Discord 알림 대화(DM)의 파일 받기(결정 0066). 다른 앱 대화의 파일은 범위 없이 받는다(결정 0067: 앱 대화는
     /// 하나). 토큰이 새면 DM으로 받은 파일을 모두 내려받을 수 있게 되어 기본은 없다.
     pub const OWNER_FILES: &str = "owner_files";
-    /// (이름, 관리 페이지 설명).
+    /// 단체방에서 부르기(결정 0072, 브리지): 여러 사람이 있는 방에서 부르면(멘션, 머리말, Lucia 메시지에 답장) 받는다.
+    /// 그 방의 답은 모두에게 보이므로 기본은 없다(Discord의 "다른 서버에서 부르기"와 같다).
+    pub const GROUP_CALLS: &str = "group_calls";
+    /// Lucia가 이 안드로이드 기기를 조작한다(결정 0073, 기기): `hello.android`로 알린 화면을 읽고 누르는 명령을 받고,
+    /// 화면 그림을 올린다(`POST /v1/files`). 기본은 없다.
+    pub const ANDROID_CONTROL: &str = "android_control";
+    /// 앱 역할의 범위 (이름, 관리 페이지 설명).
     pub const ALL: &[(&str, &str)] = &[
         (SECURITY_MODE, "권한 모드 바꾸기(/권한)"),
         (APP_TOOLS, "Lucia가 앱 기능 부르기"),
         (BROWSER_HANDOVER, "브라우저 화면 넘겨받기"),
         (OWNER_FILES, "Discord DM의 파일 받기"),
     ];
+    /// 브리지 역할의 범위.
+    pub const BRIDGE: &[(&str, &str)] = &[(GROUP_CALLS, "단체방에서 부르기")];
+    /// 기기 역할의 범위.
+    pub const DEVICE: &[(&str, &str)] = &[(ANDROID_CONTROL, "Lucia가 이 안드로이드 기기 조작")];
+
+    /// 이 역할의 토큰에 줄 수 있는 범위. 다른 역할의 범위는 줄 수 없다.
+    pub fn for_role(role: super::Role) -> &'static [(&'static str, &'static str)] {
+        match role {
+            super::Role::App => ALL,
+            super::Role::Bridge => BRIDGE,
+            super::Role::Device => DEVICE,
+        }
+    }
+}
+
+/// 이 클라이언트가 마지막으로 알린 능력(`hello`를 다듬은 JSON)을 두는 설정 키(결정 0072). 브리지의 `hello.bridge`와
+/// 나중의 안드로이드 기기의 `hello.android`가 쓴다. 관리 페이지와 엔진이 읽는다.
+pub fn hello_key(client_id: &str) -> String {
+    format!("client.{client_id}.hello")
 }
 
 /// 클라이언트의 역할.
@@ -124,6 +166,8 @@ pub enum Role {
     App,
     /// 외부 기기(이벤트만).
     Device,
+    /// 메신저 브리지(결정 0072): 바깥의 메신저 하나를 잇는 프로그램.
+    Bridge,
 }
 
 impl Role {
@@ -131,6 +175,7 @@ impl Role {
         match self {
             Self::App => "app",
             Self::Device => "device",
+            Self::Bridge => "bridge",
         }
     }
 
@@ -138,6 +183,7 @@ impl Role {
         match text {
             "app" => Some(Self::App),
             "device" => Some(Self::Device),
+            "bridge" => Some(Self::Bridge),
             _ => None,
         }
     }
@@ -146,6 +192,7 @@ impl Role {
         match self {
             Self::App => "앱",
             Self::Device => "기기",
+            Self::Bridge => "메신저 브리지",
         }
     }
 }
@@ -588,6 +635,10 @@ pub struct Gateway {
     late: Mutex<HashMap<String, LateCall>>,
     /// 알림을 앱 모두에 둘 때 울릴 곳과 넘기기(결정 0066).
     alerts: Mutex<alerts::Alerts>,
+    /// 메신저 브리지의 연결과 기록(결정 0072). 앱 연결 표(`conns`)와 따로 둔다.
+    bridges: bridge::Bridges,
+    /// 연결된 안드로이드 기기와 화면 그림 올리기 한도(결정 0073). 앱 연결 표(`conns`)와 따로 둔다.
+    androids: android::Androids,
     /// 자기 자신(넘기기를 때맞춰 하는 작업이 쓴다).
     me: OnceLock<std::sync::Weak<Gateway>>,
 }
@@ -631,6 +682,8 @@ impl Gateway {
             handover: OnceLock::new(),
             late: Mutex::new(HashMap::new()),
             alerts: Mutex::new(alerts::Alerts::default()),
+            bridges: bridge::Bridges::default(),
+            androids: android::Androids::default(),
             me: OnceLock::new(),
         });
         let _ = gw.me.set(Arc::downgrade(&gw));
@@ -814,13 +867,15 @@ impl Gateway {
         names
     }
 
-    /// 지금 연결되어 있는가.
+    /// 지금 연결되어 있는가(앱이든 메신저 브리지든 명령을 받는 안드로이드 기기든).
     pub fn online(&self, client_id: &str) -> bool {
         self.conns
             .lock()
             .expect("conns lock")
             .get(client_id)
             .is_some_and(|c| !c.tx.is_closed())
+            || self.bridge_online(client_id)
+            || self.android_online(client_id)
     }
 
     /// 끊겨 있어도 푸시로 깨울 수 있는가(자격 증명 + 그 앱의 등록 토큰).
@@ -977,6 +1032,8 @@ impl Gateway {
     /// 취소한 클라이언트의 연결을 끊는다.
     pub fn disconnect(&self, client_id: &str) {
         self.conns.lock().expect("conns lock").remove(client_id);
+        self.bridges.remove(client_id);
+        self.androids.remove(client_id);
     }
 
     /// 앱이 알린 자리를 둔다. 앞으로 오면 그때를 적는다(여러 앱 가운데 가장 최근에 앞에 온 것을 울린다).
@@ -1853,6 +1910,13 @@ enum ClientFrame {
         /// Lucia에게 내주는 기능(결정 0053): `{name, description, params, effect}`.
         #[serde(default)]
         tools: Vec<Value>,
+        /// 브리지가 알리는 능력(결정 0072, `docs/bridge-api.md` 3장). 틀린 꼴도 받아 [`BridgeHello::normalize`]가 다듬는다.
+        #[serde(default)]
+        bridge: Option<Value>,
+        /// 안드로이드 기기가 알리는 화면·능력(결정 0073, `docs/android-device-api.md` 3장). 기기 역할만 읽는다. 틀린 꼴도 받아
+        /// [`AndroidHello::normalize`]가 다듬는다.
+        #[serde(default)]
+        android: Option<Value>,
     },
     Message {
         #[serde(default)]
@@ -1939,6 +2003,16 @@ enum ClientFrame {
         #[serde(default)]
         key: Option<String>,
         text: String,
+    },
+    /// 안드로이드 기기가 데몬의 `command`에 답한다(결정 0073). 기기 역할의 연결만 받는다.
+    CommandResult {
+        id: String,
+        #[serde(default)]
+        ok: bool,
+        #[serde(default)]
+        data: Value,
+        #[serde(default)]
+        error: Option<CallErrorFrame>,
     },
     Ping,
 }
@@ -2084,14 +2158,16 @@ async fn serve_socket(gw: Arc<Gateway>, socket: WebSocket, ip: IpAddr) {
         return;
     }
     let first = tokio::time::timeout(HELLO_TIMEOUT, stream.next()).await;
-    let (token, resume, features, tools) = match first {
+    let (token, resume, features, tools, bridge_hello, android_hello) = match first {
         Ok(Some(Ok(Message::Text(text)))) => match serde_json::from_str::<ClientFrame>(&text) {
             Ok(ClientFrame::Hello {
                 token,
                 resume,
                 features,
                 tools,
-            }) => (token, resume, features, tools),
+                bridge,
+                android,
+            }) => (token, resume, features, tools, bridge, android),
             _ => {
                 let _ = sink
                     .send(send(error_frame("hello_required", "첫 프레임은 hello")))
@@ -2114,9 +2190,15 @@ async fn serve_socket(gw: Arc<Gateway>, socket: WebSocket, ip: IpAddr) {
     };
     match Role::parse(&client.role) {
         Some(Role::App) => {}
-        // 기기(결정 0021의 자리, 결정 0031 밑작업): 이벤트 프레임만 받는다. 이벤트 입구가 없으면 받지 않는다.
+        // 메신저 브리지(결정 0072): 받은 말과 보낼 글만 오간다.
+        Some(Role::Bridge) => {
+            bridge::serve(&gw, sink, stream, client, resume, bridge_hello).await;
+            return;
+        }
+        // 기기(결정 0021의 자리, 결정 0031 밑작업): 이벤트 프레임을 받고, 범위가 있으면 안드로이드 명령도 받는다
+        // (결정 0073). 이벤트 입구가 없으면 받지 않는다.
         Some(Role::Device) if gw.events().is_some() => {
-            serve_device(&gw, sink, stream, &client).await;
+            android::serve(&gw, sink, stream, &client, android_hello).await;
             return;
         }
         _ => {
@@ -2310,80 +2392,6 @@ fn welcome_frame(
     frame
 }
 
-/// 기기 연결: `event`와 `ping`만 받는다. 말 보내기·카드 누르기는 사람의 일이라 받지 않는다.
-async fn serve_device(
-    gw: &Gateway,
-    mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
-    mut stream: futures_util::stream::SplitStream<WebSocket>,
-    client: &lucia_store::Client,
-) {
-    let send = |v: Value| Message::Text(v.to_string().into());
-    gw.touch(&client.id);
-    tracing::info!(client = %client.id, name = %client.name, "기기 연결");
-    let welcome = json!({
-        "type": "welcome",
-        "v": PROTOCOL_VERSION,
-        "client": client.id,
-        "name": client.name,
-        "role": client.role,
-        "capabilities": { "events": true, "max_event_chars": crate::events::EVENT_TEXT_MAX, "activity": true },
-    });
-    if sink.send(send(welcome)).await.is_err() {
-        return;
-    }
-    let (ping_every, idle_limit) = gw.heartbeat;
-    let mut ping = tokio::time::interval(ping_every);
-    ping.tick().await;
-    let mut last_heard = Instant::now();
-    let mut budget = EventBudget(VecDeque::new());
-    loop {
-        tokio::select! {
-            _ = ping.tick() => {
-                if last_heard.elapsed() > idle_limit
-                    || sink.send(Message::Ping(Default::default())).await.is_err()
-                {
-                    break;
-                }
-            }
-            incoming = stream.next() => {
-                last_heard = Instant::now();
-                let text = match incoming {
-                    Some(Ok(Message::Text(text))) => text,
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                    Some(Ok(Message::Binary(_))) => {
-                        let _ = sink.send(send(error_frame("bad_frame", "글 프레임(JSON)만 받는다"))).await;
-                        continue;
-                    }
-                    _ => break,
-                };
-                if !gw.still_active(&client.id) {
-                    let _ = sink.send(send(error_frame("unauthorized", "토큰이 취소됐다"))).await;
-                    break;
-                }
-                gw.touch(&client.id);
-                let reply = match serde_json::from_str::<ClientFrame>(&text) {
-                    Ok(ClientFrame::Ping) => json!({"type": "pong"}),
-                    Ok(ClientFrame::Event { key, text }) => {
-                        take_event(gw, &mut budget, &client.name, key.as_deref(), &text)
-                    }
-                    Ok(ClientFrame::Activity { pc, idle_seconds, zone }) => {
-                        match gw.take_activity(&client.id, pc.as_deref(), idle_seconds, zone.as_deref()) {
-                            Ok(()) => json!({"type": "activity_ok"}),
-                            Err(why) => error_frame("bad_frame", why),
-                        }
-                    }
-                    Ok(_) => error_frame("forbidden", "기기는 이벤트만 보낸다"),
-                    Err(_) => error_frame("bad_frame", "모르는 프레임"),
-                };
-                if sink.send(send(reply)).await.is_err() {
-                    break;
-                }
-            }
-        }
-    }
-    tracing::info!(client = %client.id, "기기 연결 끊김");
-}
-
 /// 프레임 하나를 처리한다. 바로 돌려줄 것이 있으면 돌려준다.
 async fn handle_frame(
     gw: &Arc<Gateway>,
@@ -2506,6 +2514,9 @@ async fn handle_frame(
             } else {
                 Some(error_frame("bad_ref", "기다리는 부탁이 아니다"))
             }
+        }
+        ClientFrame::CommandResult { .. } => {
+            Some(error_frame("forbidden", "앱은 기기 명령에 답하지 않는다"))
         }
         ClientFrame::Message {
             text,
@@ -2768,6 +2779,46 @@ fn card_json(card: &Card) -> Value {
     })
 }
 
+impl Gateway {
+    /// 보낼 파일을 보관소에 두고 프레임에 실을 목록(`{id, name, size, mime, kind}`)을 만든다. 보관소에 이미 있는
+    /// 파일이면 사본을 만들지 않고 그 ID를 이 대화가 받을 수 있게 한다(결정 0066: 기록의 `files`와 같은 ID).
+    fn save_out_files(
+        &self,
+        files: &[lucia_core::OutFile],
+        conversation: &ConversationId,
+    ) -> Result<Vec<Value>, ChannelError> {
+        let store = self
+            .files
+            .get()
+            .ok_or_else(|| ChannelError::Send("파일 저장소가 없다".into()))?;
+        let mut listed = Vec::new();
+        for f in files {
+            let known = f.id.as_deref().and_then(|id| store.get(id));
+            let rec = match known {
+                Some(rec) => {
+                    self.store
+                        .lock()
+                        .expect("store lock")
+                        .grant_file(&rec.id, &conversation.0, Utc::now())
+                        .map_err(|e| ChannelError::Send(e.to_string()))?;
+                    rec
+                }
+                None => store
+                    .save("out", &f.name, &f.bytes, Some(&conversation.0), Utc::now())
+                    .map_err(ChannelError::Send)?,
+            };
+            listed.push(json!({
+                "id": rec.id,
+                "name": rec.name,
+                "size": rec.size,
+                "mime": rec.mime,
+                "kind": rec.kind,
+            }));
+        }
+        Ok(listed)
+    }
+}
+
 impl ChannelAdapter for Gateway {
     fn platform(&self) -> &str {
         PLATFORM
@@ -2821,36 +2872,7 @@ impl ChannelAdapter for Gateway {
                     self.deliver_to(&client, "text", json!({"type": "text", "body": p}), p)?;
                 }
                 // 파일은 저장해 두고 ID로 알린다(앱은 `GET /v1/files/<ID>`로 받는다). 상자에 큰 덩어리를 넣지 않는다.
-                // 보관소에 이미 있는 파일이면 사본을 만들지 않고 그 ID를 이 대화가 받을 수 있게 한다(결정 0066:
-                // 기록의 `files`와 같은 ID).
-                let store = self
-                    .files
-                    .get()
-                    .ok_or_else(|| ChannelError::Send("파일 저장소가 없다".into()))?;
-                let mut listed = Vec::new();
-                for f in &files {
-                    let known = f.id.as_deref().and_then(|id| store.get(id));
-                    let rec = match known {
-                        Some(rec) => {
-                            self.store
-                                .lock()
-                                .expect("store lock")
-                                .grant_file(&rec.id, &conversation.0, Utc::now())
-                                .map_err(|e| ChannelError::Send(e.to_string()))?;
-                            rec
-                        }
-                        None => store
-                            .save("out", &f.name, &f.bytes, Some(&conversation.0), Utc::now())
-                            .map_err(ChannelError::Send)?,
-                    };
-                    listed.push(json!({
-                        "id": rec.id,
-                        "name": rec.name,
-                        "size": rec.size,
-                        "mime": rec.mime,
-                        "kind": rec.kind,
-                    }));
-                }
+                let listed = self.save_out_files(&files, &conversation)?;
                 let preview = if last.trim().is_empty() {
                     format!("파일 {}개", listed.len())
                 } else {
@@ -2945,7 +2967,7 @@ impl ChannelAdapter for Gateway {
     }
 }
 
-/// 엔진이 받는 채널: 대화 ID로 Discord(또는 다른 기본 채널)와 앱을 가른다.
+/// 엔진이 받는 채널: 대화 ID로 Discord(또는 다른 기본 채널)와 앱, 메신저 브리지를 가른다.
 pub struct RouterChannel<D> {
     primary: Arc<D>,
     gateway: Arc<Gateway>,
@@ -2961,6 +2983,32 @@ enum Route {
     Primary,
     /// 앱이 연결되어 있지 않고 푸시도 없어 기본 채널의 알림 대화로.
     Fallback(ConversationId),
+    /// 이 메신저 브리지의 방으로(결정 0072). 연결돼 있지 않으면 알림 대화로 돌린다.
+    Bridge(Box<lucia_store::Client>),
+}
+
+/// 소유자의 알림 대화(결정 0072): 브리지가 끊겼거나 브리지로 못 보내는 것(카드, 파일)이 가는 곳.
+enum Notify {
+    /// 알림 받을 곳이 앱이고 닿는 앱이 있다(앱 모두).
+    App(ConversationId),
+    /// 기본 채널의 알림 대화(Discord DM).
+    Primary(ConversationId),
+}
+
+impl Notify {
+    /// 사용자에게 보이는 이름("확인할 카드를 …으로 보냈습니다").
+    fn label(&self) -> &'static str {
+        match self {
+            Self::App(_) => "앱",
+            Self::Primary(_) => "Discord DM",
+        }
+    }
+
+    fn conversation(&self) -> &ConversationId {
+        match self {
+            Self::App(c) | Self::Primary(c) => c,
+        }
+    }
 }
 
 impl<D: ChannelAdapter> RouterChannel<D> {
@@ -2978,22 +3026,43 @@ impl<D: ChannelAdapter> RouterChannel<D> {
         }
     }
 
-    /// 기본 채널의 알림 대화(Discord DM).
+    /// 기본 채널의 알림 대화(Discord DM). 앱 대화나 브리지 대화는 알림 대화가 아니다.
     fn fallback_target(&self) -> Option<ConversationId> {
-        self.store
+        let stored = self
+            .store
             .lock()
             .expect("store lock")
             .setting(lucia_store::keys::NOTIFY_CONVERSATION)
             .ok()
             .flatten()
             .map(ConversationId)
-            .or_else(|| self.default_notify.clone())
-            .filter(|c| client_of(&c.0).is_none())
+            .or_else(|| self.default_notify.clone());
+        stored.filter(|c| client_of(&c.0).is_none() && self.bridge_of(c).is_none())
+    }
+
+    /// 이 대화를 맡은 브리지(취소하지 않은 것).
+    fn bridge_of(&self, conversation: &ConversationId) -> Option<lucia_store::Client> {
+        bridge_of(&self.store.lock().expect("store lock"), &conversation.0)
+    }
+
+    /// 소유자의 알림 대화: 알림 받을 곳이 앱이고 닿는 앱이 있으면 앱 모두, 아니면 기본 채널의 알림 대화.
+    fn notify_route(&self) -> Result<Notify, ChannelError> {
+        let app = notify_client(&self.store.lock().expect("store lock")).is_some()
+            && self.gateway.reachable(ALL_APPS);
+        if app {
+            return Ok(Notify::App(conversation(ALL_APPS)));
+        }
+        self.fallback_target()
+            .map(Notify::Primary)
+            .ok_or(ChannelError::Closed)
     }
 
     fn route(&self, conversation: &ConversationId) -> Result<Route, ChannelError> {
         let Some(client) = client_of(&conversation.0) else {
-            return Ok(Route::Primary);
+            return Ok(match self.bridge_of(conversation) {
+                Some(bridge) => Route::Bridge(Box::new(bridge)),
+                None => Route::Primary,
+            });
         };
         // 앱 대화는 하나라(결정 0067) 어느 앱이든 닿으면 앱으로 보낸다(모든 앱의 상자에 들어간다).
         if self.gateway.reachable(ALL_APPS) {
@@ -3006,6 +3075,112 @@ impl<D: ChannelAdapter> RouterChannel<D> {
         self.fallback_target()
             .map(Route::Fallback)
             .ok_or(ChannelError::Closed)
+    }
+
+    /// 알림 대화로 글을 보낸다.
+    async fn send_notify(&self, to: &Notify, message: Outbound) -> Result<usize, ChannelError> {
+        let message = retarget(message, to.conversation().clone());
+        match to {
+            Notify::App(_) => self.gateway.send(message).await,
+            Notify::Primary(_) => self.primary.send(self.plain(message)).await,
+        }
+    }
+
+    /// 메신저 브리지 방으로 보낸다(결정 0072). 브리지가 끊겨 있으면 알림 대화로 돌린다(1인 비서라 답이 사라지면
+    /// 안 된다). 브리지가 파일을 못 받으면 글은 방에, 파일은 알림 대화로 보내고 방에 그렇다고 적는다.
+    async fn send_bridge(
+        &self,
+        bridge: &lucia_store::Client,
+        message: Outbound,
+    ) -> Result<usize, ChannelError> {
+        let channel = BridgeChannel::new(self.gateway.clone(), bridge);
+        if self.gateway.bridge_online(&bridge.id) {
+            let hello = channel.hello();
+            if let Outbound::Files {
+                conversation,
+                body,
+                files,
+            } = &message
+                && !hello.files
+            {
+                return self
+                    .send_files_elsewhere(&channel, bridge, conversation, body, files)
+                    .await;
+            }
+            match channel.send(self.plain(message.clone())).await {
+                // 보내는 사이 연결이 끊겼다: 돌린다.
+                Err(ChannelError::Closed) => {}
+                other => return other,
+            }
+        }
+        // 끊겨 있다: 진행 안내는 버리고, 글과 파일은 알림 대화로 보낸다.
+        let line = format!("({} 연결이 끊겨 여기로 보냅니다)", bridge.name);
+        let prefixed = |body: String| {
+            if body.trim().is_empty() {
+                line.clone()
+            } else {
+                format!("{line}\n{body}")
+            }
+        };
+        let message = match message {
+            Outbound::Note { .. } => return Ok(0),
+            Outbound::Text { conversation, body } => Outbound::Text {
+                conversation,
+                body: prefixed(body),
+            },
+            Outbound::Files {
+                conversation,
+                body,
+                files,
+            } => Outbound::Files {
+                conversation,
+                body: prefixed(body),
+                files,
+            },
+        };
+        tracing::info!(client = %bridge.id, "브리지가 연결되어 있지 않아 알림 대화로 보낸다");
+        let to = self.notify_route()?;
+        self.send_notify(&to, message).await
+    }
+
+    /// 파일을 못 받는 브리지: 파일은 알림 대화로, 글과 안내 한 줄은 브리지 방으로.
+    async fn send_files_elsewhere(
+        &self,
+        channel: &BridgeChannel,
+        bridge: &lucia_store::Client,
+        conversation: &ConversationId,
+        body: &str,
+        files: &[lucia_core::OutFile],
+    ) -> Result<usize, ChannelError> {
+        let count = files.len();
+        let line = match self.notify_route() {
+            Ok(to) => {
+                let note = Outbound::Files {
+                    conversation: conversation.clone(),
+                    body: format!("({}에서 보낸 파일입니다)", bridge.name),
+                    files: files.to_vec(),
+                };
+                match self.send_notify(&to, note).await {
+                    Ok(_) => format!("(파일 {count}개는 {}으로 보냈습니다)", to.label()),
+                    Err(err) => {
+                        tracing::warn!(%err, "브리지로 못 보내는 파일을 알림 대화로 보내지 못했다");
+                        format!("(파일 {count}개는 이 메신저로 보낼 수 없어 보내지 못했습니다)")
+                    }
+                }
+            }
+            Err(_) => format!("(파일 {count}개는 이 메신저로 보낼 수 없어 보내지 못했습니다)"),
+        };
+        let text = if body.trim().is_empty() {
+            line
+        } else {
+            format!("{body}\n{line}")
+        };
+        channel
+            .send(self.plain(Outbound::Text {
+                conversation: conversation.clone(),
+                body: text,
+            }))
+            .await
     }
 }
 
@@ -3083,6 +3258,7 @@ impl<D: ChannelAdapter> ChannelAdapter for RouterChannel<D> {
             Route::App(to) => self.gateway.send(retarget(message, to)).await,
             Route::Primary => self.primary.send(self.plain(message)).await,
             Route::Fallback(to) => self.primary.send(self.plain(retarget(message, to))).await,
+            Route::Bridge(bridge) => self.send_bridge(&bridge, message).await,
         }
     }
 
@@ -3091,6 +3267,13 @@ impl<D: ChannelAdapter> ChannelAdapter for RouterChannel<D> {
             Route::App(to) => self.gateway.typing(&to).await,
             Route::Primary => self.primary.typing(conversation).await,
             Route::Fallback(to) => self.primary.typing(&to).await,
+            // 끊긴 브리지에는 입력 중 표시를 하지 않는다(답은 알림 대화로 간다).
+            Route::Bridge(bridge) if self.gateway.bridge_online(&bridge.id) => {
+                BridgeChannel::new(self.gateway.clone(), &bridge)
+                    .typing(conversation)
+                    .await
+            }
+            Route::Bridge(_) => Ok(()),
         }
     }
 
@@ -3105,14 +3288,41 @@ impl<D: ChannelAdapter> ChannelAdapter for RouterChannel<D> {
                 card.conversation = to;
                 self.primary.send_card(card).await
             }
+            // 카드는 브리지로 보내지 않는다(결정 0072): 버튼이 없고, 승인은 강하게 확인된 채널에서만 한다.
+            // 소유자의 알림 대화로 보내고, 브리지 방에는 보냈다는 한 줄만 남긴다.
+            Route::Bridge(bridge) => {
+                let to = self.notify_route()?;
+                let (room, title) = (card.conversation.clone(), card.title.clone());
+                card.conversation = to.conversation().clone();
+                let message_ref = match &to {
+                    Notify::App(_) => self.gateway.send_card(card).await,
+                    Notify::Primary(_) => self.primary.send_card(card).await,
+                }?;
+                if self.gateway.bridge_online(&bridge.id) {
+                    let line = Outbound::Text {
+                        conversation: room,
+                        body: format!("확인할 카드를 {}으로 보냈습니다: {title}", to.label()),
+                    };
+                    if let Err(err) = BridgeChannel::new(self.gateway.clone(), &bridge)
+                        .send(self.plain(line))
+                        .await
+                    {
+                        tracing::warn!(%err, "브리지 방에 카드를 보냈다는 줄을 남기지 못했다");
+                    }
+                }
+                Ok(message_ref)
+            }
         }
     }
 
     async fn close_card(&self, message_ref: &str, card: &Card) -> Result<(), ChannelError> {
         if client_of(message_ref).is_some() {
             self.gateway.close_card(message_ref, card).await
-        } else if client_of(&card.conversation.0).is_some() {
-            // 앱이 끊겨 있어 기본 채널로 보냈던 카드: 닫을 때도 그 대화로.
+        } else if client_of(&card.conversation.0).is_some()
+            || self.bridge_of(&card.conversation).is_some()
+        {
+            // 앱이 끊겨 있어 기본 채널로 보냈던 카드, 또는 브리지 대화의 카드를 알림 대화(Discord DM)로 보냈던 것:
+            // 닫을 때도 그 대화로.
             let mut card = card.clone();
             card.conversation = self.fallback_target().ok_or(ChannelError::Closed)?;
             self.primary.close_card(message_ref, &card).await
@@ -3126,14 +3336,14 @@ impl<D: ChannelAdapter> ChannelAdapter for RouterChannel<D> {
         parent: &ConversationId,
         name: &str,
     ) -> Result<ConversationId, ChannelError> {
-        if client_of(&parent.0).is_some() {
+        if client_of(&parent.0).is_some() || self.bridge_of(parent).is_some() {
             return Err(ChannelError::Unsupported("스레드"));
         }
         self.primary.open_thread(parent, name).await
     }
 
     /// 스티커: 앱 대화는 앱 목록의 스티커(결정 0045), 그 밖은 기본 채널의 서버 스티커(결정 0044).
-    /// 앱이 끊겨 알림 대화로 돌릴 때는 보내지 않는다(그곳에는 앱 스티커가 없다).
+    /// 앱이 끊겨 알림 대화로 돌릴 때는 보내지 않는다(그곳에는 앱 스티커가 없다). 브리지 대화에는 스티커가 없다.
     async fn send_sticker(
         &self,
         conversation: &ConversationId,
@@ -3142,7 +3352,7 @@ impl<D: ChannelAdapter> ChannelAdapter for RouterChannel<D> {
         match self.route(conversation)? {
             Route::App(to) => self.gateway.send_sticker(&to, sticker_id).await,
             Route::Primary => self.primary.send_sticker(conversation, sticker_id).await,
-            Route::Fallback(_) => Err(ChannelError::Unsupported("스티커")),
+            Route::Fallback(_) | Route::Bridge(_) => Err(ChannelError::Unsupported("스티커")),
         }
     }
 
