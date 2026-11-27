@@ -471,7 +471,10 @@ pub fn run_checks(cfg: &Config) -> Vec<Check> {
     }
 
     match crate::app::open_store(cfg) {
-        Ok(_) => checks.push(check("저장소", true, cfg.db_path().display().to_string())),
+        Ok(store) => {
+            checks.push(check("저장소", true, cfg.db_path().display().to_string()));
+            checks.push(addons_check(cfg, &store.lock().expect("store lock")));
+        }
         Err(err) => checks.push(check("저장소", false, format!("{err:#}"))),
     }
     // 관리 화면(결정 0061): 정적 빌드가 바이너리에 들어 있고, 틀이 가리키는 파일이 모두 있는가.
@@ -517,4 +520,66 @@ pub fn run_checks(cfg: &Config) -> Vec<Check> {
         ));
     }
     checks
+}
+
+/// 애드온(결정 0074): 설치·켜짐·검토 대기·확인 전 도구, 그리고 런처가 쓸 python3. 돌고 있는지는 관리 화면 "애드온"에서 본다
+/// (점검은 데몬에 붙지 않는다).
+fn addons_check(cfg: &Config, store: &lucia_store::Store) -> Check {
+    if !cfg.addons.enabled {
+        return check(
+            "애드온",
+            true,
+            "설정 파일에서 껐다([addons] enabled = false)",
+        );
+    }
+    let rows = store.addons().unwrap_or_default();
+    if rows.is_empty() {
+        return check(
+            "애드온",
+            true,
+            "설치된 것이 없다(luciad addon install <디렉터리|zip>)",
+        );
+    }
+    let python = crate::addons::sandbox::which_python().ok();
+    let mut notes = Vec::new();
+    let mut ok = python.is_some();
+    if python.is_none() {
+        notes.push("python3이 없어 애드온을 띄우지 못한다".to_owned());
+    }
+    for a in &rows {
+        let versions = store.addon_versions(&a.id).unwrap_or_default();
+        let active = versions.iter().find(|v| v.status == "active");
+        let review = versions.iter().find(|v| v.status == "review");
+        let mut line = format!(
+            "{} {}{}",
+            a.id,
+            active.map(|v| v.version.as_str()).unwrap_or("(확인 전)"),
+            if a.enabled { " 켜짐" } else { " 꺼짐" }
+        );
+        if let Some(r) = review {
+            line.push_str(&format!(", 검토 대기 {}", r.version));
+        }
+        if let Some(m) =
+            active.and_then(|v| crate::addons::manifest::Manifest::from_json(&v.manifest).ok())
+        {
+            let grades = store.addon_tool_grades(&a.id).unwrap_or_default();
+            let pending = m
+                .tools
+                .iter()
+                .filter(|t| {
+                    !grades
+                        .iter()
+                        .any(|g| g.name == t.name && g.decl_hash == t.decl_hash())
+                })
+                .count();
+            if pending > 0 {
+                line.push_str(&format!(", 확인 전 도구 {pending}개"));
+                if a.enabled {
+                    ok = false;
+                }
+            }
+        }
+        notes.push(line);
+    }
+    check("애드온", ok, notes.join(" · "))
 }

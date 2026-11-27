@@ -61,6 +61,12 @@
       "url": "/connections"
     },
     {
+      "name": "/addons",
+      "set": "healthy",
+      "status": 200,
+      "url": "/addons"
+    },
+    {
       "name": "/browser",
       "set": "healthy",
       "status": 200,
@@ -283,6 +289,12 @@
       "url": "/connections"
     },
     {
+      "name": "/addons",
+      "set": "fresh",
+      "status": 200,
+      "url": "/addons"
+    },
+    {
       "name": "/browser",
       "set": "fresh",
       "status": 200,
@@ -503,6 +515,12 @@
       "set": "troubled",
       "status": 200,
       "url": "/connections"
+    },
+    {
+      "name": "/addons",
+      "set": "troubled",
+      "status": 200,
+      "url": "/addons"
     },
     {
       "name": "/browser",
@@ -727,6 +745,12 @@
       "url": "/connections"
     },
     {
+      "name": "/addons",
+      "set": "full",
+      "status": 200,
+      "url": "/addons"
+    },
+    {
       "name": "/browser",
       "set": "full",
       "status": 200,
@@ -949,6 +973,12 @@
       "url": "/connections"
     },
     {
+      "name": "/addons",
+      "set": "alt",
+      "status": 200,
+      "url": "/addons"
+    },
+    {
       "name": "/browser",
       "set": "alt",
       "status": 200,
@@ -1171,6 +1201,12 @@
       "url": "/connections"
     },
     {
+      "name": "/addons",
+      "set": "open",
+      "status": 200,
+      "url": "/addons"
+    },
+    {
       "name": "/browser",
       "set": "open",
       "status": 200,
@@ -1391,6 +1427,12 @@
       "set": "stress",
       "status": 200,
       "url": "/connections"
+    },
+    {
+      "name": "/addons",
+      "set": "stress",
+      "status": 200,
+      "url": "/addons"
     },
     {
       "name": "/browser",

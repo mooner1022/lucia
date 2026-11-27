@@ -47,6 +47,8 @@ pub enum Page {
     /// 생각 틱과 상황판(결정 0071).
     Thinking,
     Connections,
+    /// 애드온(제안 addons.md): 설치본 검토, 켜기·끄기, 도구 등급, 설정·비밀.
+    Addons,
     Browser,
     /// 설정: 안전과 한도.
     Safety,
@@ -60,7 +62,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::Overview,
         Page::Work,
         Page::Automation,
@@ -71,6 +73,7 @@ impl Page {
         Page::Expressions,
         Page::Thinking,
         Page::Connections,
+        Page::Addons,
         Page::Browser,
         Page::Safety,
         Page::Notify,
@@ -94,6 +97,7 @@ impl Page {
             Self::Expressions => "/expressions",
             Self::Thinking => "/thinking",
             Self::Connections => "/connections",
+            Self::Addons => "/addons",
             Self::Browser => "/browser",
             Self::Safety => "/settings",
             Self::Notify => "/settings/notify",
@@ -116,6 +120,7 @@ impl Page {
             Self::Expressions => "이모지·스티커",
             Self::Thinking => "생각",
             Self::Connections => "연결",
+            Self::Addons => "애드온",
             Self::Browser => "브라우저",
             Self::Safety => "설정 · 안전",
             Self::Notify => "설정 · 알림",
@@ -394,6 +399,8 @@ pub struct Snapshot {
     pub profile: ProfileView,
     /// 초기 설정(결정 0064).
     pub setup: SetupView,
+    /// 애드온(제안 addons.md).
+    pub addons: super::addons::AddonsView,
 }
 
 /// 이미지 생성(결정 0046).

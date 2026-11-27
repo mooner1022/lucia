@@ -374,6 +374,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 goal: parent.as_ref().map(|p| p.goal.clone()),
                 goal_review: false,
                 chat: None,
+                public: false,
             },
         );
         let mut attempt = first_id.clone();

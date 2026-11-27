@@ -427,6 +427,89 @@ impl ApprovalKind for AndroidActionKind {
     }
 }
 
+/// 애드온 동작(제안 addons.md 4.10): 카드에 보인 내용 그대로 애드온에 실행을 맡긴다. 결과를 모르면 실패로 남긴다.
+pub struct AddonActionKind {
+    pub exec: Option<Arc<dyn super::AddonActionExec>>,
+}
+
+impl ApprovalKind for AddonActionKind {
+    fn kind(&self) -> &'static str {
+        crate::addons::KIND
+    }
+    fn label(&self) -> &'static str {
+        "애드온 동작"
+    }
+    fn not_done(&self) -> &'static str {
+        "실행하지 않았습니다"
+    }
+    fn card(
+        &self,
+        approval: &Approval,
+        conversation: ConversationId,
+        tz: chrono_tz::Tz,
+        state: CardState<'_>,
+    ) -> Card {
+        super::addon_card(approval, conversation, tz, state)
+    }
+    fn resume_wanted(&self, approval: &Approval) -> bool {
+        !self
+            .exec
+            .as_ref()
+            .is_some_and(|e| e.delivered_live(&approval.id))
+    }
+    fn execute<'a>(
+        &'a self,
+        approval: &'a Approval,
+        _ctx: &'a KindCtx,
+        _input: Option<&'a lucia_core::SecretText>,
+    ) -> BoxFut<'a, Executed> {
+        Box::pin(async move {
+            let result = match &self.exec {
+                Some(exec) => exec.run_approved(&approval.id, &approval.payload).await,
+                None => Err("애드온을 쓸 수 없는 실행이다".to_owned()),
+            };
+            tracing::info!(id = %approval.id, ok = result.is_ok(), "승인된 애드온 동작 결과");
+            // 기록(이어 하기 메모에 들어간다)은 데몬이 쓴 말만, 애드온의 글은 카드에만(이스케이프해서).
+            let e = super::escape_markdown;
+            match result {
+                Ok(note) => Executed {
+                    ok: true,
+                    activity: "addon_act",
+                    status: format!("✅ {}", e(&note)),
+                    record: "실행했다(결과는 애드온의 조회 도구로 확인한다)".into(),
+                    tone: CardTone::Success,
+                },
+                Err(why) if why.starts_with("결과 모름") => Executed {
+                    ok: false,
+                    activity: "addon_unknown",
+                    status: format!("⚠️ {}", e(&why)),
+                    record: "결과 모름: 실행됐을 수 있다. 애드온의 조회 도구로 확인한다".into(),
+                    tone: CardTone::Danger,
+                },
+                Err(why) => Executed {
+                    ok: false,
+                    activity: "addon_failed",
+                    record: "실행하지 않았거나 실패했다(까닭은 카드와 활동 기록)".into(),
+                    status: format!("❌ {}", e(&why)),
+                    tone: CardTone::Danger,
+                },
+            }
+        })
+    }
+    fn closed(&self, approval: &Approval, why: &str, _ctx: &KindCtx) {
+        if let Some(exec) = &self.exec {
+            exec.closed(&approval.id, why);
+        }
+    }
+    fn interrupted(&self) -> (&'static str, &'static str, &'static str) {
+        (
+            "addon_unknown",
+            "실행 도중 데몬이 멈춤(결과 모름)",
+            "⚠️ 실행 도중 데몬이 멈춰 결과를 모릅니다. 애드온의 조회 기능으로 확인하고 필요하면 다시 요청해 주세요.",
+        )
+    }
+}
+
 const WRITE_INTERRUPTED: (&str, &str, &str) = (
     "write_failed",
     "처리 도중 데몬이 멈춤",

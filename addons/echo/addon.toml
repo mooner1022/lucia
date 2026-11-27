@@ -1,0 +1,52 @@
+# 시험용 애드온(제안 docs/proposals/addons.md): 데몬의 애드온 길(설치·검토·등급·카드·실행)을 바깥 서비스 없이 확인한다.
+id = "echo"
+name = "에코(시험)"
+version = "0.1.0"
+about = "시험용: 글을 되돌려주고, 데이터 디렉터리에 메모를 남기고, 가짜 구매를 한다"
+python = ">=3.12"
+entry = "main.py"
+hosts = []
+
+[[setting]]
+name = "greeting"
+label = "인사말"
+about = "echo.say가 앞에 붙이는 말"
+type = "text"
+default = "에코"
+
+[[setting]]
+name = "price"
+label = "가짜 값(원)"
+type = "decimal"
+default = "1000"
+
+[[secret]]
+name = "token"
+label = "시험 토큰"
+about = "비밀 전달 시험용(값은 결과에 넣지 않고 있는지만 알린다)"
+
+[[tool]]
+name = "echo.say"
+description = "받은 글을 인사말과 함께 그대로 돌려준다(시험용)"
+effect = "read"
+params = '{"type": "object", "properties": {"text": {"type": "string", "description": "돌려줄 글"}}, "required": ["text"]}'
+
+[[tool]]
+name = "echo.slow"
+description = "seconds초 기다렸다 답한다(늦은 결과 시험용)"
+effect = "read"
+timeout = 120
+params = '{"type": "object", "properties": {"seconds": {"type": "integer"}}}'
+
+[[tool]]
+name = "echo.note"
+description = "데이터 디렉터리의 메모 파일에 한 줄을 남긴다(쓰기 카드 시험용)"
+effect = "write"
+params = '{"type": "object", "properties": {"line": {"type": "string"}}, "required": ["line"]}'
+
+[[tool]]
+name = "echo.buy"
+description = "가짜 구매(돈 카드 시험용). 실제로는 데이터 디렉터리에 영수증만 남긴다"
+effect = "money"
+private = true
+params = '{"type": "object", "properties": {"item": {"type": "string"}, "qty": {"type": "integer", "minimum": 1}}, "required": ["item", "qty"]}'

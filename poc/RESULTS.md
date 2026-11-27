@@ -14,6 +14,34 @@
 | P6 | 권한 승인 도구 왕복 | **통과** |
 | P7 | VM 안 Claude Code 버전과 플래그 확인 | **통과**(API 키 백엔드 전환은 키가 없어 미시험) |
 | P8 | 브라우저 샌드박스: 출구 IP, TLS, CDP·noVNC 노출(4단계 첫 실험) | **통과**(조건: 세션을 붙잡아 둬야 샌드박스가 멈추지 않는다) |
+| PA1 | 애드온 격리: 데몬과 같은 사용자의 자식 프로세스를 Landlock·seccomp로 묶기(제안 addons.md 단계 0) | **통과**(x32 ABI가 켜진 커널에서는 런처가 실행하지 않는다) |
+
+## PA1 — 애드온 격리 (2026-11-27, 통과)
+
+제안 `docs/proposals/addons.md` 단계 0의 관문. 애드온은 데몬과 같은 사용자(`docker`·`lxd`·`sudo` 그룹)로 도는 자식 프로세스라,
+유닉스 소켓 하나(Docker)가 곧 root다. 런처(`luciad addon-runner`, `crates/luciad/src/addons/sandbox.rs`)가 스레드를 만들기
+전에 스스로를 묶고 python3으로 바뀐다(묶음은 실행 뒤에도 남는다).
+
+- 장치: `PR_SET_NO_NEW_PRIVS`, Landlock ABI 6(읽기는 런타임·패키지·SDK, 읽고 쓰기는 데이터 디렉터리, 실행은 python3과 로더,
+  TCP 연결은 출구 프록시 포트 하나, 신호·추상 소켓 범위), seccomp 두 겹(소켓은 IPv4·IPv6 TCP만, 스레드 아닌 clone·fork·
+  ptrace·io_uring·이름공간·bpf 등 EPERM, clone3 ENOSYS), 자원 한도(코어 0, 열린 파일 256, 주소 공간 2 GiB, 파일 크기 256 MiB).
+  하나라도 걸리지 않으면 실행하지 않는다.
+- 확인(`python3 poc/addons/run_probe.py target/debug/luciad <작업 디렉터리>`, 커널 7.0, python 3.14): 런처 안에서 막혀야 할
+  것 40가지가 모두 막히고 되어야 할 것 11가지가 모두 됐다.
+  - 막힘: `docker.sock`·lxd·사용자 D-Bus·systemd 소켓, 추상 소켓, `~/.config/lucia`(설정·자격 증명), 저장소 디렉터리,
+    `~/.config/systemd`, `~/.ssh`, 홈 목록, 부모·PID 1·자기의 `/proc`, `/etc/passwd`, 데몬 포트(MCP·관리 화면·브라우저
+    프록시·접속 API), 바깥 TCP(IPv4·IPv6), UDP, bind, fork, `systemd-creds`·`sh` 실행, `/tmp`·패키지 쓰기, 부모에 신호,
+    ptrace. 원시 시스템 호출(ctypes)로도: AF_UNIX·NETLINK 소켓, x32 번호(커널에 x32가 없어 ENOSYS), io_uring_setup, fork,
+    clone3, 사용자 이름공간, ptrace.
+  - 됨: 출구 프록시 포트, 스레드, asyncio(socketpair), TLS 기본 인증서, 데이터 디렉터리 쓰기, json·decimal·zoneinfo·urandom·sqlite3.
+  - 대조(런처 없이 같은 probe): `docker.sock`·D-Bus 연결, 설정·자격 증명·`~/.ssh` 읽기, 부모 환경 변수, 데몬 포트, 바깥 TCP,
+    UDP, fork, 실행이 모두 됐다. probe가 실제로 닿는 것을 시험한다는 뜻이다.
+- 출구(`luciad addon check poc/addons/nettest --net --call nettest.get …`): 런처 안의 애드온이 데몬 출구 프록시(CONNECT,
+  Proxy-Authorization)로 `https://example.com/`을 받았다(SDK의 HTTP와 urllib 둘 다 200). 선언하지 않은 `www.iana.org`는
+  프록시가 403으로 막았다.
+- seccomp는 시스템 호출 번호로 거른다. x32 ABI가 켜진 커널은 번호에 0x40000000을 더해 돌아갈 수 있으므로, 런처가 x32
+  getpid로 확인해 켜져 있으면 실행하지 않는다(보고 `x32: true`). 이 호스트는 `CONFIG_X86_X32_ABI`가 없다.
+- 남은 위험: 커널·Landlock·seccomp 자체의 결함. 데몬과 같은 사용자라는 사실은 그대로라, 이것이 뚫리면 호스트 전체다.
 
 ## P8b — 브라우저 출구를 차단 목록으로 (2026-11-17, sbx만으로는 안 됨 → 데몬 프록시)
 

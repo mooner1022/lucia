@@ -40,6 +40,8 @@ struct PassState {
     hosts: Mutex<Vec<String>>,
     /// 막은 것("호스트: 까닭").
     blocked: Mutex<Vec<String>>,
+    /// 애드온 통행증(제안 addons.md 4.7)이면 열 수 있는 호스트(허용 목록). `None`이면 실행 통행증(차단 목록 방식).
+    allow: Option<Vec<String>>,
 }
 
 /// 실행 하나의 통행증. 버리면 거두고, 이 통행증으로 열린 연결을 끊는다.
@@ -61,6 +63,11 @@ impl Pass {
 
     pub fn blocked(&self) -> Vec<String> {
         self.state.blocked.lock().expect("pass blocked").clone()
+    }
+
+    /// 통행증 글(애드온의 `init`에 싣는다).
+    pub fn token(&self) -> &str {
+        &self.token
     }
 }
 
@@ -176,6 +183,16 @@ impl ScriptNet {
 
     /// 실행 하나에 통행증을 내준다.
     pub fn issue(self: &Arc<Self>) -> Pass {
+        self.issue_inner(None)
+    }
+
+    /// 애드온 프로세스 하나에 통행증을 내준다: 확인한 호스트만 열고(허용 목록), 애드온 전용 호스트도 연다.
+    /// 프로세스가 끝나면 버린다(열린 연결도 끊긴다).
+    pub fn issue_allow(self: &Arc<Self>, hosts: Vec<String>) -> Pass {
+        self.issue_inner(Some(hosts))
+    }
+
+    fn issue_inner(self: &Arc<Self>, allow: Option<Vec<String>>) -> Pass {
         let token = format!(
             "{}{}",
             uuid::Uuid::new_v4().simple(),
@@ -185,6 +202,7 @@ impl ScriptNet {
             cancel: CancellationToken::new(),
             hosts: Mutex::default(),
             blocked: Mutex::default(),
+            allow,
         });
         self.passes
             .lock()
@@ -279,7 +297,16 @@ impl ScriptNet {
             )
             .await;
         };
-        let mut upstream = match self.proxy.connect(&host, port).await {
+        // 애드온 통행증은 확인한 호스트만(허용 목록). 대신 애드온 전용 호스트도 연다.
+        let connected = match &pass.allow {
+            Some(allow) if !allow.contains(&host) => Err(format!(
+                "{host}: 이 애드온이 선언하지 않은 호스트다(선언 hosts: {})",
+                allow.join(", ")
+            )),
+            Some(_) => self.proxy.connect_for_addon(&host, port).await,
+            None => self.proxy.connect(&host, port).await,
+        };
+        let mut upstream = match connected {
             Ok(s) => s,
             Err(why) => {
                 tracing::info!(host, port, why, "스크립트 연결을 막았다");
@@ -498,6 +525,72 @@ pub mod tests {
             }
         }
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// 애드온 통행증(제안 addons.md 4.7): 선언한 호스트만 열고, 애드온 전용 호스트는 그 통행증으로만 열린다.
+    #[tokio::test]
+    async fn addon_passes_open_only_declared_hosts_and_reserve_them() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let dial = Arc::new(ToServer {
+            target: origin(seen.clone()).await,
+            dialed: Mutex::default(),
+        });
+        let egress = Arc::new(Egress::new(vec!["blocked.example".into()]));
+        egress.set_reserved(vec!["api.broker.example".into()]);
+        let net = ScriptNet::new(Proxy::new(
+            egress.clone(),
+            Arc::new(Names(vec![])),
+            dial.clone(),
+        ));
+        let addr = net
+            .clone()
+            .serve("127.0.0.1:0".parse().unwrap(), CancellationToken::new())
+            .await
+            .unwrap();
+        let addon = net.issue_allow(vec!["api.broker.example".into(), "blocked.example".into()]);
+        let run = net.issue();
+        let connect =
+            |pass: &Pass, target: &str| format!("CONNECT {target} HTTP/1.1\r\n{}\r\n", auth(pass));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let got = ask(&mut c, &connect(&addon, "api.broker.example:443")).await;
+        assert!(got.starts_with("HTTP/1.1 200"), "선언한 전용 호스트: {got}");
+        for target in ["example.com:443", "api.broker.example:80"] {
+            let mut c = TcpStream::connect(addr).await.unwrap();
+            let got = ask(&mut c, &connect(&addon, target)).await;
+            let ok = if target.ends_with(":80") {
+                "HTTP/1.1 200"
+            } else {
+                "HTTP/1.1 403"
+            };
+            assert!(got.starts_with(ok), "{target}: {got}");
+        }
+        // 선언했어도 사용자 차단 목록은 그대로다.
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let got = ask(&mut c, &connect(&addon, "blocked.example:443")).await;
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+        // 실행 통행증(쉘·스크립트)은 애드온 전용 호스트에 닿지 못한다.
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let got = ask(&mut c, &connect(&run, "api.broker.example:443")).await;
+        assert!(got.starts_with("HTTP/1.1 403"), "{got}");
+        let mut body = [0u8; 512];
+        let n = c.read(&mut body).await.unwrap_or(0);
+        assert!(String::from_utf8_lossy(&body[..n]).contains("애드온 전용"));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let got = ask(&mut c, &connect(&run, "example.com:443")).await;
+        assert!(got.starts_with("HTTP/1.1 200"), "{got}");
+        // 프로세스가 끝나 통행증을 버리면 407.
+        let token = addon.token().to_owned();
+        drop(addon);
+        let mut c = TcpStream::connect(addr).await.unwrap();
+        let got = ask(
+            &mut c,
+            &format!(
+                "CONNECT api.broker.example:443 HTTP/1.1\r\nProxy-Authorization: Basic {}\r\n\r\n",
+                base64::engine::general_purpose::STANDARD.encode(format!("lucia:{token}"))
+            ),
+        )
+        .await;
+        assert!(got.starts_with("HTTP/1.1 407"), "{got}");
     }
 
     #[tokio::test]

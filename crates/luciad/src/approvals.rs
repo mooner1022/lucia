@@ -254,6 +254,21 @@ pub trait AndroidActionExec: Send + Sync {
     }
 }
 
+/// 승인된 애드온 동작을 실행한다(제안 addons.md 4.10, `crate::addons::Addons`).
+pub trait AddonActionExec: Send + Sync {
+    fn run_approved<'a>(
+        &'a self,
+        id: &'a str,
+        payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>>;
+    /// 거절·만료로 닫혔다.
+    fn closed(&self, id: &str, why: &str);
+    /// 기다리던 도구 호출이 결과를 받아 갔는가(그러면 이어 하기를 걸지 않는다, 결정 0030).
+    fn delivered_live(&self, _id: &str) -> bool {
+        false
+    }
+}
+
 /// 승인된 재로그인을 실행한다(`browser::logins::SiteLogins`). 결과 문구 또는 실패 이유.
 pub trait SiteLoginExec: Send + Sync {
     fn login_saved<'a>(
@@ -873,6 +888,103 @@ pub fn android_card(
         conversation,
         headline,
         title,
+        fields,
+        body,
+        footer: Some(footer),
+        tone,
+        buttons,
+    }
+}
+
+/// 애드온 동작(제안 addons.md 4.10): 애드온이 준비한 제목·줄과 **실행될 내용(payload) 전체**를 보인다. 승인하면 데몬이
+/// 이 내용 그대로 애드온에 실행을 맡긴다(카드를 올린 뒤 애드온 판·도구 선언·등급이 바뀌었으면 하지 않는다).
+pub fn addon_card(
+    approval: &Approval,
+    conversation: ConversationId,
+    tz: chrono_tz::Tz,
+    state: CardState<'_>,
+) -> Card {
+    let e = escape_markdown;
+    let p = &approval.payload;
+    let t = |k: &str| p[k].as_str().unwrap_or("").to_owned();
+    let money = p["effect"] == "money";
+    let name = clip_raw(&t("addon_name"), 40);
+    let title_text = clip_raw(&t("title"), 120);
+    let headline = if money {
+        format!(
+            "💳 **돈이 오가는 동작입니다. 애드온 {}에서 이 동작을 할까요?** {}",
+            e(&name),
+            e(&title_text)
+        )
+    } else {
+        format!(
+            "🧩 **애드온 {}에서 이 동작을 할까요?** {}",
+            e(&name),
+            e(&title_text)
+        )
+    };
+    let (headline, tone, buttons, footer) = open_or_closed(
+        approval,
+        tz,
+        state,
+        headline,
+        "실행",
+        "거절",
+        "실행하지 않고 닫습니다",
+    );
+    let field = |name: &str, value: String, inline: bool| CardField {
+        name: name.to_owned(),
+        value,
+        inline,
+    };
+    let mut fields = vec![
+        field(
+            "애드온",
+            format!("{} {}", e(&name), e(&clip_raw(&t("version"), 32))),
+            true,
+        ),
+        field("도구", e(&clip_raw(&t("tool"), 80)), true),
+        field(
+            "등급",
+            if money {
+                "돈·계정(늘 카드)"
+            } else {
+                "쓰기(바깥에 남는다)"
+            }
+            .to_owned(),
+            true,
+        ),
+    ];
+    let lines: Vec<String> = p["lines"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str())
+                .map(|s| format!("• {}", e(&clip_raw(s, 200))))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !lines.is_empty() {
+        fields.push(field("애드온이 정리한 내용", lines.join("\n"), false));
+    }
+    // 실행될 내용 전체(애드온의 정리와 다를 수 있으니 이것을 본다). 1,500자를 넘는 것은 카드를 만들기 전에 거절했다.
+    let raw = clip_raw(&t("payload_text"), 1600).replace("```", "'''");
+    fields.push(field(
+        "실행 내용(승인하면 애드온이 이것만으로 실행합니다)",
+        format!("```json\n{raw}\n```"),
+        false,
+    ));
+    let body = if money {
+        "애드온은 이 내용만으로 실행합니다(바깥 서비스에 보낼 요청과 애드온의 장부용 칸). 종목·수량·금액을 직접 확인하세요. \
+         승인하면 한 번만 실행하고, 카드가 만료되면 실행하지 않습니다. 애드온이 그 사이 바뀌었으면 하지 않습니다."
+    } else {
+        "애드온은 이 내용만으로 실행합니다. 승인하면 한 번만 실행합니다. 애드온이 그 사이 바뀌었으면 하지 않습니다."
+    }
+    .to_owned();
+    Card {
+        conversation,
+        headline,
+        title: "애드온 동작 승인 요청".to_owned(),
         fields,
         body,
         footer: Some(footer),
@@ -1765,6 +1877,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
     /// Discord 글 올리기·서버 관리(결정 0024). Discord가 없는 실행(개발용 ask 등)에서는 실행하지 않는다.
     pub fn with_discord(self, exec: Option<Arc<dyn DiscordActionExec>>) -> Self {
         self.register(DiscordActionKind { exec })
+    }
+
+    /// 애드온 동작(제안 addons.md). 애드온 서비스가 없는 실행에서는 실행하지 않는다.
+    pub fn with_addons(self, exec: Option<Arc<dyn AddonActionExec>>) -> Self {
+        self.register(kinds::AddonActionKind { exec })
     }
 
     /// 안드로이드 기기 동작(결정 0073). 기기 도구가 없는 실행에서는 실행하지 않는다.

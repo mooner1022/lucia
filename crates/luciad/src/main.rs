@@ -5,6 +5,7 @@
 //! 액터는 tokio mpsc로 메시지를 주고받고, 공유 상태는 SQLite 하나에 모은다.
 
 mod actions;
+mod addons;
 mod admin;
 mod agent;
 mod android;
@@ -113,6 +114,57 @@ impl ConfigArg {
     }
 }
 
+/// `luciad addon …`.
+#[derive(Debug, clap::Subcommand)]
+enum AddonAction {
+    /// 디렉터리나 zip을 설치본으로 넣는다(검토 대기). 데몬이 돌고 있어도 된다.
+    Install {
+        #[command(flatten)]
+        config: ConfigArg,
+        path: std::path::PathBuf,
+    },
+    /// 설치된 애드온과 판.
+    List(ConfigArg),
+    /// 설치 확인(관리 화면의 [설치 확인]과 같다). 데몬이 돌고 있으면 관리 화면에서 한다(이 명령은 다음 시작 때 반영).
+    Confirm {
+        #[command(flatten)]
+        config: ConfigArg,
+        id: String,
+        version: String,
+        /// 도구를 선언한 효과대로 확정한다.
+        #[arg(long)]
+        accept_declared: bool,
+    },
+    /// 켜기(데몬이 돌고 있으면 관리 화면에서 한다).
+    Enable {
+        #[command(flatten)]
+        config: ConfigArg,
+        id: String,
+    },
+    /// 끄기(데몬이 돌고 있으면 관리 화면에서 한다).
+    Disable {
+        #[command(flatten)]
+        config: ConfigArg,
+        id: String,
+    },
+    /// 패키지 점검: 실제 런처로 묶어 띄워 시작 인사가 선언과 맞는지, 생존 확인에 답하는지 본다. 모델·네트워크 없음.
+    Check {
+        path: std::path::PathBuf,
+        /// 설정 값(JSON 객체). 비우면 선언의 기본값.
+        #[arg(long)]
+        settings: Option<String>,
+        /// 출구 프록시를 띄워 선언한 호스트로 나가게 한다(실제 네트워크). 비밀은 주지 않는다.
+        #[arg(long)]
+        net: bool,
+        /// 읽기 도구 하나를 불러 결과를 찍는다(예: echo.say).
+        #[arg(long)]
+        call: Option<String>,
+        /// 그 도구의 인자(JSON 객체).
+        #[arg(long)]
+        args: Option<String>,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// 데몬: 관리 페이지, Discord, 스케줄러, 작업자. systemd 아래에서도 이것을 띄운다.
@@ -189,6 +241,11 @@ enum Command {
     /// 스크립트 샌드박스 점검(결정 0025): 코드가 돌고 도구 다리가 오가는지, 바깥에 닿지 않는지, 시간을 넘긴
     /// 코드가 끝나는지. 모델을 부르지 않고 데몬에도 붙지 않는다(운영 데몬과 함께 돌려도 된다).
     ScriptCheck(ConfigArg),
+    /// 애드온(제안 addons.md): 설치본 넣기·목록·패키지 점검. 설치는 검토 대기로만 넣는다(켜기·등급은 관리 페이지).
+    Addon {
+        #[command(subcommand)]
+        action: AddonAction,
+    },
     /// 개발용: Code mode 점검(결정 0070). 실제 실행기 프로세스(QuickJS, 커널 샌드박스)와 설정의 상주 샌드박스로
     /// 훅·셸·파일·시간 한도를 본다. 모델을 부르지 않고 데몬에도 붙지 않는다. 셸 명령이 그 샌드박스에서 돌므로
     /// 개발 설정으로 돌린다.
@@ -269,6 +326,12 @@ fn main() -> anyhow::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(repl::worker::SUBCOMMAND))
     {
         return repl::worker::process_main();
+    }
+    // 애드온 런처(제안 addons.md 4.6)도 스레드를 만들기 전에 갈라져 스스로를 묶고 python3으로 바뀐다.
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(addons::sandbox::SUBCOMMAND))
+    {
+        return addons::sandbox::process_main();
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -659,6 +722,42 @@ async fn async_main() -> anyhow::Result<()> {
             let cfg = arg.load()?;
             script::check::run(&cfg).await
         }
+        Command::Addon { action } => match action {
+            AddonAction::Install { config, path } => {
+                addons::check::install_cmd(&config.load()?, &path)
+            }
+            AddonAction::List(config) => addons::check::list_cmd(&config.load()?),
+            AddonAction::Confirm {
+                config,
+                id,
+                version,
+                accept_declared,
+            } => addons::check::confirm_cmd(&config.load()?, &id, &version, accept_declared),
+            AddonAction::Enable { config, id } => {
+                addons::check::enable_cmd(&config.load()?, &id, true)
+            }
+            AddonAction::Disable { config, id } => {
+                addons::check::enable_cmd(&config.load()?, &id, false)
+            }
+            AddonAction::Check {
+                path,
+                settings,
+                net,
+                call,
+                args,
+            } => {
+                addons::check::check_cmd(
+                    &path,
+                    &addons::check::CheckOpts {
+                        settings,
+                        net,
+                        call,
+                        args,
+                    },
+                )
+                .await
+            }
+        },
         Command::ReplCheck(arg) => {
             let cfg = arg.load()?;
             repl::check::run(&cfg).await

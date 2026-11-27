@@ -7698,6 +7698,21 @@
   },
   {
     "data": {
+      "extra": null,
+      "flash": {
+        "text": "qz-flash-text 이 글은 화면이 좁을 때 줄이 어떻게 바뀌는지 보려고 일부러 길게 쓴 설명입니다. 여러 줄로 넘어가도 옆의 글이나 단추와 겹치지 않아야 합니다.",
+        "tone": "ok"
+      },
+      "page": "addons",
+      "path": "/addons",
+      "title": "애드온"
+    },
+    "name": "/addons",
+    "status": 200,
+    "url": "/addons"
+  },
+  {
+    "data": {
       "extra": {
         "view": "sites"
       },

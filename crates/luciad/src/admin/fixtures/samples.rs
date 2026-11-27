@@ -14,6 +14,11 @@ use lucia_store::{
     SessionRole, SessionRow, SourceState, SpendSummary,
 };
 
+use crate::addons::manifest::Effect;
+use crate::addons::policy::{Grade, allowed_grade};
+use crate::admin::addons::{
+    AddonView, AddonsView, DeclView, SecretView, SettingView, ToolView, VersionView,
+};
 use crate::admin::snapshot::{
     self, BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView,
     RoutineView, SetupView, Snapshot, SourceView, Tone,
@@ -363,6 +368,7 @@ pub(super) fn healthy() -> Snapshot {
             name_set: false,
             avatar: None,
         },
+        addons: addons_healthy(now),
         setup: SetupView::default(),
         expressions: None,
         images: Default::default(),
@@ -381,6 +387,8 @@ pub(super) fn fresh() -> Snapshot {
             .into(),
     );
     s.browser = None;
+    // 설치한 애드온이 아직 없다(설치 안내만 보인다).
+    s.addons = addons_view(false, Vec::new());
     // 접속 API는 켰지만 앱 토큰도 푸시도 아직 없다(초기 설정의 앱 단계가 폼을 모두 보인다).
     s.gateway_binds = vec!["192.168.0.10:8790".parse().unwrap()];
     s.followups_open = Vec::new();
@@ -454,6 +462,8 @@ pub(super) fn troubled() -> Snapshot {
         session_is_code: false,
         programs: Vec::new(),
     };
+    // 애드온: 설정 파일이 껐고, 실패한 것과 검토를 기다리는 것이 있다.
+    s.addons = addons_troubled(s.now);
     s.google.scopes = Some(crate::google_auth::SCOPE_GMAIL_READ.into());
     s.google.consent_minutes_left = Some(7);
     s.google.sources[1].state = source("gmail", Some("Gmail history: HTTP 500"));
@@ -1338,6 +1348,7 @@ pub(super) fn full() -> Snapshot {
             "agent",
         )],
     }));
+    s.addons = addons_full(now);
     s
 }
 
@@ -1421,6 +1432,7 @@ pub(super) fn alt() -> Snapshot {
         avatar.by = "lucia".into();
         avatar.mime = "image/jpeg".into();
     }
+    s.addons = addons_alt(s.now);
     s
 }
 
@@ -1428,6 +1440,762 @@ pub(super) fn open_security() -> Snapshot {
     let mut s = full();
     s.security_mode = crate::security::Mode::Open;
     s
+}
+
+// ---------- 애드온(제안 addons.md) ----------
+
+/// 호스트에서 설치하라고 알리는 명령(`admin/addons.rs`의 `view`가 싣는 글과 같다).
+const ADDON_INSTALL_HINT: &str = "luciad addon install <디렉터리|zip> --config <설정 파일>";
+const ADDON_HARDENED: &str = "Landlock full, seccomp 걸림, 새 권한 없음 걸림, 자원 한도 걸림";
+const ADDON_NOT_HARDENED: &str =
+    "Landlock partial, seccomp 걸림, 새 권한 없음 걸림, 자원 한도 걸림, x32 커널(실행 안 함)";
+
+fn addons_view(disabled_by_config: bool, items: Vec<AddonView>) -> AddonsView {
+    AddonsView {
+        disabled_by_config,
+        install_hint: ADDON_INSTALL_HINT.into(),
+        items,
+    }
+}
+
+/// 글: 표지가 없는 상태(`healthy`·`troubled`)에서는 실제 같은 글, 표지가 있는 상태에서는 `qz-…`.
+fn text(marked: bool, plain: &str, key: &str) -> String {
+    if marked { q(key) } else { plain.to_owned() }
+}
+
+fn grade_options(effect: Effect) -> Vec<(String, String)> {
+    [Grade::Read, Grade::Write, Grade::Money, Grade::Off]
+        .into_iter()
+        .filter(|g| allowed_grade(effect, *g))
+        .map(|g| (g.as_str().to_owned(), g.label().to_owned()))
+        .collect()
+}
+
+/// 인자 스키마(보기 좋게 편 JSON).
+fn schema(props: &[(&str, &str)], required: &[&str]) -> String {
+    let properties: serde_json::Map<String, serde_json::Value> = props
+        .iter()
+        .map(|(k, d)| {
+            (
+                (*k).to_owned(),
+                serde_json::json!({ "type": "string", "description": d }),
+            )
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+    }))
+    .expect("json")
+}
+
+fn decl(name: &str, description: String, effect: Effect, params: String) -> DeclView {
+    DeclView {
+        name: name.into(),
+        description,
+        effect: effect.as_str().into(),
+        effect_label: effect.label().into(),
+        private: true,
+        params,
+    }
+}
+
+fn tool(name: &str, description: String, effect: Effect, grade: Grade) -> ToolView {
+    ToolView {
+        name: name.into(),
+        description,
+        effect: effect.as_str().into(),
+        effect_label: effect.label().into(),
+        private: true,
+        grade: grade.as_str().into(),
+        grade_label: grade.label().into(),
+        unattended: false,
+        changed: false,
+        grades: grade_options(effect),
+        served: true,
+    }
+}
+
+fn version(id: &str, number: &str, name: String, about: String, at: DateTime<Utc>) -> VersionView {
+    VersionView {
+        version: number.into(),
+        name,
+        about,
+        installed_at: at,
+        reviewed_at: None,
+        hash: "9f2c41d07ab3e815".into(),
+        dir: format!("/home/lucia/.local/share/lucia/addons/{id}/{number}"),
+        hosts: Vec::new(),
+        python: None,
+        tools: Vec::new(),
+        settings: Vec::new(),
+        secrets: Vec::new(),
+        changes: Vec::new(),
+    }
+}
+
+fn addon(id: &str, state: &str, state_label: &str) -> AddonView {
+    AddonView {
+        id: id.into(),
+        enabled: false,
+        active: None,
+        review: None,
+        previous: None,
+        running_version: None,
+        state: state.into(),
+        state_label: state_label.into(),
+        state_detail: None,
+        pid: None,
+        started_at: None,
+        auth: None,
+        auth_detail: String::new(),
+        auth_at: None,
+        last_ok: None,
+        last_exit: None,
+        hardening: None,
+        hardening_ok: false,
+        log: Vec::new(),
+        tools: Vec::new(),
+        settings: Vec::new(),
+        secrets: Vec::new(),
+    }
+}
+
+fn setting(name: &str, kind: &str, label: String, about: String) -> SettingView {
+    SettingView {
+        name: name.into(),
+        label,
+        about,
+        kind: kind.into(),
+        value: String::new(),
+        default: String::new(),
+        required: false,
+        options: Vec::new(),
+        min: None,
+        max: None,
+    }
+}
+
+fn secret(name: &str, label: String, about: String, required: bool, present: bool) -> SecretView {
+    SecretView {
+        name: name.into(),
+        label,
+        about,
+        required,
+        present,
+    }
+}
+
+fn options(list: &[(&str, &str)], marked: bool) -> Vec<(String, String)> {
+    list.iter()
+        .map(|(value, label)| {
+            (
+                (*value).to_owned(),
+                text(marked, label, &format!("addon-opt-{value}")),
+            )
+        })
+        .collect()
+}
+
+/// 토스증권 애드온(실행 중): 모든 효과의 도구(확인 전·선언이 바뀐 것 포함), 모든 종류의 설정, 있는·없는 비밀.
+/// `marked`면 글마다 표지가 있고, 인증이 실패 중이며 선택 비밀이 비어 있다.
+fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
+    let h = |n: i64| now - Duration::hours(n);
+    let t = |plain: &str, key: &str| text(marked, plain, key);
+    let tools = vec![
+        decl(
+            "toss.accounts",
+            t(
+                "연결된 계좌 목록과 계좌 번호를 읽는다.",
+                "addon-toss-accounts",
+            ),
+            Effect::Read,
+            schema(&[], &[]),
+        ),
+        decl(
+            "toss.holdings",
+            t(
+                "보유 종목과 평가 금액·손익을 읽는다.",
+                "addon-toss-holdings",
+            ),
+            Effect::Read,
+            schema(&[("account", "계좌 번호. 비우면 기본 계좌")], &[]),
+        ),
+        decl(
+            "toss.quote",
+            t("종목의 현재가와 호가를 읽는다.", "addon-toss-quote"),
+            Effect::Read,
+            schema(
+                &[
+                    ("symbol", "종목 코드(예: 005930, NVDA)"),
+                    ("depth", "호가 단계 수(1~10)"),
+                ],
+                &["symbol"],
+            ),
+        ),
+        decl(
+            "toss.orders",
+            t(
+                "미체결·체결 주문을 읽는다. 주문 결과를 모를 때 확인에 쓴다.",
+                "addon-toss-orders",
+            ),
+            Effect::Read,
+            schema(
+                &[("status", "open 또는 filled"), ("symbol", "종목 코드")],
+                &[],
+            ),
+        ),
+        decl(
+            "toss.order_place",
+            t(
+                "주문을 준비한다. 승인 카드에서 확인한 뒤에만 보낸다.",
+                "addon-toss-place",
+            ),
+            Effect::Money,
+            schema(
+                &[
+                    ("symbol", "종목 코드"),
+                    ("side", "buy 또는 sell"),
+                    ("quantity", "수량"),
+                    ("price", "지정가. 비우면 시장가"),
+                ],
+                &["symbol", "side", "quantity"],
+            ),
+        ),
+        decl(
+            "toss.order_cancel",
+            t(
+                "주문을 취소한다. 취소도 포지션을 바꾸므로 돈으로 둔다.",
+                "addon-toss-cancel",
+            ),
+            Effect::Money,
+            schema(&[("order_id", "주문 번호")], &["order_id"]),
+        ),
+        decl(
+            "toss.memo",
+            t(
+                "종목 옆에 남기는 메모를 쓴다(바깥에 남는다).",
+                "addon-toss-memo",
+            ),
+            Effect::Write,
+            schema(
+                &[("symbol", "종목 코드"), ("text", "메모")],
+                &["symbol", "text"],
+            ),
+        ),
+    ];
+    let mut tool_views = vec![
+        tool(
+            "toss.accounts",
+            tools[0].description.clone(),
+            Effect::Read,
+            Grade::Read,
+        ),
+        ToolView {
+            unattended: true,
+            ..tool(
+                "toss.holdings",
+                tools[1].description.clone(),
+                Effect::Read,
+                Grade::Read,
+            )
+        },
+        ToolView {
+            unattended: true,
+            ..tool(
+                "toss.quote",
+                tools[2].description.clone(),
+                Effect::Read,
+                Grade::Read,
+            )
+        },
+        // 아직 확인하지 않은 도구(확인 전)다.
+        tool(
+            "toss.orders",
+            tools[3].description.clone(),
+            Effect::Read,
+            Grade::Pending,
+        ),
+        tool(
+            "toss.order_place",
+            tools[4].description.clone(),
+            Effect::Money,
+            Grade::Money,
+        ),
+        // 확정한 뒤 선언이 바뀌어 다시 확인해야 하는 도구다.
+        ToolView {
+            changed: true,
+            ..tool(
+                "toss.order_cancel",
+                tools[5].description.clone(),
+                Effect::Money,
+                Grade::Pending,
+            )
+        },
+        // 쓰기 선언을 읽기로 내려 둔 도구다(비공개가 아니다).
+        ToolView {
+            private: false,
+            ..tool(
+                "toss.memo",
+                tools[6].description.clone(),
+                Effect::Write,
+                Grade::Read,
+            )
+        },
+    ];
+    // 시작 인사에 없던 도구는 내주지 않는다.
+    tool_views[3].served = false;
+    let mut settings = vec![
+        SettingView {
+            value: "1".into(),
+            required: true,
+            ..setting(
+                "account",
+                "text",
+                t("기본 계좌 번호", "addon-set-account"),
+                t(
+                    "주문과 조회에 쓸 계좌. 비우면 첫 계좌를 씁니다.",
+                    "addon-set-account-about",
+                ),
+            )
+        },
+        SettingView {
+            value: "1000000".into(),
+            default: "1000000".into(),
+            required: true,
+            min: Some(0.0),
+            max: Some(100_000_000.0),
+            ..setting(
+                "per_order_limit",
+                "number",
+                t("한 건 상한(원)", "addon-set-per-order"),
+                t(
+                    "한 번의 주문 금액이 이보다 크면 준비를 거절합니다.",
+                    "addon-set-per-order-about",
+                ),
+            )
+        },
+        SettingView {
+            value: "0.5".into(),
+            default: "0.5".into(),
+            ..setting(
+                "slippage",
+                "decimal",
+                t("허용 가격 차이(%)", "addon-set-slippage"),
+                t(
+                    "시장가 주문을 준비할 때 현재가와 이만큼 벌어지면 거절합니다.",
+                    "addon-set-slippage-about",
+                ),
+            )
+        },
+        SettingView {
+            value: "both".into(),
+            default: "both".into(),
+            options: options(
+                &[("kr", "국내(KRX)"), ("us", "미국"), ("both", "국내·미국")],
+                marked,
+            ),
+            ..setting(
+                "market",
+                "select",
+                t("시장", "addon-set-market"),
+                t("주문과 시세에 쓸 시장.", "addon-set-market-about"),
+            )
+        },
+        SettingView {
+            value: "on".into(),
+            default: "on".into(),
+            ..setting(
+                "confirm_high",
+                "toggle",
+                t("고액 주문은 한 번 더 묻기", "addon-set-confirm"),
+                t(
+                    "끄면 토스의 고액 주문 확인을 건너뜁니다.",
+                    "addon-set-confirm-about",
+                ),
+            )
+        },
+        SettingView {
+            value: if marked {
+                q("addon-set-note-value")
+            } else {
+                "[토스] ".into()
+            },
+            ..setting(
+                "note",
+                "textarea",
+                t("주문 메모 말머리", "addon-set-note"),
+                t(
+                    "주문 카드에 붙는 메모의 앞부분입니다.",
+                    "addon-set-note-about",
+                ),
+            )
+        },
+    ];
+    if !marked {
+        settings.truncate(5);
+    }
+    let mut secrets = vec![
+        secret(
+            "app_key",
+            t("앱 키", "addon-secret-key"),
+            t(
+                "토스증권 개발자 센터에서 받은 앱 키.",
+                "addon-secret-key-about",
+            ),
+            true,
+            true,
+        ),
+        secret(
+            "app_secret",
+            t("시크릿", "addon-secret-secret"),
+            t("앱 키와 짝인 시크릿.", "addon-secret-secret-about"),
+            true,
+            true,
+        ),
+    ];
+    if marked {
+        secrets.push(secret(
+            "webhook_key",
+            q("addon-secret-hook"),
+            q("addon-secret-hook-about"),
+            false,
+            false,
+        ));
+    }
+    AddonView {
+        enabled: true,
+        active: Some(VersionView {
+            reviewed_at: Some(h(70)),
+            hosts: vec![
+                "openapi.tossinvest.com".into(),
+                "openapi-ws.tossinvest.com".into(),
+            ],
+            python: Some("3.12".into()),
+            settings: settings.iter().map(|s| s.label.clone()).collect(),
+            secrets: secrets.iter().map(|s| s.label.clone()).collect(),
+            tools,
+            ..version(
+                "toss",
+                "1.4.0",
+                t("토스증권", "addon-toss-name"),
+                t(
+                    "토스증권 Open API로 시세·보유·주문을 다룹니다.",
+                    "addon-toss-about",
+                ),
+                h(72),
+            )
+        }),
+        previous: Some("1.3.2".into()),
+        running_version: Some("1.4.0".into()),
+        pid: Some(41_872),
+        started_at: Some(h(26)),
+        auth: Some(if marked { "failing" } else { "ok" }.into()),
+        auth_detail: if marked {
+            q("addon-toss-auth-detail")
+        } else {
+            String::new()
+        },
+        auth_at: Some(h(1)),
+        last_ok: Some(h(2)),
+        last_exit: Some(t("signal 15(데몬이 멈춤)", "addon-toss-last-exit")),
+        hardening: Some(ADDON_HARDENED.into()),
+        hardening_ok: true,
+        log: if marked {
+            vec![
+                q("addon-toss-log-1"),
+                q("addon-toss-log-2"),
+                format!(
+                    "{} {}",
+                    q("addon-toss-log-3"),
+                    "0123456789abcdef".repeat(12)
+                ),
+                q("addon-toss-log-4"),
+            ]
+        } else {
+            vec![
+                "토큰을 받았다(만료 3600초)".into(),
+                "시세 20개를 읽었다".into(),
+                "HTTP 429: 1초 뒤 다시 한다".into(),
+                "토큰을 새로 받았다".into(),
+            ]
+        },
+        tools: tool_views,
+        settings,
+        secrets,
+        ..addon("toss", "running", "도는 중")
+    }
+}
+
+/// 논문 애드온: 쓰는 판 위에 업데이트(`changes` 있음)가 검토를 기다린다. `first`면 첫 설치(쓰는 판 없음).
+fn addon_papers(now: DateTime<Utc>, marked: bool, first: bool) -> AddonView {
+    let h = |n: i64| now - Duration::hours(n);
+    let t = |plain: &str, key: &str| text(marked, plain, key);
+    let decls = vec![
+        decl(
+            "papers.search",
+            t("논문을 제목·저자로 찾는다.", "addon-papers-search"),
+            Effect::Read,
+            schema(&[("query", "찾을 말"), ("year", "발행 연도")], &["query"]),
+        ),
+        decl(
+            "papers.fetch",
+            t(
+                "논문 한 편의 초록과 서지 정보를 읽는다.",
+                "addon-papers-fetch",
+            ),
+            Effect::Read,
+            schema(&[("id", "논문 ID")], &["id"]),
+        ),
+        decl(
+            "papers.cite",
+            t(
+                "서지 정보를 인용 목록에 더한다(바깥에 남는다).",
+                "addon-papers-cite",
+            ),
+            Effect::Write,
+            schema(&[("id", "논문 ID"), ("list", "목록 이름")], &["id"]),
+        ),
+    ];
+    let new_version = VersionView {
+        hosts: vec!["api.example.org".into(), "export.example.org".into()],
+        python: Some("3.12".into()),
+        settings: vec![t("인용 목록 이름", "addon-papers-set")],
+        secrets: vec![t("API 키", "addon-papers-secret")],
+        changes: if first {
+            Vec::new()
+        } else {
+            vec![
+                "바깥 호스트 추가: export.example.org".into(),
+                "도구 추가: papers.cite [쓰기(바깥에 남는다)]".into(),
+                "도구 효과 바뀜: papers.fetch 읽기 → 쓰기(바깥에 남는다)".into(),
+                "도구 설명·인자 바뀜(다시 확인): papers.search".into(),
+                format!("비밀 칸 추가: {}", t("API 키", "addon-papers-secret")),
+                q("addon-papers-change-long"),
+            ]
+        },
+        tools: decls,
+        ..version(
+            "papers",
+            if first { "1.0.0" } else { "2.1.0" },
+            t("논문 찾기", "addon-papers-name"),
+            t("논문 검색과 인용 목록을 다룹니다.", "addon-papers-about"),
+            h(3),
+        )
+    };
+    if first {
+        return AddonView {
+            review: Some(new_version),
+            ..addon("papers", "stopped", "멈춤")
+        };
+    }
+    let old = VersionView {
+        reviewed_at: Some(h(190)),
+        hosts: vec!["api.example.org".into()],
+        python: Some("3.12".into()),
+        tools: vec![
+            decl(
+                "papers.search",
+                t("논문을 찾는다.", "addon-papers-old-search"),
+                Effect::Read,
+                schema(&[("query", "찾을 말")], &["query"]),
+            ),
+            decl(
+                "papers.fetch",
+                t("논문 한 편을 읽는다.", "addon-papers-old-fetch"),
+                Effect::Read,
+                schema(&[("id", "논문 ID")], &["id"]),
+            ),
+        ],
+        ..version(
+            "papers",
+            "2.0.1",
+            t("논문 찾기", "addon-papers-name"),
+            t("논문 검색을 다룹니다.", "addon-papers-old-about"),
+            h(200),
+        )
+    };
+    AddonView {
+        enabled: true,
+        active: Some(old),
+        review: Some(new_version),
+        running_version: Some("2.0.1".into()),
+        pid: Some(5_310),
+        started_at: Some(h(12)),
+        auth: Some("ok".into()),
+        auth_at: Some(h(1)),
+        last_ok: Some(h(1)),
+        hardening: Some(ADDON_HARDENED.into()),
+        hardening_ok: true,
+        log: vec![t("검색 결과 12건", "addon-papers-log")],
+        tools: vec![
+            ToolView {
+                private: false,
+                unattended: true,
+                ..tool(
+                    "papers.search",
+                    t("논문을 찾는다.", "addon-papers-old-search"),
+                    Effect::Read,
+                    Grade::Read,
+                )
+            },
+            ToolView {
+                private: false,
+                ..tool(
+                    "papers.fetch",
+                    t("논문 한 편을 읽는다.", "addon-papers-old-fetch"),
+                    Effect::Read,
+                    Grade::Read,
+                )
+            },
+        ],
+        secrets: vec![secret(
+            "api_key",
+            t("API 키", "addon-papers-secret"),
+            t("출판사 API에서 받은 키.", "addon-papers-secret-about"),
+            true,
+            true,
+        )],
+        ..addon("papers", "running", "도는 중")
+    }
+}
+
+/// 날씨 애드온: 계속 죽어 다시 띄우기를 기다리거나(`failed`가 아니면), 실패로 멈췄다. 필수 비밀이 비어 있다.
+fn addon_weather(now: DateTime<Utc>, marked: bool, failed: bool) -> AddonView {
+    let h = |n: i64| now - Duration::hours(n);
+    let t = |plain: &str, key: &str| text(marked, plain, key);
+    let manifest = VersionView {
+        reviewed_at: Some(h(50)),
+        hosts: vec!["api.weather.example".into()],
+        python: None,
+        tools: vec![decl(
+            "weather.now",
+            t("지금 날씨를 읽는다.", "addon-weather-now"),
+            Effect::Read,
+            schema(&[("city", "도시 이름")], &["city"]),
+        )],
+        settings: vec![t("도시", "addon-weather-set")],
+        secrets: vec![t("API 키", "addon-weather-secret")],
+        ..version(
+            "weather",
+            "0.3.0",
+            t("날씨", "addon-weather-name"),
+            t("현재 날씨와 예보를 읽습니다.", "addon-weather-about"),
+            h(52),
+        )
+    };
+    AddonView {
+        enabled: true,
+        active: Some(manifest),
+        state_detail: Some(if failed {
+            t(
+                "10분 안에 5번 죽어 멈췄다: API 키가 없다",
+                "addon-weather-why",
+            )
+        } else {
+            "10:31:05 UTC에 다시 띄운다".into()
+        }),
+        last_exit: Some(t("종료 코드 1", "addon-weather-exit")),
+        hardening: Some(
+            if failed {
+                ADDON_NOT_HARDENED
+            } else {
+                ADDON_HARDENED
+            }
+            .into(),
+        ),
+        hardening_ok: !failed,
+        log: vec![
+            t("Traceback (most recent call last):", "addon-weather-log-1"),
+            t("KeyError: 'api_key'", "addon-weather-log-2"),
+        ],
+        tools: vec![ToolView {
+            private: false,
+            served: false,
+            ..tool(
+                "weather.now",
+                t("지금 날씨를 읽는다.", "addon-weather-now"),
+                Effect::Read,
+                Grade::Read,
+            )
+        }],
+        settings: vec![SettingView {
+            value: "서울".into(),
+            required: true,
+            ..setting(
+                "city",
+                "text",
+                t("도시", "addon-weather-set"),
+                t("날씨를 볼 도시.", "addon-weather-set-about"),
+            )
+        }],
+        secrets: vec![secret(
+            "api_key",
+            t("API 키", "addon-weather-secret"),
+            t("날씨 서비스에서 받은 키.", "addon-weather-secret-about"),
+            true,
+            false,
+        )],
+        ..if failed {
+            addon("weather", "failed", "멈춤(실패)")
+        } else {
+            addon("weather", "backoff", "다시 띄우기를 기다리는 중")
+        }
+    }
+}
+
+fn addons_healthy(now: DateTime<Utc>) -> AddonsView {
+    addons_view(false, vec![addon_toss(now, false)])
+}
+
+fn addons_troubled(now: DateTime<Utc>) -> AddonsView {
+    addons_view(
+        true,
+        vec![
+            addon_weather(now, false, true),
+            addon_papers(now, false, true),
+        ],
+    )
+}
+
+fn addons_full(now: DateTime<Utc>) -> AddonsView {
+    addons_view(
+        false,
+        vec![
+            addon_toss(now, true),
+            addon_papers(now, true, false),
+            addon_weather(now, true, false),
+        ],
+    )
+}
+
+/// 분기를 바꾼 짝: 꺼진 토스(앞 판 있음), 첫 설치 검토, 실패로 멈춘 날씨.
+fn addons_alt(now: DateTime<Utc>) -> AddonsView {
+    let mut toss = addon_toss(now, true);
+    toss.enabled = false;
+    toss.state = "stopped".into();
+    toss.state_label = "멈춤".into();
+    toss.running_version = None;
+    toss.pid = None;
+    toss.started_at = None;
+    toss.auth = None;
+    toss.auth_detail = String::new();
+    toss.auth_at = None;
+    toss.hardening = None;
+    toss.hardening_ok = false;
+    for t in &mut toss.tools {
+        t.served = false;
+    }
+    toss.secrets[0].present = false;
+    addons_view(
+        false,
+        vec![
+            toss,
+            addon_papers(now, true, true),
+            addon_weather(now, true, true),
+        ],
+    )
 }
 
 // ---------- Code mode(결정 0070) ----------

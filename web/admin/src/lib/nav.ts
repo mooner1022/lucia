@@ -34,6 +34,7 @@ export const NAV: { title: string; pages: NavPage[] }[] = [
     title: '연결',
     pages: [
       { key: 'connections', path: '/connections', label: '연결', icon: 'link' },
+      { key: 'addons', path: '/addons', label: '애드온', icon: 'archive' },
       { key: 'browser', path: '/browser', label: '브라우저', icon: 'globe' },
     ],
   },

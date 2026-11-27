@@ -26,6 +26,7 @@ export type PageKey =
   | 'expressions'
   | 'thinking'
   | 'connections'
+  | 'addons'
   | 'browser'
   | 'safety'
   | 'notify'

@@ -1,0 +1,13 @@
+# 격리 확인(단계 0): 실제 런처 안에서 출구 프록시(CONNECT, Proxy-Authorization)로 https에 나가는지와 선언하지 않은 호스트가 막히는지.
+id = "nettest"
+name = "네트워크 시험"
+version = "0.1.0"
+about = "출구 프록시를 거친 https GET 시험"
+entry = "main.py"
+hosts = ["example.com"]
+
+[[tool]]
+name = "nettest.get"
+description = "https 주소 하나를 GET해 상태와 앞부분을 돌려준다"
+effect = "read"
+params = '{"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]}'

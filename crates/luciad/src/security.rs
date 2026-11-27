@@ -275,6 +275,8 @@ mod tests {
             crate::discord_tools::KIND_DISCORD_ACTION,
             crate::actions::KIND_EXTERNAL_ACTION,
             crate::approvals::KIND_GIT_PUSH,
+            // 애드온 동작(제안 addons.md): 쓰기·돈은 해제 모드여도 카드.
+            crate::addons::KIND,
         ] {
             assert!(!auto_approve(&store, kind, true), "{kind}");
         }

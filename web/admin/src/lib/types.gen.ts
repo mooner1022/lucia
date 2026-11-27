@@ -27,6 +27,105 @@ export interface Snapshot {
       tone: Tone;
     };
   }>;
+  addons: {
+    disabled_by_config: boolean;
+    install_hint: string;
+    items: Array<{
+      active: {
+        about: string;
+        changes: unknown[];
+        dir: string;
+        hash: string;
+        hosts: Array<string>;
+        installed_at: string;
+        name: string;
+        python: string | null;
+        reviewed_at: string;
+        secrets: Array<string>;
+        settings: Array<string>;
+        tools: Array<{
+          description: string;
+          effect: string;
+          effect_label: string;
+          name: string;
+          params: string;
+          private: boolean;
+        }>;
+        version: string;
+      } | null;
+      auth: string | null;
+      auth_at: string | null;
+      auth_detail: string;
+      enabled: boolean;
+      hardening: string | null;
+      hardening_ok: boolean;
+      id: string;
+      last_exit: string | null;
+      last_ok: string | null;
+      log: Array<string>;
+      pid: number | null;
+      previous: string | null;
+      review: {
+        about: string;
+        changes: Array<string>;
+        dir: string;
+        hash: string;
+        hosts: Array<string>;
+        installed_at: string;
+        name: string;
+        python: string;
+        reviewed_at: unknown;
+        secrets: Array<string>;
+        settings: Array<string>;
+        tools: Array<{
+          description: string;
+          effect: string;
+          effect_label: string;
+          name: string;
+          params: string;
+          private: boolean;
+        }>;
+        version: string;
+      } | null;
+      running_version: string | null;
+      secrets: Array<{
+        about: string;
+        label: string;
+        name: string;
+        present: boolean;
+        required: boolean;
+      }>;
+      settings: Array<{
+        about: string;
+        default: string;
+        kind: string;
+        label: string;
+        max: number | null;
+        min: number | null;
+        name: string;
+        options: Array<Array<string>>;
+        required: boolean;
+        value: string;
+      }>;
+      started_at: string | null;
+      state: string;
+      state_detail: string | null;
+      state_label: string;
+      tools: Array<{
+        changed: boolean;
+        description: string;
+        effect: string;
+        effect_label: string;
+        grade: string;
+        grade_label: string;
+        grades: Array<Array<string>>;
+        name: string;
+        private: boolean;
+        served: boolean;
+        unattended: boolean;
+      }>;
+    }>;
+  };
   alerts: Array<{
     at: string;
     delivered: boolean;

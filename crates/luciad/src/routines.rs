@@ -49,10 +49,15 @@ pub const TASK_MAX: usize = 1000;
 /// 루틴 하나의 알림(글자) [제안].
 pub const NOTIFY_MAX: usize = 1500;
 
-/// 사람 없이 도는 루틴 스크립트의 범위: 기억·메일·일정·Discord 읽기만.
+/// 사람 없이 도는 루틴 스크립트의 범위: 기억·메일·일정·Discord 읽기와, 사용자가 "사람 없이도"를 켠 애드온 읽기.
 pub fn script_policy() -> Policy {
     Policy::new(
-        &[Group::Memory, Group::Google, Group::Discord],
+        &[
+            Group::Memory,
+            Group::Google,
+            Group::Discord,
+            Group::AddonReads,
+        ],
         Grade::Read,
         false,
     )

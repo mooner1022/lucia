@@ -97,7 +97,9 @@ pub fn footprint_from_script(code: &str, tools: &[String]) -> serde_json::Value 
 pub fn private_read(name: &str) -> bool {
     use crate::tools::Group;
     // 로그인 세션으로 가져온 페이지(결정 0036)도 사용자 자료다.
+    // 애드온 도구(제안 addons.md)는 무엇을 돌려줄지 데몬이 모르니 사용자 자료로 친다(루틴 승인을 거친다).
     name == "fetch_session"
+        || name == "addon_call"
         || crate::tools::spec(name).is_some_and(|s| {
             s.grade == lucia_core::Grade::Read
                 && matches!(s.group, Group::Memory | Group::Google | Group::Discord)

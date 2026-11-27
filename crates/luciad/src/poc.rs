@@ -243,6 +243,7 @@ pub async fn run(args: PocArgs) -> anyhow::Result<()> {
             app: None,
             android: None,
             repl: None,
+            addons: None,
         },
         tx,
     )
@@ -409,6 +410,7 @@ pub async fn run_approval(args: ApprovalArgs) -> anyhow::Result<()> {
             app: None,
             android: None,
             repl: None,
+            addons: None,
         },
         tx,
     )

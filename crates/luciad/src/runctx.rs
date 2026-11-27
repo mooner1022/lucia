@@ -53,6 +53,8 @@ pub struct RunCtx {
     pub goal_review: bool,
     /// 사용자가 말해서 돈 대화 실행이면 그 대화(결정 0066): 앱 기능의 `when: "here"`는 그 앱의 대화일 때만 부른다.
     pub chat: Option<String>,
+    /// 그 대화가 여러 사람이 보는 곳(서버 채널, 메신저 단체방)이다. 비공개 자료를 돌려주는 애드온 도구를 부르지 않는다.
+    pub public: bool,
 }
 
 /// 실행 ID → 맥락, 그리고 넣은 순서(오래된 것부터 버리려고).

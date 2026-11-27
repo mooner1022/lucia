@@ -1032,6 +1032,114 @@ async function runViewport(vp) {
       });
     });
 
+    // ===== 8f~8h. 애드온(제안 addons.md 4.14) =====
+    // 시험 서버에는 애드온 묶음이 붙어 있지 않다: 처리기는 로그인·CSRF를 확인한 뒤 "이 데몬은 애드온을 다루지 않습니다"로 거절한다.
+    // 그래서 요청이 알맞은 주소에 알맞은 필드로 닿고 그 답이 화면에 보이는지를 본다.
+    const ADDONS_OFF = '이 데몬은 애드온을 다루지 않습니다.';
+    await step(ctx, '8f 애드온: 도구 등급 폼(select·체크 상자, /addons/toss/tool)', { m: false }, async () => {
+      await withSet('full', async () => {
+        await open(ctx, '/addons');
+        eq(await h1Of(ctx), '애드온', '제목');
+        const csrf = await csrfOf(ctx);
+        // toss.orders는 확인 전인 도구다: 등급을 고르기 전에는 보내지지 않는다.
+        const form = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.orders"])');
+        const grade = form.locator('select[name=grade]');
+        await grade.scrollIntoViewIfNeeded();
+        eq(await grade.inputValue(), '', '확인 전인 도구의 미리 고른 등급');
+        let mark = ctx.reqs.length;
+        await form.getByRole('button', { name: '등급 저장' }).click();
+        await sleep(700);
+        eq(postsTo(ctx, mark, '/addons/toss/tool').length, 0, '등급을 고르지 않았는데 POST가 갔다');
+        await grade.selectOption('read');
+        await form.locator('input[type=checkbox][name=unattended]').check();
+        mark = ctx.reqs.length;
+        await form.getByRole('button', { name: '등급 저장' }).click();
+        const post = await exactlyOnePost(ctx, mark, '/addons/toss/tool');
+        const body = bodyOf(post);
+        eq(body.get('tool'), 'toss.orders', '보낸 tool');
+        eq(body.get('grade'), 'read', '보낸 grade');
+        eq(body.get('unattended'), 'on', '보낸 unattended');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        eq(body.get('back'), '/addons', '보낸 back');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        // 이미 등급이 있는 도구: 지금 등급이 미리 골라져 있고, 끈 체크 상자는 본문에 들어가지 않는다.
+        await open(ctx, '/addons');
+        const known = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.accounts"])');
+        eq(await known.locator('select[name=grade]').inputValue(), 'read', '확정한 도구의 미리 고른 등급');
+        mark = ctx.reqs.length;
+        await known.getByRole('button', { name: '등급 저장' }).click();
+        const again = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/tool'));
+        eq(again.get('grade'), 'read', '다시 보낸 grade');
+        ok(!again.has('unattended'), '끈 체크 상자의 unattended가 본문에 들어 있다');
+      });
+    });
+    await step(ctx, '8g 애드온: 지우기 묻는 창(확인 칸·체크 상자, /addons/toss/remove)', {}, async () => {
+      await withSet('full', async () => {
+        await open(ctx, '/addons');
+        const csrf = await csrfOf(ctx);
+        const form = page.locator('form[action="/addons/toss/remove"]');
+        const dialog = form.locator('xpath=ancestor::dialog');
+        const opener = dialog.locator('xpath=preceding-sibling::button[1]');
+        const isOpen = () => dialog.evaluate((d) => d.open);
+        await opener.scrollIntoViewIfNeeded();
+        await opener.click();
+        await until(isOpen, '지우기를 눌러도 묻는 창이 열리지 않는다');
+        let mark = ctx.reqs.length;
+        // 확인 칸이 비면 보내지지 않는다.
+        await dialog.getByRole('button', { name: '지우기' }).click();
+        await sleep(700);
+        eq(postsTo(ctx, mark, '/addons/toss/remove').length, 0, '확인 칸이 빈 채로 POST가 갔다');
+        await form.locator('input[name=confirm]').fill('toss');
+        await form.locator('input[type=checkbox][name=wipe]').check();
+        mark = ctx.reqs.length;
+        await dialog.getByRole('button', { name: '지우기' }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/remove'));
+        eq(body.get('confirm'), 'toss', '보낸 confirm');
+        eq(body.get('wipe'), 'on', '보낸 wipe');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        eq(body.get('back'), '/addons', '보낸 back');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        ok(!(await page.locator('dialog[open]').count()), '확인한 뒤에도 열린 창이 남았다');
+      });
+    });
+    await step(ctx, '8h 애드온: 비밀 넣기(암호 칸)·지우기와 설치 확인(숨은 값)', { m: false }, async () => {
+      await withSet('full', async () => {
+        await open(ctx, '/addons');
+        const save = page.locator('form[action="/addons/toss/secret"]:has(input[name=name][value=app_key]):has(input[type=password])');
+        await save.locator('input[type=password][name=value]').fill('sk-flow-test');
+        let mark = ctx.reqs.length;
+        await save.getByRole('button', { name: '저장' }).click();
+        let body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/secret'));
+        eq(body.get('name'), 'app_key', '보낸 name');
+        eq(body.get('value'), 'sk-flow-test', '보낸 value');
+        ok(!body.has('clear'), '저장하는데 clear가 들어 있다');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        // 지우기(묻는 창): name과 clear=1.
+        await open(ctx, '/addons');
+        const clear = page.locator('form[action="/addons/toss/secret"]:has(input[name=clear])').first();
+        const dialog = clear.locator('xpath=ancestor::dialog');
+        await dialog.locator('xpath=preceding-sibling::button[1]').scrollIntoViewIfNeeded();
+        await dialog.locator('xpath=preceding-sibling::button[1]').click();
+        mark = ctx.reqs.length;
+        await dialog.getByRole('button', { name: '지우기' }).click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/secret'));
+        eq(body.get('clear'), '1', '보낸 clear');
+        eq(body.get('name'), 'app_key', '지우는 비밀의 name');
+        ok(!body.has('value'), '지우는데 value가 들어 있다');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        // 설치 확인(업데이트 검토): 판과 accept가 숨은 값으로 간다.
+        await open(ctx, '/addons');
+        const accept = page.locator('form[action="/addons/papers/confirm"]:has(input[name=accept][value="1"])');
+        await accept.scrollIntoViewIfNeeded();
+        mark = ctx.reqs.length;
+        await accept.getByRole('button').click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/papers/confirm'));
+        eq(body.get('accept'), '1', '보낸 accept');
+        ok(body.get('version'), '보낸 version이 비었다');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+      });
+    });
+
     // ===== 9. GET 찾기 폼 =====
     await step(ctx, '9 찾기 폼(GET, /memory?q=)', { m: false }, async () => {
       await open(ctx, '/memory');

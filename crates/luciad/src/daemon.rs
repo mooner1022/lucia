@@ -218,6 +218,18 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     // 소유자가 관리 페이지에서 프로필 그림을 정할 때도 Lucia의 도구와 같은 길로 앱·Discord에 닿는다(결정 0064).
     admin_state.set_profile(runtime.profile_access.clone());
     admin_state.set_repl(runtime.repl.clone());
+    admin_state.set_addons(runtime.addons.clone());
+    // 애드온의 되풀이된 실패는 사람에게 알린다(메신저, 못 보내면 상태 화면).
+    {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        runtime.addons.set_alerts(tx);
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            while let Some(text) = rx.recv().await {
+                engine.alert(text).await;
+            }
+        });
+    }
     admin_state.set_gateway(gateway.clone());
     admin_state.set_app_push(app_push.clone());
     admin::serve(admin_state.clone(), cancel.clone()).await?;

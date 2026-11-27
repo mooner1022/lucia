@@ -160,7 +160,7 @@ impl Proxy {
     /// 감시(결정 0019) 같은 데몬의 직접 요청도 같은 검사를 쓴다: 이름을 한 번 풀어 모든 답을 검사한
     /// IPv4 주소들(80·443만). 그 주소로만 연결해야 한다(이름을 다시 풀지 않는다).
     pub async fn checked_addrs(&self, host: &str, port: u16) -> Result<Vec<SocketAddrV4>, String> {
-        let result = self.decide(host, port).await.map_err(|(_, why)| why);
+        let result = self.decide(host, port, false).await.map_err(|(_, why)| why);
         if let Err(why) = &result {
             self.note(host, port, Some(why.clone()));
         }
@@ -169,7 +169,19 @@ impl Proxy {
 
     /// 같은 검사를 거쳐 목적지에 연결한다(스크립트 출구 프록시, 결정 0058). 기록은 부르는 쪽이 남긴다.
     pub async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, String> {
-        let targets = self.decide(host, port).await.map_err(|(_, why)| why)?;
+        self.connect_inner(host, port, false).await
+    }
+
+    /// 애드온 통행증의 연결: 애드온 전용 호스트도 연다(제안 addons.md 4.7). 허용 목록은 부른 쪽이 먼저 본다.
+    pub async fn connect_for_addon(&self, host: &str, port: u16) -> Result<TcpStream, String> {
+        self.connect_inner(host, port, true).await
+    }
+
+    async fn connect_inner(&self, host: &str, port: u16, addon: bool) -> Result<TcpStream, String> {
+        let targets = self
+            .decide(host, port, addon)
+            .await
+            .map_err(|(_, why)| why)?;
         let mut last = "연결할 주소가 없다".to_owned();
         for addr in &targets {
             match tokio::time::timeout(CONNECT, self.dial.dial(*addr)).await {
@@ -182,13 +194,21 @@ impl Proxy {
     }
 
     /// 목적지를 정한다: 연결할 IPv4 주소들(검사를 마친 것) 또는 (응답 코드, 이유).
-    async fn decide(&self, host: &str, port: u16) -> Result<Vec<SocketAddrV4>, (u8, String)> {
+    async fn decide(
+        &self,
+        host: &str,
+        port: u16,
+        addon: bool,
+    ) -> Result<Vec<SocketAddrV4>, (u8, String)> {
         if !PORTS.contains(&port) {
             return Err((rep::NOT_ALLOWED, format!("포트 {port}(80·443만)")));
         }
-        self.egress
-            .check_name(host)
-            .map_err(|e| (rep::NOT_ALLOWED, e))?;
+        if addon {
+            self.egress.check_name_for_addon(host)
+        } else {
+            self.egress.check_name(host)
+        }
+        .map_err(|e| (rep::NOT_ALLOWED, e))?;
         let ips: Vec<IpAddr> = match host.parse::<IpAddr>() {
             Ok(ip) => vec![ip],
             Err(_) => tokio::time::timeout(CONNECT, self.resolver.lookup(host))
@@ -235,7 +255,7 @@ impl Proxy {
             Ok(Err(e)) => return Err(e),
             Err(_) => return Ok(()),
         };
-        let targets = match self.decide(&host, port).await {
+        let targets = match self.decide(&host, port, false).await {
             Ok(t) => t,
             Err((code, why)) => {
                 self.note(&host, port, Some(why));

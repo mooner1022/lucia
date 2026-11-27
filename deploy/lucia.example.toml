@@ -113,6 +113,14 @@ routine_timeout_secs = 120
 # net = true
 # proxy_bind = "127.0.0.1:47812"
 
+[addons]
+# 애드온(결정 0074, 사양 docs/addon-api.md): 데몬이 설치본을 격리된 자식 프로세스로 띄운다. 설치는 호스트에서
+# `luciad addon install <디렉터리|zip>`, 검토·켜기·설정·비밀은 관리 페이지 "애드온". 바깥에는 위 [scripts]의 출구
+# 프록시(proxy_bind)로, 애드온이 선언한 호스트로만 나간다. false는 관리 페이지가 켤 수 없는 전체 끄기다.
+# enabled = true
+# 대화 실행이 애드온 동작의 승인 카드를 기다리는 시간(초, 40까지). 그 안에 승인되면 같은 대화 실행이 결과를 받는다.
+# approval_wait_secs = 35
+
 [embedding]
 # 생각 틱(결정 0071)이 기억과 보류한 생각을 꺼낼 때 쓰는 임베딩 서버. OpenAI 호환 /v1/embeddings(llama.cpp의
 # llama-server --embeddings 등). 비우거나 서버가 응답하지 않으면 낱말 겹침으로 찾는다. 집 안 주소만 받는다.

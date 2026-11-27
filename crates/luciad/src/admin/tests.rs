@@ -293,6 +293,8 @@ const POSTS: &[(&str, &str)] = &[
     ("/expressions/categories/a/delete", ""),
     ("/browser/handover/end", ""),
     ("/browser/handover/act", "&tab=x&kind=key&key=enter"),
+    ("/addons/x/disable", ""),
+    ("/addons/x/tool", "&tool=x.q&grade=read"),
 ];
 
 #[tokio::test]
@@ -301,6 +303,7 @@ async fn pages_need_login() {
     for path in [
         "/",
         "/connections",
+        "/addons",
         "/activity",
         "/memory",
         "/memory/x",
@@ -425,6 +428,7 @@ async fn logged_in_pages_render_and_flash_shows_once() {
     for (path, page, page_path) in [
         ("/", "overview", "/"),
         ("/connections", "connections", "/connections"),
+        ("/addons", "addons", "/addons"),
         ("/activity?kind=mail", "activity", "/activity"),
         ("/system", "system", "/system"),
         ("/work", "work", "/work"),
@@ -471,6 +475,102 @@ async fn logged_in_pages_render_and_flash_shows_once() {
     assert_eq!(v["flash"]["tone"], "bad");
     let v = page_json(&f, "/").await;
     assert!(v["flash"].is_null(), "안내는 한 번만");
+}
+
+/// 애드온 화면(제안 addons.md 4.14): 화면 자료가 `snapshot.addons`에 실리고, 쓰기는 CSRF 없이는 받지 않는다.
+#[tokio::test]
+async fn addons_page_carries_the_view_and_writes_need_csrf() {
+    let f = fixture().await;
+    f.log_in();
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(v["page"], "addons");
+    assert_eq!(v["path"], "/addons");
+    assert_eq!(v["title"], "애드온");
+    let view = &v["snapshot"]["addons"];
+    assert_eq!(view["disabled_by_config"], false);
+    assert!(
+        view["install_hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("luciad addon install")),
+        "{view}"
+    );
+    assert_eq!(view["items"].as_array().map(Vec::len), Some(0));
+
+    // 검토를 기다리는 설치본이 있으면 항목으로 실린다(선언한 도구와 효과, 아직 쓰는 판이 없다).
+    let manifest = crate::addons::manifest::parse(
+        "id = \"tt\"\nname = \"시험\"\nversion = \"1.0.0\"\nabout = \"설명\"\nentry = \"m.py\"\nhosts = [\"a.example\"]\n\n[[tool]]\nname = \"tt.q\"\ndescription = \"q\"\neffect = \"read\"\n",
+    )
+    .unwrap();
+    f.state
+        .store()
+        .addon_install(
+            "tt",
+            "1.0.0",
+            "/x/t/1.0.0",
+            "0123456789abcdef0123",
+            &manifest.to_json(),
+            Utc::now(),
+        )
+        .unwrap();
+    let v = page_json(&f, "/addons").await;
+    let items = v["snapshot"]["addons"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let a = &items[0];
+    assert_eq!(a["id"], "tt");
+    assert_eq!(a["enabled"], false);
+    assert!(a["active"].is_null(), "{a}");
+    assert_eq!(a["review"]["version"], "1.0.0");
+    assert_eq!(a["review"]["name"], "시험");
+    assert_eq!(a["review"]["hash"], "0123456789abcdef");
+    assert_eq!(a["review"]["hosts"][0], "a.example");
+    assert_eq!(a["review"]["tools"][0]["name"], "tt.q");
+    assert_eq!(a["review"]["tools"][0]["effect"], "read");
+    assert_eq!(a["state"], "stopped");
+    assert!(a["tools"].as_array().unwrap().is_empty(), "쓰는 판이 없다");
+
+    // 쓰기: CSRF가 없거나 틀리면 거절하고 아무것도 바뀌지 않는다. 로그인이 없으면 로그인으로.
+    let r = f.send(post("/addons/tt/disable", true, "")).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN, "CSRF 없이");
+    let r = f.send(post("/addons/tt/disable", true, "csrf=bad")).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN, "틀린 CSRF로");
+    let r = f
+        .send(post("/addons/tt/remove", true, "confirm=tt&wipe=on"))
+        .await;
+    assert_eq!(
+        r.status(),
+        StatusCode::FORBIDDEN,
+        "지우기도 CSRF 없이는 안 된다"
+    );
+    assert_eq!(
+        f.state.store().addons().unwrap().len(),
+        1,
+        "거절한 요청은 아무것도 지우지 않았다"
+    );
+    let r = f
+        .send(post("/addons/tt/disable", false, &format!("csrf={CSRF}")))
+        .await;
+    assert_eq!(location(&r), "/login");
+
+    // 맞는 CSRF로 보내면 처리기까지 닿는다(이 시험의 데몬에는 애드온 묶음이 없어 안내로 거절한다). 돌아올 곳은 애드온 화면이다.
+    let r = f
+        .send(post("/addons/tt/disable", true, &format!("csrf={CSRF}")))
+        .await;
+    assert_eq!(location(&r), "/addons");
+    let v = page_json(&f, "/addons").await;
+    assert!(
+        flash_text(&v).contains("이 데몬은 애드온을 다루지 않습니다."),
+        "{}",
+        flash_text(&v)
+    );
+}
+
+/// 설정 파일이 애드온을 껐으면 화면 자료가 그것을 알린다(관리 화면은 켤 수 없다).
+#[tokio::test]
+async fn addons_page_reports_the_config_switch() {
+    let f = fixture_with("\n[addons]\nenabled = false\n").await;
+    f.log_in();
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(v["snapshot"]["addons"]["disabled_by_config"], true);
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@
 //!   필요하며, 쿠키에 `Secure`를 붙이고 HSTS를 보낸다. 초기 설정 링크와 2단계 인증 설정은 집 안에서만 연다.
 //! - 비밀 값은 입력만 받는다. 화면에는 "설정됨"만 보이고, 로그에도 남기지 않는다.
 
+mod addons;
 mod derive;
 mod extra;
 #[cfg(test)]
@@ -136,6 +137,8 @@ pub struct AdminState {
     profile: std::sync::OnceLock<crate::profile::ProfileAccess>,
     /// Code mode(결정 0070): 켜짐 판단(실행기 점검 포함)과 뒤에서 도는 프로그램 수.
     repl: std::sync::OnceLock<Arc<crate::repl::Repl>>,
+    /// 애드온(제안 addons.md).
+    addons: std::sync::OnceLock<Arc<crate::addons::Addons>>,
     /// 시험: 화면이 물을 때 시험 데이터로 답한다(없으면 처리기로 넘어간다). 화면 검사(브라우저)가 쓴다.
     #[cfg(test)]
     fixture: std::sync::OnceLock<FixturePages>,
@@ -185,6 +188,7 @@ impl AdminState {
             models: std::sync::OnceLock::new(),
             profile: std::sync::OnceLock::new(),
             repl: std::sync::OnceLock::new(),
+            addons: std::sync::OnceLock::new(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
             config,
@@ -216,6 +220,10 @@ impl AdminState {
 
     pub fn set_repl(&self, repl: Arc<crate::repl::Repl>) {
         let _ = self.repl.set(repl);
+    }
+
+    pub fn set_addons(&self, addons: Arc<crate::addons::Addons>) {
+        let _ = self.addons.set(addons);
     }
 
     /// Code mode 판단. 데몬이 붙인 것이 없으면(시험) 설정과 저장소만으로.
@@ -1008,6 +1016,8 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             (c.id.clone(), list)
         })
         .collect();
+    // 애드온 화면 자료(저장소를 따로 잠그므로 아래 잠금보다 먼저).
+    let addons_view = addons::view(state);
     let store = state.store();
     let local_midnight = now
         .with_timezone(&tz)
@@ -1178,6 +1188,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             name_set: setting(crate::profile::NAME_KEY).is_some_and(|n| !n.trim().is_empty()),
             avatar: crate::profile::stored_avatar(&store),
         },
+        addons: addons_view,
         setup: snapshot::SetupView {
             dismissed: setup::dismissed(&store),
             config_path: state
@@ -1394,6 +1405,10 @@ async fn browser_page(State(state): State<Arc<AdminState>>, headers: HeaderMap) 
 
 async fn expressions_page(State(state): State<Arc<AdminState>>, headers: HeaderMap) -> Response {
     show(&state, &headers, Page::Expressions, Value::Null).await
+}
+
+async fn addons_page(State(state): State<Arc<AdminState>>, headers: HeaderMap) -> Response {
+    show(&state, &headers, Page::Addons, Value::Null).await
 }
 
 async fn settings_safety_page(
@@ -5618,6 +5633,8 @@ pub fn router(state: Arc<AdminState>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/connections", get(connections_page))
+        .route("/addons", get(addons_page))
+        .route("/addons/{aid}/{verb}", post(addons::action))
         .route("/start", get(start_page))
         .route("/start/dismiss", post(start_dismiss))
         .route("/start/reopen", post(start_reopen))

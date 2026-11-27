@@ -159,6 +159,9 @@ impl RunProfile {
                     Approvals,
                     // 격리된 안드로이드 기기(결정 0073): 대화와 맡긴 작업에서만(브리핑·후속 조치·루틴에는 없다).
                     Android,
+                    // 애드온(제안 addons.md): 확정한 등급대로, 쓰기·돈은 승인 카드.
+                    Addons,
+                    AddonReads,
                 ],
                 ExternalWrite,
                 true,
@@ -185,6 +188,9 @@ impl RunProfile {
                     App,
                     // 맡긴 작업은 안드로이드 기기를 쓸 수 있다(결정 0073). 사람이 없어 사람만 하는 동작은 도구가 거절한다.
                     Android,
+                    // 맡긴 작업의 애드온: 읽기와 쓰기 카드(돈은 사람이 대화 중일 때만).
+                    Addons,
+                    AddonReads,
                 ],
                 ExternalWrite,
                 false,
@@ -195,6 +201,8 @@ impl RunProfile {
             Self::Background | Self::FollowupLimited => Policy::new(
                 &[
                     Report, Memory, Google, Files, Followups, Browser, Code, Goals, App,
+                    // 애드온은 사용자가 "사람 없이도"를 켠 읽기 도구만.
+                    AddonReads,
                 ],
                 LocalWrite,
                 false,
@@ -202,7 +210,7 @@ impl RunProfile {
             Self::GoalReview => Policy::new(
                 &[
                     Report, Memory, Google, Files, Followups, Browser, Code, Routines, Watches,
-                    Goals,
+                    Goals, AddonReads,
                 ],
                 LocalWrite,
                 false,
@@ -217,6 +225,8 @@ impl RunProfile {
                 &[
                     Report, Memory, Google, Files, Followups, Browser, Skills, Discord, Code,
                     Routines, Goals,
+                    // 대화에서 건 후속 조치·루틴 깨우기는 맡긴 일이다: 애드온 읽기와 쓰기 카드(돈은 없다).
+                    Addons, AddonReads,
                 ],
                 ExternalWrite,
                 false,
@@ -227,7 +237,8 @@ impl RunProfile {
             Self::Dev => Policy::new(&[Report, TaskRun, Skills, DevPush], ExternalWrite, false),
             Self::TaskLimited => Policy::new(
                 &[
-                    Report, Memory, Google, Files, Followups, Browser, Tasks, TaskRun, Skills, Code,
+                    Report, Memory, Google, Files, Followups, Browser, Tasks, TaskRun, Skills,
+                    Code, AddonReads,
                 ],
                 LocalWrite,
                 false,

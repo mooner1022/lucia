@@ -5,6 +5,7 @@
 //!
 //! 마이그레이션은 `migrations/NNNN_*.sql`을 순서대로 적용하고 `PRAGMA user_version`으로 버전을 센다.
 
+mod addons;
 mod admin;
 mod approvals;
 mod attention;
@@ -40,6 +41,7 @@ use std::path::Path;
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::Connection;
 
+pub use addons::{AddonRow, AddonToolGrade, AddonVersion};
 pub use admin::{Alert, keys};
 pub use approvals::{Activity, Approval, ApprovalStatus, Decided, NewApproval};
 pub use character::CharacterRevision;
@@ -132,6 +134,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0032_situation.sql"),
     include_str!("../migrations/0033_thought_delivery.sql"),
     include_str!("../migrations/0034_bridges.sql"),
+    include_str!("../migrations/0035_addons.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]

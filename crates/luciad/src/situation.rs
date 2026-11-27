@@ -194,6 +194,8 @@ pub const EXTERNAL_READS: &[&str] = &[
     "code_run",
     "skill_run",
     "app_call",
+    "addon_call",
+    "addon_result",
     "app_result",
     // 기기 화면의 글(결정 0073): 남의 앱이 보여 준 외부 글이다.
     "android_look",

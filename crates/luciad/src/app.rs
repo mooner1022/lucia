@@ -48,6 +48,8 @@ pub struct Runtime<C> {
     pub app: mcp::AppSlot,
     /// Code mode(결정 0070). 데몬이 관리 페이지에 잇는다.
     pub repl: Arc<crate::repl::Repl>,
+    /// 애드온(제안 addons.md). 데몬이 관리 페이지와 알림에 잇는다.
+    pub addons: Arc<crate::addons::Addons>,
 }
 
 pub fn open_store(cfg: &Config) -> anyhow::Result<Arc<Mutex<Store>>> {
@@ -133,6 +135,23 @@ pub async fn build<C: ChannelAdapter>(
         tz,
     );
 
+    // 애드온(제안 addons.md): 설치본을 격리된 자식 프로세스로 띄운다. 비밀은 관리 페이지가 넣은 자격 증명에서 읽는다.
+    let addons = crate::addons::Addons::new(
+        store.clone(),
+        Some(Arc::new(crate::credentials::Credentials::new(
+            cfg.credentials_dir.clone(),
+            crate::mask::global().clone(),
+        )) as Arc<dyn crate::addons::SecretStore>),
+        crate::addons::AddonsCfg {
+            enabled: cfg.addons.enabled,
+            root: crate::addons::root_of(&cfg.data_dir),
+            tz,
+            // MCP 요청이 60초쯤 끊기므로 준비 단계와 합쳐 그 안에 답한다.
+            approval_wait: Duration::from_secs(cfg.addons.approval_wait_secs.min(40)),
+            model_wait: crate::addons::MODEL_WAIT,
+        },
+    );
+
     let mut browser = None;
     let mut logins = None;
     let mut browser_tools: Option<Arc<crate::browser::tools::BrowserTools>> = None;
@@ -148,6 +167,7 @@ pub async fn build<C: ChannelAdapter>(
         Some(setup) => {
             let (posts_tx, posts_rx) = mpsc::unbounded_channel();
             held_posts = Some(posts_tx.clone());
+            addons.set_posts(posts_tx.clone());
             android_tools = Some(Arc::new(crate::android_tools::AndroidTools::new(
                 Arc::new(crate::android_tools::SlotDevices(app_slot.clone())),
                 files.clone(),
@@ -259,6 +279,9 @@ pub async fn build<C: ChannelAdapter>(
                         .clone()
                         .map(|t| t as Arc<dyn crate::approvals::AndroidActionExec>),
                 )
+                .with_addons(Some(
+                    addons.clone() as Arc<dyn crate::approvals::AddonActionExec>
+                ))
                 .register(crate::actions::ActionKind { gate: action_gate })
                 .with_models(models.clone())
                 .with_calendar(Some(
@@ -362,7 +385,10 @@ pub async fn build<C: ChannelAdapter>(
     }
     // 스크립트 출구 프록시(결정 0058): 사람이 대화 중인 실행의 코드가 바깥에 닿는 길. 브라우저 출구와 같은 검사.
     // 포트를 잡지 못하면(같은 설정으로 다른 프로세스가 도는 중) 코드는 바깥에 나가지 못할 뿐 나머지는 그대로 돈다.
-    let script_net = if cfg.scripts.enabled && cfg.scripts.net {
+    // 애드온도 같은 출구 프록시로 나간다(애드온 통행증, 확인한 호스트만). 애드온이 켜져 있으면 스크립트 설정과
+    // 상관없이 띄우고, 스크립트·쉘에는 원래 조건일 때만 준다.
+    let script_net_wanted = cfg.scripts.enabled && cfg.scripts.net;
+    let egress_net = if script_net_wanted || cfg.addons.enabled {
         let net = crate::script::net::ScriptNet::new(crate::browser::proxy::Proxy::system(
             egress.clone(),
         ));
@@ -383,6 +409,12 @@ pub async fn build<C: ChannelAdapter>(
     } else {
         None
     };
+    if let Some((net, _)) = &egress_net {
+        addons.set_net(net.clone(), cfg.scripts.proxy_bind);
+    }
+    addons.set_egress(egress.clone());
+    addons.start_all();
+    let script_net = egress_net.filter(|_| script_net_wanted);
     // 스크립트(결정 0025): 전용 샌드박스에서 돌고, 도구는 이 데몬의 MCP 서버를 실행별 토큰으로 다시 부른다.
     let scripts = {
         let runner = cfg.scripts.enabled.then(|| {
@@ -528,6 +560,7 @@ pub async fn build<C: ChannelAdapter>(
             app: Some(app_slot.clone()),
             android: Some(android_tools),
             repl: Some(repl.clone()),
+            addons: Some(addons.clone()),
         },
         reports_tx,
     )
@@ -664,5 +697,6 @@ pub async fn build<C: ChannelAdapter>(
         models,
         app: app_slot,
         repl,
+        addons,
     })
 }

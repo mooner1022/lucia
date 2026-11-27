@@ -253,6 +253,13 @@
         "tab_label": "연결"
       },
       {
+        "key": "addons",
+        "label": "애드온",
+        "nav_label": "애드온",
+        "path": "/addons",
+        "tab_label": "애드온"
+      },
+      {
         "key": "browser",
         "label": "브라우저",
         "nav_label": "브라우저",
@@ -605,6 +612,567 @@
         }
       }
     ],
+    "addons": {
+      "disabled_by_config": false,
+      "install_hint": "luciad addon install <디렉터리|zip> --config <설정 파일>",
+      "items": [
+        {
+          "active": {
+            "about": "qz-addon-toss-about",
+            "changes": [],
+            "dir": "/home/lucia/.local/share/lucia/addons/toss/1.4.0",
+            "hash": "9f2c41d07ab3e815",
+            "hosts": [
+              "openapi.tossinvest.com",
+              "openapi-ws.tossinvest.com"
+            ],
+            "installed_at": "2026-11-13T10:30:00Z",
+            "name": "qz-addon-toss-name",
+            "python": "3.12",
+            "reviewed_at": "2026-11-13T12:30:00Z",
+            "secrets": [
+              "qz-addon-secret-key",
+              "qz-addon-secret-secret",
+              "qz-addon-secret-hook"
+            ],
+            "settings": [
+              "qz-addon-set-account",
+              "qz-addon-set-per-order",
+              "qz-addon-set-slippage",
+              "qz-addon-set-market",
+              "qz-addon-set-confirm",
+              "qz-addon-set-note"
+            ],
+            "tools": [
+              {
+                "description": "qz-addon-toss-accounts",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "toss.accounts",
+                "params": "{\n  \"properties\": {},\n  \"required\": [],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-holdings",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "toss.holdings",
+                "params": "{\n  \"properties\": {\n    \"account\": {\n      \"description\": \"계좌 번호. 비우면 기본 계좌\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-quote",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "toss.quote",
+                "params": "{\n  \"properties\": {\n    \"depth\": {\n      \"description\": \"호가 단계 수(1~10)\",\n      \"type\": \"string\"\n    },\n    \"symbol\": {\n      \"description\": \"종목 코드(예: 005930, NVDA)\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"symbol\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-orders",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "toss.orders",
+                "params": "{\n  \"properties\": {\n    \"status\": {\n      \"description\": \"open 또는 filled\",\n      \"type\": \"string\"\n    },\n    \"symbol\": {\n      \"description\": \"종목 코드\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-place",
+                "effect": "money",
+                "effect_label": "돈·계정",
+                "name": "toss.order_place",
+                "params": "{\n  \"properties\": {\n    \"price\": {\n      \"description\": \"지정가. 비우면 시장가\",\n      \"type\": \"string\"\n    },\n    \"quantity\": {\n      \"description\": \"수량\",\n      \"type\": \"string\"\n    },\n    \"side\": {\n      \"description\": \"buy 또는 sell\",\n      \"type\": \"string\"\n    },\n    \"symbol\": {\n      \"description\": \"종목 코드\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"symbol\",\n    \"side\",\n    \"quantity\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-cancel",
+                "effect": "money",
+                "effect_label": "돈·계정",
+                "name": "toss.order_cancel",
+                "params": "{\n  \"properties\": {\n    \"order_id\": {\n      \"description\": \"주문 번호\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"order_id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-memo",
+                "effect": "write",
+                "effect_label": "쓰기(바깥에 남는다)",
+                "name": "toss.memo",
+                "params": "{\n  \"properties\": {\n    \"symbol\": {\n      \"description\": \"종목 코드\",\n      \"type\": \"string\"\n    },\n    \"text\": {\n      \"description\": \"메모\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"symbol\",\n    \"text\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              }
+            ],
+            "version": "1.4.0"
+          },
+          "auth": null,
+          "auth_at": null,
+          "auth_detail": "",
+          "enabled": false,
+          "hardening": null,
+          "hardening_ok": false,
+          "id": "toss",
+          "last_exit": "qz-addon-toss-last-exit",
+          "last_ok": "2026-11-16T08:30:00Z",
+          "log": [
+            "qz-addon-toss-log-1",
+            "qz-addon-toss-log-2",
+            "qz-addon-toss-log-3 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "qz-addon-toss-log-4"
+          ],
+          "pid": null,
+          "previous": "1.3.2",
+          "review": null,
+          "running_version": null,
+          "secrets": [
+            {
+              "about": "qz-addon-secret-key-about",
+              "label": "qz-addon-secret-key",
+              "name": "app_key",
+              "present": false,
+              "required": true
+            },
+            {
+              "about": "qz-addon-secret-secret-about",
+              "label": "qz-addon-secret-secret",
+              "name": "app_secret",
+              "present": true,
+              "required": true
+            },
+            {
+              "about": "qz-addon-secret-hook-about",
+              "label": "qz-addon-secret-hook",
+              "name": "webhook_key",
+              "present": false,
+              "required": false
+            }
+          ],
+          "settings": [
+            {
+              "about": "qz-addon-set-account-about",
+              "default": "",
+              "kind": "text",
+              "label": "qz-addon-set-account",
+              "max": null,
+              "min": null,
+              "name": "account",
+              "options": [],
+              "required": true,
+              "value": "1"
+            },
+            {
+              "about": "qz-addon-set-per-order-about",
+              "default": "1000000",
+              "kind": "number",
+              "label": "qz-addon-set-per-order",
+              "max": 100000000.0,
+              "min": 0.0,
+              "name": "per_order_limit",
+              "options": [],
+              "required": true,
+              "value": "1000000"
+            },
+            {
+              "about": "qz-addon-set-slippage-about",
+              "default": "0.5",
+              "kind": "decimal",
+              "label": "qz-addon-set-slippage",
+              "max": null,
+              "min": null,
+              "name": "slippage",
+              "options": [],
+              "required": false,
+              "value": "0.5"
+            },
+            {
+              "about": "qz-addon-set-market-about",
+              "default": "both",
+              "kind": "select",
+              "label": "qz-addon-set-market",
+              "max": null,
+              "min": null,
+              "name": "market",
+              "options": [
+                [
+                  "kr",
+                  "qz-addon-opt-kr"
+                ],
+                [
+                  "us",
+                  "qz-addon-opt-us"
+                ],
+                [
+                  "both",
+                  "qz-addon-opt-both"
+                ]
+              ],
+              "required": false,
+              "value": "both"
+            },
+            {
+              "about": "qz-addon-set-confirm-about",
+              "default": "on",
+              "kind": "toggle",
+              "label": "qz-addon-set-confirm",
+              "max": null,
+              "min": null,
+              "name": "confirm_high",
+              "options": [],
+              "required": false,
+              "value": "on"
+            },
+            {
+              "about": "qz-addon-set-note-about",
+              "default": "",
+              "kind": "textarea",
+              "label": "qz-addon-set-note",
+              "max": null,
+              "min": null,
+              "name": "note",
+              "options": [],
+              "required": false,
+              "value": "qz-addon-set-note-value"
+            }
+          ],
+          "started_at": null,
+          "state": "stopped",
+          "state_detail": null,
+          "state_label": "멈춤",
+          "tools": [
+            {
+              "changed": false,
+              "description": "qz-addon-toss-accounts",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.accounts",
+              "private": true,
+              "served": false,
+              "unattended": false
+            },
+            {
+              "changed": false,
+              "description": "qz-addon-toss-holdings",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.holdings",
+              "private": true,
+              "served": false,
+              "unattended": true
+            },
+            {
+              "changed": false,
+              "description": "qz-addon-toss-quote",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.quote",
+              "private": true,
+              "served": false,
+              "unattended": true
+            },
+            {
+              "changed": false,
+              "description": "qz-addon-toss-orders",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "pending",
+              "grade_label": "확인 전",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.orders",
+              "private": true,
+              "served": false,
+              "unattended": false
+            },
+            {
+              "changed": false,
+              "description": "qz-addon-toss-place",
+              "effect": "money",
+              "effect_label": "돈·계정",
+              "grade": "money",
+              "grade_label": "돈·계정(늘 카드)",
+              "grades": [
+                [
+                  "money",
+                  "돈·계정(늘 카드)"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.order_place",
+              "private": true,
+              "served": false,
+              "unattended": false
+            },
+            {
+              "changed": true,
+              "description": "qz-addon-toss-cancel",
+              "effect": "money",
+              "effect_label": "돈·계정",
+              "grade": "pending",
+              "grade_label": "확인 전",
+              "grades": [
+                [
+                  "money",
+                  "돈·계정(늘 카드)"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.order_cancel",
+              "private": true,
+              "served": false,
+              "unattended": false
+            },
+            {
+              "changed": false,
+              "description": "qz-addon-toss-memo",
+              "effect": "write",
+              "effect_label": "쓰기(바깥에 남는다)",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "write",
+                  "쓰기(카드)"
+                ],
+                [
+                  "money",
+                  "돈·계정(늘 카드)"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.memo",
+              "private": false,
+              "served": false,
+              "unattended": false
+            }
+          ]
+        },
+        {
+          "active": null,
+          "auth": null,
+          "auth_at": null,
+          "auth_detail": "",
+          "enabled": false,
+          "hardening": null,
+          "hardening_ok": false,
+          "id": "papers",
+          "last_exit": null,
+          "last_ok": null,
+          "log": [],
+          "pid": null,
+          "previous": null,
+          "review": {
+            "about": "qz-addon-papers-about",
+            "changes": [],
+            "dir": "/home/lucia/.local/share/lucia/addons/papers/1.0.0",
+            "hash": "9f2c41d07ab3e815",
+            "hosts": [
+              "api.example.org",
+              "export.example.org"
+            ],
+            "installed_at": "2026-11-16T07:30:00Z",
+            "name": "qz-addon-papers-name",
+            "python": "3.12",
+            "reviewed_at": null,
+            "secrets": [
+              "qz-addon-papers-secret"
+            ],
+            "settings": [
+              "qz-addon-papers-set"
+            ],
+            "tools": [
+              {
+                "description": "qz-addon-papers-search",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "papers.search",
+                "params": "{\n  \"properties\": {\n    \"query\": {\n      \"description\": \"찾을 말\",\n      \"type\": \"string\"\n    },\n    \"year\": {\n      \"description\": \"발행 연도\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"query\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-papers-fetch",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "papers.fetch",
+                "params": "{\n  \"properties\": {\n    \"id\": {\n      \"description\": \"논문 ID\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-papers-cite",
+                "effect": "write",
+                "effect_label": "쓰기(바깥에 남는다)",
+                "name": "papers.cite",
+                "params": "{\n  \"properties\": {\n    \"id\": {\n      \"description\": \"논문 ID\",\n      \"type\": \"string\"\n    },\n    \"list\": {\n      \"description\": \"목록 이름\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              }
+            ],
+            "version": "1.0.0"
+          },
+          "running_version": null,
+          "secrets": [],
+          "settings": [],
+          "started_at": null,
+          "state": "stopped",
+          "state_detail": null,
+          "state_label": "멈춤",
+          "tools": []
+        },
+        {
+          "active": {
+            "about": "qz-addon-weather-about",
+            "changes": [],
+            "dir": "/home/lucia/.local/share/lucia/addons/weather/0.3.0",
+            "hash": "9f2c41d07ab3e815",
+            "hosts": [
+              "api.weather.example"
+            ],
+            "installed_at": "2026-11-14T06:30:00Z",
+            "name": "qz-addon-weather-name",
+            "python": null,
+            "reviewed_at": "2026-11-14T08:30:00Z",
+            "secrets": [
+              "qz-addon-weather-secret"
+            ],
+            "settings": [
+              "qz-addon-weather-set"
+            ],
+            "tools": [
+              {
+                "description": "qz-addon-weather-now",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "weather.now",
+                "params": "{\n  \"properties\": {\n    \"city\": {\n      \"description\": \"도시 이름\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"city\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              }
+            ],
+            "version": "0.3.0"
+          },
+          "auth": null,
+          "auth_at": null,
+          "auth_detail": "",
+          "enabled": true,
+          "hardening": "Landlock partial, seccomp 걸림, 새 권한 없음 걸림, 자원 한도 걸림, x32 커널(실행 안 함)",
+          "hardening_ok": false,
+          "id": "weather",
+          "last_exit": "qz-addon-weather-exit",
+          "last_ok": null,
+          "log": [
+            "qz-addon-weather-log-1",
+            "qz-addon-weather-log-2"
+          ],
+          "pid": null,
+          "previous": null,
+          "review": null,
+          "running_version": null,
+          "secrets": [
+            {
+              "about": "qz-addon-weather-secret-about",
+              "label": "qz-addon-weather-secret",
+              "name": "api_key",
+              "present": false,
+              "required": true
+            }
+          ],
+          "settings": [
+            {
+              "about": "qz-addon-weather-set-about",
+              "default": "",
+              "kind": "text",
+              "label": "qz-addon-weather-set",
+              "max": null,
+              "min": null,
+              "name": "city",
+              "options": [],
+              "required": true,
+              "value": "서울"
+            }
+          ],
+          "started_at": null,
+          "state": "failed",
+          "state_detail": "qz-addon-weather-why",
+          "state_label": "멈춤(실패)",
+          "tools": [
+            {
+              "changed": false,
+              "description": "qz-addon-weather-now",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "weather.now",
+              "private": false,
+              "served": false,
+              "unattended": false
+            }
+          ]
+        }
+      ]
+    },
     "alerts": [
       {
         "at": "2026-11-16T09:30:00Z",

@@ -31,6 +31,7 @@ for (const crate of ['lucia-store', 'lucia-channel', 'luciad']) {
  */
 const NEVER_NULL: Record<string, string> = {
   // 스냅숏의 묶음(늘 있는 구조체)과 화면 덧붙임의 칸.
+  addons: 'Snapshot.addons: AddonsView(Option인 것은 mcp.rs의 도구 묶음 addons: Option<Arc<Addons>>다)',
   app: 'Snapshot.app: AppView',
   backup: 'Snapshot.backup: BackupView',
   discord: 'Snapshot.discord: DiscordView',
@@ -38,6 +39,10 @@ const NEVER_NULL: Record<string, string> = {
   profile: 'Snapshot.profile: ProfileView(Option인 것은 도구의 profile: Option<ProfileAccess>다, 결정 0064)',
   'discord.state': 'DiscordView.state: DiscordState(연결 상태는 늘 있다. Option인 것은 SourceView.state다)',
   'images.daily_cap': 'ImagesView.daily_cap: f64(Option인 것은 Snapshot.daily_cap이다)',
+  // 애드온 화면(admin/addons.rs): 도구·설정·비밀의 이름은 선언(addon.toml)에서 온 String이고 목록의 열쇠로 쓴다.
+  'tools.name': 'ToolView.name·DeclView.name: String(선언에서 온 도구 이름)',
+  'settings.name': 'SettingView.name: String(선언에서 온 설정 칸 이름)',
+  'secrets.name': 'SecretView.name: String(선언에서 온 비밀 칸 이름)',
   goal: 'GoalView.goal: Goal',
   routine: 'RoutineView.routine: Routine',
   file: 'KeptFile.file: FileRecord, Expression.file: ExpressionFile',

@@ -2868,3 +2868,144 @@ async fn login_input_card_round_trips_through_the_app_gateway() {
         assert!(episodes.iter().all(|e| !e.body.contains(secret)));
     }
 }
+
+#[derive(Default)]
+struct FakeAddonExec {
+    ran: Mutex<Vec<String>>,
+    closed: Mutex<Vec<(String, String)>>,
+}
+
+impl AddonActionExec for FakeAddonExec {
+    fn run_approved<'a>(
+        &'a self,
+        id: &'a str,
+        _payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        self.ran.lock().unwrap().push(id.to_owned());
+        Box::pin(async { Ok("주문을 접수했다 **굵게** @everyone".to_owned()) })
+    }
+
+    fn closed(&self, id: &str, why: &str) {
+        self.closed
+            .lock()
+            .unwrap()
+            .push((id.to_owned(), why.to_owned()));
+    }
+}
+
+fn addon_request(s: &Setup, ttl: chrono::Duration) -> String {
+    let id = Uuid::new_v4().simple().to_string();
+    s.desk
+        .store
+        .lock()
+        .unwrap()
+        .create_approval(
+            &NewApproval {
+                id: id.clone(),
+                kind: crate::addons::KIND.into(),
+                payload: serde_json::json!({
+                    "addon": "toss",
+                    "addon_name": "토스 **증권**",
+                    "version": "0.2.0",
+                    "tool": "toss.order_place",
+                    "decl_hash": "h",
+                    "effect": "money",
+                    "args": {"symbol": "005930"},
+                    "title": "삼성전자 1주 지정가 매수",
+                    "lines": ["가격 71,000원", "루시아 가용 금액 1,000,000원 → 주문 뒤 929,000원"],
+                    "payload": {"method": "POST", "path": "/api/v1/orders", "body": {"symbol": "005930", "quantity": "1"}},
+                    "payload_text": "{\n  \"method\": \"POST\",\n  \"path\": \"/api/v1/orders\"\n}",
+                    "defer_quiet": false,
+                    "resume": {"task": "사용자가 대화에서 맡긴 애드온 동작의 결과를 알린다", "origin": "chat", "conversation": "discord:dm:1", "depth": 0},
+                }),
+                summary: "애드온 toss의 toss.order_place 동작".into(),
+                run_id: None,
+                expires_at: Utc::now() + ttl,
+            },
+            Utc::now(),
+        )
+        .unwrap();
+    id
+}
+
+/// 애드온 동작(결정 0074): 카드에 애드온·도구·실행 내용 전체가 보이고, 승인하면 한 번만 실행한다. 대화 실행이 결과를 받아
+/// 가지 않았으면 그 대화로 이어 하기 후속 조치를 건다(메모는 데몬이 쓴 말만). 만료된 카드는 눌러도 실행하지 않는다.
+#[tokio::test]
+async fn addon_action_runs_once_resumes_in_the_chat_and_never_after_expiry() {
+    let mut s = setup(None, Some(CONV));
+    let exec = Arc::new(FakeAddonExec::default());
+    s.desk = s.desk.with_addons(Some(exec.clone()));
+
+    let id = addon_request(&s, chrono::Duration::minutes(5));
+    s.desk.post_card(&id).await;
+    let card = s.handle.cards()[0].clone();
+    assert_eq!(card.card.title, "애드온 동작 승인 요청");
+    assert!(
+        card.card.headline.starts_with("💳"),
+        "{}",
+        card.card.headline
+    );
+    assert!(
+        card.card.headline.contains("토스 \\*\\*증권"),
+        "{}",
+        card.card.headline
+    );
+    let shown_payload = card
+        .card
+        .fields
+        .iter()
+        .find(|f| f.name.starts_with("실행 내용"))
+        .map(|f| f.value.clone())
+        .unwrap();
+    assert!(shown_payload.contains("/api/v1/orders"), "{shown_payload}");
+    assert!(
+        card.card
+            .fields
+            .iter()
+            .any(|f| f.value.contains("주문 뒤 929,000원")),
+        "애드온이 정리한 줄"
+    );
+
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    assert_eq!(
+        *exec.ran.lock().unwrap(),
+        std::slice::from_ref(&id),
+        "한 번만"
+    );
+    let closed = s.handle.cards()[0].closed.clone().unwrap();
+    assert_eq!(closed.tone, CardTone::Success);
+    assert!(
+        closed.headline.contains("\\*\\*굵게") || closed.body.contains("\\*\\*굵게"),
+        "애드온의 글은 이스케이프해서 카드에: {closed:?}"
+    );
+    // 기다리던 호출이 받지 않았으니 그 대화로 이어 하기. 메모에는 애드온의 글이 없다.
+    let followups = s.desk.store.lock().unwrap().open_followups().unwrap();
+    let resumed = followups
+        .iter()
+        .find(|f| f.task.contains("[이어 하기]"))
+        .expect("이어 하기 후속 조치");
+    assert_eq!(resumed.conversation.as_deref(), Some("discord:dm:1"));
+    assert_eq!(resumed.origin, "chat");
+    assert!(!resumed.task.contains("굵게"), "{}", resumed.task);
+
+    // 만료된 카드는 눌러도 실행하지 않는다.
+    let late = addon_request(&s, chrono::Duration::seconds(-1));
+    s.desk.post_card(&late).await;
+    let card = s.handle.cards().last().unwrap().clone();
+    s.press("42", &card.message_ref, &action(&late, true)).await;
+    assert_eq!(exec.ran.lock().unwrap().len(), 1, "만료 뒤 실행하지 않는다");
+    // 정리할 때 만료를 기다리는 쪽에 알린다(다른 종류와 같다).
+    let swept = addon_request(&s, chrono::Duration::seconds(-1));
+    s.desk.sweep().await;
+    assert!(
+        exec.closed
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(i, why)| *i == swept && why.contains("만료")),
+        "{:?}",
+        exec.closed.lock().unwrap()
+    );
+    assert_eq!(exec.ran.lock().unwrap().len(), 1);
+}

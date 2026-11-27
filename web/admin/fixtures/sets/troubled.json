@@ -253,6 +253,13 @@
         "tab_label": "연결"
       },
       {
+        "key": "addons",
+        "label": "애드온",
+        "nav_label": "애드온",
+        "path": "/addons",
+        "tab_label": "애드온"
+      },
+      {
         "key": "browser",
         "label": "브라우저",
         "nav_label": "브라우저",
@@ -561,6 +568,182 @@
         }
       }
     ],
+    "addons": {
+      "disabled_by_config": true,
+      "install_hint": "luciad addon install <디렉터리|zip> --config <설정 파일>",
+      "items": [
+        {
+          "active": {
+            "about": "현재 날씨와 예보를 읽습니다.",
+            "changes": [],
+            "dir": "/home/lucia/.local/share/lucia/addons/weather/0.3.0",
+            "hash": "9f2c41d07ab3e815",
+            "hosts": [
+              "api.weather.example"
+            ],
+            "installed_at": "2026-11-14T06:30:00Z",
+            "name": "날씨",
+            "python": null,
+            "reviewed_at": "2026-11-14T08:30:00Z",
+            "secrets": [
+              "API 키"
+            ],
+            "settings": [
+              "도시"
+            ],
+            "tools": [
+              {
+                "description": "지금 날씨를 읽는다.",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "weather.now",
+                "params": "{\n  \"properties\": {\n    \"city\": {\n      \"description\": \"도시 이름\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"city\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              }
+            ],
+            "version": "0.3.0"
+          },
+          "auth": null,
+          "auth_at": null,
+          "auth_detail": "",
+          "enabled": true,
+          "hardening": "Landlock partial, seccomp 걸림, 새 권한 없음 걸림, 자원 한도 걸림, x32 커널(실행 안 함)",
+          "hardening_ok": false,
+          "id": "weather",
+          "last_exit": "종료 코드 1",
+          "last_ok": null,
+          "log": [
+            "Traceback (most recent call last):",
+            "KeyError: 'api_key'"
+          ],
+          "pid": null,
+          "previous": null,
+          "review": null,
+          "running_version": null,
+          "secrets": [
+            {
+              "about": "날씨 서비스에서 받은 키.",
+              "label": "API 키",
+              "name": "api_key",
+              "present": false,
+              "required": true
+            }
+          ],
+          "settings": [
+            {
+              "about": "날씨를 볼 도시.",
+              "default": "",
+              "kind": "text",
+              "label": "도시",
+              "max": null,
+              "min": null,
+              "name": "city",
+              "options": [],
+              "required": true,
+              "value": "서울"
+            }
+          ],
+          "started_at": null,
+          "state": "failed",
+          "state_detail": "10분 안에 5번 죽어 멈췄다: API 키가 없다",
+          "state_label": "멈춤(실패)",
+          "tools": [
+            {
+              "changed": false,
+              "description": "지금 날씨를 읽는다.",
+              "effect": "read",
+              "effect_label": "읽기",
+              "grade": "read",
+              "grade_label": "읽기",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "weather.now",
+              "private": false,
+              "served": false,
+              "unattended": false
+            }
+          ]
+        },
+        {
+          "active": null,
+          "auth": null,
+          "auth_at": null,
+          "auth_detail": "",
+          "enabled": false,
+          "hardening": null,
+          "hardening_ok": false,
+          "id": "papers",
+          "last_exit": null,
+          "last_ok": null,
+          "log": [],
+          "pid": null,
+          "previous": null,
+          "review": {
+            "about": "논문 검색과 인용 목록을 다룹니다.",
+            "changes": [],
+            "dir": "/home/lucia/.local/share/lucia/addons/papers/1.0.0",
+            "hash": "9f2c41d07ab3e815",
+            "hosts": [
+              "api.example.org",
+              "export.example.org"
+            ],
+            "installed_at": "2026-11-16T07:30:00Z",
+            "name": "논문 찾기",
+            "python": "3.12",
+            "reviewed_at": null,
+            "secrets": [
+              "API 키"
+            ],
+            "settings": [
+              "인용 목록 이름"
+            ],
+            "tools": [
+              {
+                "description": "논문을 제목·저자로 찾는다.",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "papers.search",
+                "params": "{\n  \"properties\": {\n    \"query\": {\n      \"description\": \"찾을 말\",\n      \"type\": \"string\"\n    },\n    \"year\": {\n      \"description\": \"발행 연도\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"query\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "논문 한 편의 초록과 서지 정보를 읽는다.",
+                "effect": "read",
+                "effect_label": "읽기",
+                "name": "papers.fetch",
+                "params": "{\n  \"properties\": {\n    \"id\": {\n      \"description\": \"논문 ID\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "서지 정보를 인용 목록에 더한다(바깥에 남는다).",
+                "effect": "write",
+                "effect_label": "쓰기(바깥에 남는다)",
+                "name": "papers.cite",
+                "params": "{\n  \"properties\": {\n    \"id\": {\n      \"description\": \"논문 ID\",\n      \"type\": \"string\"\n    },\n    \"list\": {\n      \"description\": \"목록 이름\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              }
+            ],
+            "version": "1.0.0"
+          },
+          "running_version": null,
+          "secrets": [],
+          "settings": [],
+          "started_at": null,
+          "state": "stopped",
+          "state_detail": null,
+          "state_label": "멈춤",
+          "tools": []
+        }
+      ]
+    },
     "alerts": [
       {
         "at": "2026-11-16T10:00:00Z",

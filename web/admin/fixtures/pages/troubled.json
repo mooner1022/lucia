@@ -1337,6 +1337,21 @@
   },
   {
     "data": {
+      "extra": null,
+      "flash": {
+        "text": "qz-flash-text",
+        "tone": "ok"
+      },
+      "page": "addons",
+      "path": "/addons",
+      "title": "애드온"
+    },
+    "name": "/addons",
+    "status": 200,
+    "url": "/addons"
+  },
+  {
+    "data": {
       "extra": {
         "view": "sites"
       },

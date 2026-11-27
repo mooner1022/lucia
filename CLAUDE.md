@@ -8,29 +8,26 @@
 - `docs/PLAN.md`: 개발 계획. 단계, PoC 실험, 미결정 사항 대응표.
 - `docs/decisions/`: 확정된 결정. 계획과 다르게 가려면 여기에 기록을 남긴다.
 - `poc/RESULTS.md`: PoC 실험 결과와 sbx 사전 조사.
+- `docs/STATUS.md`: 구현 현황(기능과 권한 체계). 바깥 프로그램과의 사양: `docs/app-api.md`(전용 앱), `docs/bridge-api.md`(메신저 브리지), `docs/android-device-api.md`(안드로이드 기기), `docs/addon-api.md`(애드온).
 
 ## 레포 구조
 
-- `crates/luciad`: 데몬 바이너리(액터형, tokio mpsc, SQLite 하나)
-- `crates/lucia-core`: 플랫폼 중립 타입(메시지 모델, 작업 상태 머신, 권한 등급)
-- `crates/lucia-runner`: 실행 백엔드(`claude -p`, stream-json, sbx)
-- `crates/lucia-channel`: 채널 어댑터(Discord)와 공통 계약 테스트
-- `crates/lucia-precheck`: 모델 없이 변화를 감지하는 사전 체크 모듈
-- `tools/fake-claude`: 기록된 stream-json 재생기(테스트용)
-- `plugin/`: 에이전트에게 주는 Claude Code plugin(스킬, 훅, MCP 설정)
-- `character/character.md`: 캐릭터 본체(`--append-system-prompt-file`)
-- `poc/`, `deploy/`, `migrations/`
+- `crates/luciad`: 데몬 바이너리(tokio, SQLite 하나). Lucia의 도구는 `mcp.rs`·`tools.rs`(도구 표), 실행 조립은 `engine*`, 승인 카드는 `approvals*`, 관리 화면 데이터는 `admin/`, 접속 API는 `gateway*`, 애드온은 `addons/`, 브라우저·스크립트·Code mode는 `browser/`·`script/`·`repl/`.
+- `crates/lucia-store`: 저장소(SQLite)와 마이그레이션(`migrations/NNNN_*.sql`).
+- `crates/lucia-core`(플랫폼 중립 타입: 메시지, 작업 상태, 권한 등급), `crates/lucia-runner`(`claude -p` 실행, stream-json), `crates/lucia-channel`(Discord 어댑터와 공통 계약 시험), `crates/lucia-precheck`(모델 없는 사전 체크).
+- `web/admin`: 관리 화면(정적 Svelte, 바이너리에 들어간다).
+- `addons/`: 애드온 패키지(`echo` 시험용, `tossinvest` 토스증권)와 SDK(`addons/sdk/lucia_addon.py`, 데몬이 바이너리에 넣어 애드온에게 준다).
+- `plugin/`: 상주 VM에 읽기 전용으로 마운트하는 Claude Code plugin(훅, 쉘 환경 파일, 스킬). 보호 영역.
+- `character/character.md`: 캐릭터 본체(`--append-system-prompt-file`). 보호 영역.
+- `tools/fake-claude`(기록된 stream-json 재생기), `tools/reference-clients`(브리지·안드로이드 기기 흉내, 개발용), `deploy/`(설치·샌드박스·Traefik), `poc/`.
 
 ## 명령
 
 ```sh
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets
-cargo fmt --all
-
+cargo build --workspace && cargo test --workspace && cargo clippy --workspace --all-targets && cargo fmt --all
 # 운영 데몬은 systemd 사용자 서비스다(결정 0012): luciad.service(바이너리 ~/.local/lib/lucia/luciad)와
-# lucia-sbx.service(sbx 데몬). 배포 = 릴리스 빌드 → 운영 저장소 백업 → 설치 → 재시작:
+# lucia-sbx.service(sbx 데몬). 배포 = 관리 화면 빌드·시험 → 릴리스 빌드 → 운영 저장소 백업 → 설치 → 재시작
+# (직전 바이너리는 luciad.prev로 남는다. 되돌리기: mv luciad.prev luciad 뒤 재시작):
 deploy/install.sh
 journalctl --user -u luciad -f        # 로그
 systemctl --user restart luciad       # 재시작(VM은 멈추지 않는다)
@@ -52,6 +49,19 @@ cargo run -p luciad -- discord-check
 # 개발 샌드박스: LUCIA_SCRIPT_SANDBOX=lucia-script-dev deploy/create-script-sandbox.sh (개발 설정의 [scripts] sandbox)
 deploy/create-script-sandbox.sh
 cargo run -p luciad -- script-check [--config <설정>]
+# 개발용: Code mode 점검(결정 0070). 실제 실행기와 설정의 상주 샌드박스로 훅·셸·파일·시간 한도를 본다(모델 없음, 개발 설정으로).
+cargo run -p luciad -- repl-check --config <개발 설정>
+# 애드온(결정 0074, 사양 docs/addon-api.md): 데몬이 격리된 자식 프로세스(Landlock·seccomp)로 띄우는 바깥 서비스 기능 묶음.
+# 패키지 점검: 실제 런처로 띄워 시작 인사·생존 확인(모델·네트워크·비밀 없음). --net --call <도구> --args '<JSON>'이면
+# 출구 프록시를 띄워 선언한 호스트로 실제로 나가며 읽기 도구 하나를 부른다.
+cargo run -p luciad -- addon check addons/echo
+# 설치는 검토 대기로만 넣는다(켜지 않는다). 검토·도구 등급·설정·비밀·켜기는 관리 페이지 "애드온"에서.
+# 데몬이 꺼져 있거나 개발 설정이면 addon confirm <id> <판> [--accept-declared] / addon enable|disable <id>.
+cargo run -p luciad -- addon install <디렉터리|zip> --config <설정>
+cargo run -p luciad -- addon list --config <설정>
+# 애드온 격리 확인(PoC PA1): python3 poc/addons/run_probe.py target/debug/luciad <작업 디렉터리>
+# 토스 애드온 시험(가짜 서버, 실제 API를 부르지 않는다):
+#   PYTHONPATH=addons/sdk:addons/tossinvest python3 -m unittest discover -s addons/tossinvest/tests
 # 상주 세션 기록을 지금 VM 밖으로 백업(데몬은 매일 04:00 루틴으로 한다)
 cargo run -p luciad -- backup
 # 상주 샌드박스 만들기(없을 때만)
@@ -95,10 +105,10 @@ cargo run -p luciad -- poc --workdir <빈 디렉터리> --model haiku [--record-
 - PoC 샌드박스 `lucia-poc`의 세션을 그 스크립트가 쓴다(세션 ID와 단어는 레포에 올리지 않는 `poc/p3/.env`에 있다). 샌드박스를 지우면 그 파일의 값을 새로 만든 것으로 바꾼다.
 - 개발 작업(결정 0020)은 작업마다 임시 샌드박스 `lucia-task-<작업>`을 만들고, 작업이 끝나면 데몬이 지운다. 이 이름의 샌드박스만 데몬이 지운다.
 - 개발용 샌드박스는 `lucia-dev`(상주, MCP 47820), `lucia-browser-dev`(브라우저, 프록시 47821), `lucia-script-dev`(스크립트)다. 운영 설정·포트와 겹치지 않는다. 다 쓰면 `sbx stop`으로 멈춘다.
-- 스크립트 샌드박스는 `lucia-script`(`deploy/create-script-sandbox.sh`, 결정 0025). 평소에는 네트워크 허용 규칙을 두지 않는다(코드가 바깥에 닿는 길은 데몬 다리뿐이다). Lucia가 `lib_install`로 Python 패키지를 설치하는 동안만 데몬이 `pypi.org`·`files.pythonhosted.org`를 이 샌드박스에 열었다 닫는다(결정 0047). 설치한 패키지 말고는 안에 남길 것이 없어 다시 만들어도 된다(패키지는 Lucia가 다시 설치한다). sbx는 막힌 곳의 TCP 연결도 받아 두고 끊으므로, 막혔는지는 응답으로 본다(`luciad script-check`).
+- 스크립트 샌드박스는 `lucia-script`(`deploy/create-script-sandbox.sh`, 결정 0025). 허용 규칙은 데몬 출구 프록시 포트(`localhost:47812`) 하나다(결정 0058: 사람이 대화 중인 `code_run`만 통행증을 받아 나가고, 루틴·스킬 스크립트는 데몬 다리로만 닿는다). Lucia가 `lib_install`로 Python 패키지를 설치하는 동안만 데몬이 `pypi.org`·`files.pythonhosted.org`를 이 샌드박스에 열었다 닫는다(결정 0047). 설치한 패키지 말고는 안에 남길 것이 없어 다시 만들어도 된다(패키지는 Lucia가 다시 설치한다). sbx는 막힌 곳의 TCP 연결도 받아 두고 끊으므로, 막혔는지는 응답으로 본다(`luciad script-check`).
 - 브라우저 샌드박스는 `lucia-browser`(`deploy/create-browser-sandbox.sh`). 로그인된 프로필(쿠키)이 들어 있으므로 함부로 `sbx rm`하지 않는다. 네트워크 규칙은 반드시 `--sandbox lucia-browser`로 건다(빼면 모든 샌드박스에 적용된다).
-- 브라우저 출구는 데몬 SOCKS5 프록시 하나다(결정 0008). **sbx 정책에 `**`나 사이트 허용을 더하지 않는다**: sbx는 이름으로 풀린 사설 IP를 막지 못한다(PoC P8b). 갈 곳은 관리 페이지의 차단 목록으로 정한다. 상주 샌드박스 `lucia`에 프록시 포트를 허용하지 않는다(에이전트가 인터넷을 얻는다).
-- 상주 샌드박스는 `lucia`(`deploy/create-sandbox.sh`). 상주 세션 기록이 그 안에 있으므로 함부로 `sbx rm`하지 않는다. 코드 실행 도구(Bash 등)를 여는 시험은 상주 샌드박스가 아닌 임시 샌드박스에서 한다(PoC P2: VM 안 통제는 그 실행에만 보장된다).
+- 브라우저 출구는 데몬 SOCKS5 프록시 하나다(결정 0008). **sbx 정책에 `**`나 사이트 허용을 더하지 않는다**: sbx는 이름으로 풀린 사설 IP를 막지 못한다(PoC P8b). 갈 곳은 관리 페이지의 차단 목록으로 정한다. 상주 샌드박스 `lucia`에 브라우저 프록시 포트(47811)를 허용하지 않는다(로그인된 브라우저 출구가 된다). 출구 프록시 포트(47812)는 허용한다(결정 0059: 사람이 대화 중인 실행의 쉘이 통행증으로 나간다).
+- 상주 샌드박스는 `lucia`(`deploy/create-sandbox.sh`). 상주 세션 기록이 그 안에 있으므로 함부로 `sbx rm`하지 않는다. 사람이 대화 중인 실행은 이 VM에서 Bash 등 내장 도구를 쓴다(결정 0059). VM 안 통제(훅)는 그 실행에만 보장되므로(PoC P2) 지켜야 할 경계는 호스트(데몬 도구의 권한 검사, 출구 프록시, 승인 카드)에 둔다. 개발 시험은 운영 VM이 아니라 `lucia-dev`에서 한다.
 - 실험 결과와 sbx 동작은 `poc/RESULTS.md`에 있다.
 
 ## 지켜야 할 것
@@ -110,6 +120,16 @@ cargo run -p luciad -- poc --workdir <빈 디렉터리> --model haiku [--record-
 - **인증 정보는 호스트만 가진다**: 토큰, 비밀번호, API 키를 코드, 테스트 픽스처, 로그, PoC 기록에 넣지 않는다. 기록 전에 마스킹한다.
 - **`claude --bare`를 쓰지 않는다**: 훅을 건너뛰고 구독 인증(OAuth)을 읽지 않는다.
 - **sbx 명령은 공식 문서(<https://docs.docker.com/ai/sandboxes/>)나 `sbx --help`로 확인한 것만 쓴다**. 기억에 의존해 적지 않는다.
-- **관리 화면(`crates/luciad/src/admin/view/`)을 고칠 때는 있던 기능을 없애지 않는다**(결정 0041). `view/parity.rs`가 폼·입력·링크·보이던 데이터를 기준 목록(`parity_baseline.txt`)과 맞추고, `view/a11y.rs`가 접근성(라벨, 제목 단계, 대비)을 본다. CSP는 사용자 지시로 해제했다(결정 0042). 지금 화면은 스크립트·인라인 스타일이 없고, 주입 방어는 이스케이프 하나이므로 바깥 글은 반드시 이스케이프한다. 기준 목록은 의도한 제거일 때만 다시 만들고 결정 문서에 까닭을 적는다.
+- **관리 화면은 정적 Svelte 빌드다**(`web/admin`, 결정 0061). 데몬(`crates/luciad/src/admin`)은 화면 데이터를 JSON으로 답하고(`spa.rs`, `derive.rs`), 빌드한 화면을 바이너리에 넣는다. 고칠 때 지킬 것:
+  - **있던 기능과 글을 없애지 않는다**(결정 0041). `web/admin/tests`의 기능 보존(`parity.test.ts`, 기준 목록 `parity_baseline.txt`)·글 보존(`text.test.ts`)·접근성(`a11y.test.ts`) 시험이 지킨다. 기준 목록은 의도한 제거일 때만 고치고 결정 문서에 까닭을 적는다.
+  - **화면(`src/pages`, `src/standalone`)은 부품(`src/ui`)만으로 짠다.** `class`·`style`·날 폼 요소를 쓰지 않는다(`lint.test.ts`). 짜는 법은 `web/admin/docs/pages.md`, 데몬이 주는 값은 `web/admin/docs/derived.md`.
+  - 화면이 데몬의 값으로 이름·설명을 계산하지 않는다. 필요한 값은 `derive.rs`가 JSON에 싣는다. 데이터 꼴을 바꾸면 시험 데이터를 다시 만든다: `cargo test -p luciad write_ui_fixtures -- --ignored` 뒤 `web/admin`에서 `npm run types`.
+  - 배치가 깨지지 않는지는 실제 브라우저로 본다: `web/admin/e2e/run.sh --sets stress,full,alt --shots`(가로 넘침·글자 겹침·CSP 위반), `web/admin/e2e/run.sh --flows`(로그인·폼 왕복).
+  - 바깥 글은 글로만 넣는다(`{@html}` 금지, `escape.test.ts`). CSP는 `script-src 'self'`다(인라인 스크립트·스타일을 만들지 않는다).
+  - 모습은 디자인 언어를 따른다(결정 0062, `web/admin/docs/design.md`): 색은 토큰으로만, 금색은 장식에만, 문양은 가장자리와 카드 뒤의 바탕에만(`mask`로 걸고 `::before`/`::after`나 `aria-hidden` 요소로 그린다. 움직이는 장식은 바탕의 꽃잎 `Petals` 하나뿐이다). 모습을 고칠 때는 개발 서버로 본다(`LUCIA_UI_DEV_PROXY`, 그 문서의 끝).
+  - Node는 빌드·시험에만 쓴다(`deploy/build-ui.sh`가 `~/.local/opt/node/bin`이나 `LUCIA_NODE_BIN`에서 찾는다).
+- **개발 설정은 운영과 자격 증명 디렉터리가 같다**: `~/.config/lucia/lucia-dev.toml`의 `credentials_dir`는 운영 것(운영 Discord 토큰 등)이다. 개발 데몬을 띄우거나 비밀을 넣는 시험은 `credentials_dir`를 빈 디렉터리로 바꾼 사본으로 한다. 같은 키로 토큰을 받는 서비스(토스증권: 클라이언트마다 토큰 하나)는 운영 토큰을 끊는다.
+- **운영 저장소는 배포로만 마이그레이션한다**: `deploy/lucia.example.toml`의 `data_dir`·`credentials_dir`는 운영 경로다. 배포 전의 새 바이너리를 운영 경로를 가리키는 설정으로 돌리지 않는다(`check`도 저장소를 열어 마이그레이션한다. 2026-11-27 마이그레이션 0035가 이렇게 먼저 적용됐다). 운영에 적용된 마이그레이션은 고치지 않고 새 번호로 더한다.
+- **특정 바깥 서비스를 아는 기능은 데몬이 아니라 애드온으로 만든다**(결정 0074, `docs/addon-api.md`): 데몬은 등급·카드·격리·출구만 맡는다. 애드온의 비밀은 관리 페이지에서 넣고 코드·선언·시험에 넣지 않는다. 쓰기·돈 동작은 준비 → 카드 → 카드의 payload만으로 실행하는 계약을 지킨다.
 - **명세에 없는 설계**는 PLAN.md에서 [제안]으로 표시하고, 확정되면 `docs/decisions/`에 남긴다.
 - 문서와 코드 주석은 한국어로 쓴다. 식별자는 영어.

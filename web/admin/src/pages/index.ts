@@ -2,6 +2,7 @@
 import type { Component } from 'svelte';
 import type { PageData } from '../lib/types';
 import Activity from './Activity.svelte';
+import Addons from './Addons.svelte';
 import Automation from './Automation.svelte';
 import Browser from './Browser.svelte';
 import Character from './Character.svelte';
@@ -47,6 +48,8 @@ export function pageFor(data: PageData): PageComponent {
       return Thinking;
     case 'connections':
       return Connections;
+    case 'addons':
+      return Addons;
     case 'browser':
       return view === 'handover' ? Handover : Browser;
     case 'safety':

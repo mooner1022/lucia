@@ -555,3 +555,26 @@
 
 - 값 저장: `POST /thinking/settings`(`csrf`, `mode`, `interval_minutes`, `w_*`, `theta_*`, `daily_calls`, `daily_cost_usd`(비우면 끔), `daily_says`, `daily_dos`, 체크 칸 `discord_presence`·`replace_signals`·`pickup`·`idle_prep`(켜면 값이 오고, 끄면 칸이 오지 않는다)). Discord 상태 받기를 바꾸면 데몬이 Discord에 다시 붙고, 그러지 못하면 경고 안내에 까닭을 덧붙인다.
 - 라벨: `POST /thinking/{id}/label`. 닫기: `POST /situation/{id}/resolve`. 버리기: `POST /situation/{id}/discard`.
+
+## 17. 애드온 (새 화면, 제안 addons.md)
+
+예전 화면 코드에 없던 화면이라 "바꾼 호출" 칸이 없다(13장의 집계에도 넣지 않았다). 값은 `admin/addons.rs`의 `view`가 스냅숏의 `snapshot.addons`에 싣는다(`ui`로 묶지 않고 항목에 이름·결을 바로 둔다). 화면은 `src/pages/Addons.svelte`, 시험은 `tests/addons.test.ts`다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `snapshot.addons.disabled_by_config` | 설정 파일이 애드온을 껐다(`[addons] enabled = false`). 켜면 안내를 보이고 켜기·설치 확인 단추를 감춘다 |
+| `snapshot.addons.install_hint` | 호스트에서 설치하는 명령 안내(관리 화면에는 설치 업로드가 없다) |
+| `snapshot.addons.items[]` | 애드온 하나(아래). 구역 id는 `addon-<id>` |
+| `items[i].id`, `.enabled`, `.state`, `.state_label`, `.state_detail` | 아이디, 켜짐, `stopped`·`starting`·`running`·`backoff`·`failed`와 그 이름, 멈춘 까닭이나 다시 띄울 때(`null`이면 없음) |
+| `items[i].active`, `.review`, `.previous` | 쓰는 판, 검토를 기다리는 판(첫 설치나 업데이트), 이전 판의 번호. 셋 다 `null`일 수 있다. 이름·설명은 `active`, 없으면 `review`의 것이다 |
+| `active`·`review` 안 | `version`, `name`, `about`, `installed_at`, `hash`(앞 16자), `dir`, `hosts[]`, `python`, `tools[]`(선언: `name`, `description`, `effect`·`effect_label`, `private`, `params`는 편 JSON 글), `settings[]`·`secrets[]`(라벨), `changes[]`(`review`만: 쓰는 판과 달라진 점, 첫 설치면 빈 목록) |
+| `items[i].running_version`, `.pid`, `.started_at`, `.last_ok`, `.last_exit` | 도는 판(쓰는 판과 다르면 다시 띄우는 중), 프로세스, 시작·마지막 성공 시각, 마지막 종료 글. 모두 `null`일 수 있다 |
+| `items[i].auth`, `.auth_detail`, `.auth_at` | 애드온이 알린 인증 상태(`ok`·`failing`·`null`), 그 까닭, 때 |
+| `items[i].hardening`, `.hardening_ok` | 격리 보고 한 줄(`null`이면 보고 없음)과 모두 걸렸는가 |
+| `items[i].log[]` | 표준 오류 로그(가린 것, 최근 100줄, 최근 것이 끝) |
+| `items[i].tools[]` | 쓰는 판의 도구: `name`, `description`, `effect`·`effect_label`, `private`, `grade`(`pending`·`read`·`write`·`money`·`off`)·`grade_label`, `unattended`, `changed`(확정한 뒤 선언이 바뀜), `served`(지금 내준다), `grades[]`(`[값, 이름]`, 둘 수 있는 등급) |
+| `items[i].settings[]` | `name`, `label`, `about`, `kind`(`text`·`textarea`·`number`·`decimal`·`toggle`·`select`), `value`(글, 토글은 `on` 또는 빈 글), `default`, `required`, `options[]`(`[값, 이름]`), `min`, `max`(`number \| null`) |
+| `items[i].secrets[]` | `name`, `label`, `about`, `required`, `present`. 값은 싣지 않는다 |
+
+- 시각은 화면이 `Time`으로 적는다.
+- 쓰기는 `POST /addons/{id}/{동사}` 하나다. 동사: `confirm`(`version`, `accept=1`이면 선언대로 등급 확정), `reject`(`version`), `enable`, `disable`, `restart`, `rollback`, `remove`(`confirm`=아이디, `wipe=on`이면 데이터와 비밀도), `settings`(칸마다 `s_<name>`, 토글은 켜면 `on`·끄면 칸이 오지 않는다), `secret`(`name`과 `value`, 지우기는 `name`과 `clear=1`), `tool`(`tool`, `grade`, `unattended=on`).

@@ -44,6 +44,9 @@ pub struct Config {
     pub public: PublicConfig,
     #[serde(default)]
     pub code_mode: CodeModeConfig,
+    /// 애드온(제안 addons.md): 데몬이 설치본을 격리된 자식 프로세스로 띄운다. 설치·켜기는 관리 화면과 CLI에서 한다.
+    #[serde(default)]
+    pub addons: AddonsConfig,
     /// 임베딩 서버(결정 0071): 생각 틱의 기억 꺼내기. 비우면 낱말 겹침으로 찾는다.
     #[serde(default)]
     pub embedding: EmbeddingConfig,
@@ -61,6 +64,30 @@ pub struct CodeModeConfig {
     /// 비우면 관리 화면의 선택을 따른다.
     #[serde(default)]
     pub enabled: Option<bool>,
+}
+
+/// 애드온(제안 addons.md). `enabled = false`는 관리 화면이 켤 수 없는 전체 끄기다.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddonsConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// 대화 실행이 애드온 동작의 승인 카드를 기다리는 시간(초). 그 안에 승인되면 같은 실행이 결과를 받는다.
+    #[serde(default = "default_addon_approval_wait")]
+    pub approval_wait_secs: u64,
+}
+
+impl Default for AddonsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            approval_wait_secs: default_addon_approval_wait(),
+        }
+    }
+}
+
+fn default_addon_approval_wait() -> u64 {
+    35
 }
 
 /// 임베딩 서버(결정 0071). OpenAI 호환 `POST {url}/v1/embeddings`(llama.cpp `llama-server --embeddings` 등).

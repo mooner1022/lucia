@@ -66,6 +66,12 @@ pub enum Group {
     /// 격리된 안드로이드 기기(결정 0073): 화면 보기와 누르기·글 넣기·스와이프·키·앱 열기. 읽기에도 남의 대화가 보이므로 사람이
     /// 시작한 대화와 맡긴 작업만 연다. 누르기·글 넣기는 도구 안에서 동작마다 판정해 승인 카드를 거친다(`crate::android::gate`).
     Android = 1 << 22,
+    /// 애드온(제안 addons.md): 사람이 시작한 대화와 맡긴 일. 도구마다 사용자가 확정한 등급을 도구 안에서 다시 본다
+    /// (`crate::addons::policy`). 쓰기·돈은 승인 카드를 거친다.
+    Addons = 1 << 23,
+    /// 애드온 도구 셋(`addon_tools`·`addon_call`·`addon_result`)을 여는 갈래. 이것만 있는 실행(브리핑·루틴 스크립트)은
+    /// 사용자가 "사람 없이도"를 켠 읽기 도구만 부른다.
+    AddonReads = 1 << 24,
 }
 
 impl Group {
@@ -90,10 +96,11 @@ pub enum Category {
     Automation,
     Goals,
     Android,
+    Addons,
 }
 
 impl Category {
-    pub const ALL: [Category; 12] = [
+    pub const ALL: [Category; 13] = [
         Self::Memory,
         Self::Google,
         Self::Browser,
@@ -106,6 +113,7 @@ impl Category {
         Self::Automation,
         Self::Goals,
         Self::Android,
+        Self::Addons,
     ];
 
     pub fn id(self) -> &'static str {
@@ -122,6 +130,7 @@ impl Category {
             Self::Automation => "automation",
             Self::Goals => "goals",
             Self::Android => "android",
+            Self::Addons => "addons",
         }
     }
 
@@ -139,6 +148,7 @@ impl Category {
             Self::Automation => "자동화",
             Self::Goals => "목표",
             Self::Android => "안드로이드",
+            Self::Addons => "애드온",
         }
     }
 
@@ -175,6 +185,9 @@ impl Category {
             }
             Self::Android => {
                 "격리된 안드로이드 기기: 화면 보기·누르기·입력·스와이프·앱 열기. 기기 안의 앱은 남의 서비스라 보내기·결제·설치 같은 동작은 승인 카드를 거친다"
+            }
+            Self::Addons => {
+                "사용자가 붙인 바깥 기능(애드온: 증권 계좌·시세 같은 바깥 서비스). addon_tools로 지금 쓸 수 있는 기능과 인자를 보고 addon_call로 부른다. 바깥에 남는 동작은 승인 카드를 거친다"
             }
             Self::Automation => {
                 "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
@@ -248,6 +261,7 @@ const DSC: Category = Category::Discord;
 const AUT: Category = Category::Automation;
 const GOL: Category = Category::Goals;
 const AND: Category = Category::Android;
+const ADD: Category = Category::Addons;
 
 /// 데몬 MCP 도구 전체. 외부 쓰기(`ExternalWrite`)는 도구 안에서 Discord 승인을 받는다.
 pub const TOOLS: &[ToolSpec] = &[
@@ -389,6 +403,11 @@ pub const TOOLS: &[ToolSpec] = &[
     tool("android_swipe", Android, ExternalWrite, false, AND),
     tool("android_key", Android, ExternalWrite, false, AND),
     tool("android_launch", Android, ExternalWrite, false, AND),
+    // 애드온(제안 addons.md): 고정 도구 셋. 애드온 도구마다의 등급(읽기·쓰기·돈)은 도구 안에서 사용자가 확정한 것으로
+    // 다시 본다. 갈래 `AddonReads`로 열고, `Addons`가 함께 열린 실행만 사람 없이도 켜지 않은 도구와 카드를 쓴다.
+    tool("addon_tools", AddonReads, Read, false, ADD),
+    tool("addon_call", AddonReads, Read, false, ADD),
+    tool("addon_result", AddonReads, Read, false, ADD),
 ];
 
 /// 사용 기록으로 바로 보이게 올리는 도구 수와 문턱(결정 0022, [제안]): 최근 30일에 5번 넘게 쓴 것 가운데 많이 쓴 5개.

@@ -50,6 +50,7 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 # 그것을 도는 자식 프로세스가 파일·네트워크에 닿지 못하게 하는 커널 샌드박스.
 rquickjs = "0.14.0"
 landlock = "0.4.8"
+seccompiler = "0.5.0"
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

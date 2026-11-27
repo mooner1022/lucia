@@ -47,6 +47,9 @@ pub const SETTING_BLOCKED: &str = "browser.blocked_hosts";
 
 pub struct Egress {
     user: RwLock<Vec<String>>,
+    /// 애드온 전용 호스트(제안 addons.md 4.7): 사용자가 확인한 애드온의 바깥 호스트. 그 애드온의 통행증 말고는
+    /// (브라우저, 쉘·스크립트) 열지 않는다. 그래서 Lucia가 애드온의 바깥 서비스에 직접 닿지 못한다.
+    reserved: RwLock<Vec<String>>,
     /// 개발 점검(`luciad browser-check`) 전용: 그대로 여는 출처(VM 루프백의 시험 페이지). 데몬은 쓰지 않는다.
     dev_origins: Vec<String>,
 }
@@ -113,8 +116,19 @@ impl Egress {
     pub fn new(user: Vec<String>) -> Self {
         Self {
             user: RwLock::new(user),
+            reserved: RwLock::default(),
             dev_origins: Vec::new(),
         }
+    }
+
+    /// 애드온 전용 호스트를 바꾼다(켜진 애드온의 확인한 호스트 전부).
+    pub fn set_reserved(&self, hosts: Vec<String>) {
+        *self.reserved.write().expect("egress lock") = hosts;
+    }
+
+    /// 애드온 통행증의 검사: 애드온 전용 호스트도 연다(나머지 검사는 같다).
+    pub fn check_name_for_addon(&self, raw: &str) -> Result<(), String> {
+        self.check_name_inner(raw, false)
     }
 
     /// 개발 점검 전용: 이 출처(`http://127.0.0.1:8000`)는 주소 검사를 건너뛴다. 프록시 검사와는 상관없다
@@ -159,6 +173,10 @@ impl Egress {
 
     /// 이름(도메인)을 검사한다. IP 글자는 [`Self::check_ip_literal`]로 넘긴다.
     pub fn check_name(&self, raw: &str) -> Result<(), String> {
+        self.check_name_inner(raw, true)
+    }
+
+    fn check_name_inner(&self, raw: &str, reserved: bool) -> Result<(), String> {
         let host = raw.trim_end_matches('.').to_ascii_lowercase();
         if host.is_empty() {
             return Err("호스트가 없다".into());
@@ -180,6 +198,18 @@ impl Egress {
             .find(|d| under(&host, d))
         {
             return Err(format!("{host}: 차단 목록({d})"));
+        }
+        if reserved
+            && let Some(d) = self
+                .reserved
+                .read()
+                .expect("egress lock")
+                .iter()
+                .find(|d| under(&host, d))
+        {
+            return Err(format!(
+                "{host}: 애드온 전용 호스트({d}). 이 서비스는 애드온 도구(addon_call)로 쓴다"
+            ));
         }
         Ok(())
     }

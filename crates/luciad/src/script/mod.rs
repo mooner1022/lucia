@@ -61,6 +61,9 @@ pub const JSON_TOOLS: &[&str] = &[
     "mail_read",
     "calendar_events",
     "discord_messages",
+    // 애드온(제안 addons.md): {"text", "data"}(또는 {"card"}·{"pending"}). 거절은 글이라 스크립트에서 오류가 된다.
+    "addon_call",
+    "addon_result",
 ];
 
 /// 스크립트가 부를 수 없는 도구: 보고, 찾기·부르기, 스스로를 부르는 것, 새 자동 실행을 거는 것.

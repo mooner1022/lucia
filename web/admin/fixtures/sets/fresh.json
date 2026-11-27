@@ -253,6 +253,13 @@
         "tab_label": "연결"
       },
       {
+        "key": "addons",
+        "label": "애드온",
+        "nav_label": "애드온",
+        "path": "/addons",
+        "tab_label": "애드온"
+      },
+      {
         "key": "browser",
         "label": "브라우저",
         "nav_label": "브라우저",
@@ -445,6 +452,11 @@
       "totp_pending": null
     },
     "activity": [],
+    "addons": {
+      "disabled_by_config": false,
+      "install_hint": "luciad addon install <디렉터리|zip> --config <설정 파일>",
+      "items": []
+    },
     "alerts": [],
     "app": {
       "fcm_project": null,
