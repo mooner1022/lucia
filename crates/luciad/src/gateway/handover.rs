@@ -22,6 +22,24 @@ pub trait Handover: Send + Sync {
     fn tabs(&self) -> BoxFut<'_, Result<Vec<Tab>, String>>;
     fn frame<'a>(&'a self, tab: &'a str) -> BoxFut<'a, Result<Frame, String>>;
     fn input<'a>(&'a self, tab: &'a str, input: &'a HandInput) -> BoxFut<'a, Result<(), String>>;
+    /// [연장](결정 0080 C4): 지금부터 다시 15분. 남은 연장 횟수.
+    fn extend(&self) -> BoxFut<'_, Result<u32, String>> {
+        Box::pin(async {
+            Err("이 브라우저는 넘겨받기를 늘리지 못한다".to_owned())
+        })
+    }
+    /// 남은 연장 횟수.
+    fn extends_left(&self) -> u32 {
+        0
+    }
+    /// 그 탭에서 넣을 수 있는 저장된 값(결정 0080 C4).
+    fn fill_options<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> BoxFut<'a, Option<crate::browser::logins::handover::FillOptions>> {
+        let _ = tab;
+        Box::pin(async { None })
+    }
 }
 
 impl Handover for crate::browser::tools::BrowserTools {
@@ -46,18 +64,26 @@ impl Handover for crate::browser::tools::BrowserTools {
     fn input<'a>(&'a self, tab: &'a str, input: &'a HandInput) -> BoxFut<'a, Result<(), String>> {
         Box::pin(self.handover_input(tab, input))
     }
+    fn extend(&self) -> BoxFut<'_, Result<u32, String>> {
+        Box::pin(async move { self.extend_handover() })
+    }
+    fn extends_left(&self) -> u32 {
+        self.handover_extends_left()
+    }
+    fn fill_options<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> BoxFut<'a, Option<crate::browser::logins::handover::FillOptions>> {
+        Box::pin(self.handover_fill_options(tab))
+    }
 }
-
-/// 한 번에 넣는 글의 상한(문자 수, 관리 페이지와 같다).
-const TEXT_MAX: usize = 2000;
-/// 한 번에 굴리는 양의 상한(CSS 픽셀).
-const SCROLL_MAX: i32 = 3000;
 
 pub(super) fn register(gw: &Gateway) {
     gw.register(Arc::new(State));
     gw.register(Arc::new(Start));
     gw.register(Arc::new(Input));
     gw.register(Arc::new(End));
+    gw.register(Arc::new(Extend));
 }
 
 fn browser(gw: &Gateway) -> Result<&Arc<dyn Handover>, CallError> {
@@ -65,15 +91,32 @@ fn browser(gw: &Gateway) -> Result<&Arc<dyn Handover>, CallError> {
         .ok_or_else(|| CallError::new("unavailable", "브라우저가 꺼져 있다"))
 }
 
-/// 지금 상태: 넘겨받는 중인지, 남은 시간, 탭 목록(주소·제목은 가림 필터를 거친다).
-async fn state(h: &Arc<dyn Handover>) -> Value {
+/// 지금 상태: 넘겨받는 중인지, 남은 시간, 탭 목록(주소·제목은 가림 필터를 거친다). 결정 0080 C4: 남은 연장
+/// 횟수, 보낼 수 있는 키, `tab`(없으면 첫 탭)에서 넣을 수 있는 저장된 값.
+async fn state(h: &Arc<dyn Handover>, tab: Option<&str>) -> Value {
+    use crate::browser::handover::{EXTEND_MAX, HOLD_MAX_MS, HOLD_MIN_MS, KEYS};
     let left = h.left().await;
     let tabs = match left {
         Some(_) => h.tabs().await.unwrap_or_default(),
         None => Vec::new(),
     };
+    let fill_tab = tab
+        .filter(|t| tabs.iter().any(|x| x.id == *t))
+        .map(str::to_owned)
+        .or_else(|| tabs.first().map(|t| t.id.clone()));
+    let fill = match &fill_tab {
+        Some(t) => h.fill_options(t).await.map(|f| {
+            json!({
+                "tab": t,
+                "account": f.account,
+                "account_name": f.account_name,
+                "kinds": f.kinds.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
+            })
+        }),
+        None => None,
+    };
     let mask = crate::mask::global();
-    json!({
+    let mut out = json!({
         "active": left.is_some(),
         "left_seconds": left.map(|d| d.as_secs()),
         "max_seconds": crate::browser::tools::HANDOVER_MAX.as_secs(),
@@ -82,7 +125,13 @@ async fn state(h: &Arc<dyn Handover>) -> Value {
             "url": mask.mask(&t.url),
             "title": mask.mask(&t.title),
         })).collect::<Vec<_>>(),
-    })
+    });
+    out["extends_left"] = json!(if left.is_some() { h.extends_left() } else { 0 });
+    out["extend_max"] = json!(EXTEND_MAX);
+    out["keys"] = json!(KEYS.iter().map(|(k, _)| *k).collect::<Vec<_>>());
+    out["hold_ms"] = json!({ "min": HOLD_MIN_MS, "max": HOLD_MAX_MS });
+    out["fill"] = fill.unwrap_or(Value::Null);
+    out
 }
 
 /// `browser.handover.state`: 상태만 본다(시작하지 않는다).
@@ -95,8 +144,8 @@ impl AppMethod for State {
     fn scope(&self) -> Option<&'static str> {
         Some(scopes::BROWSER_HANDOVER)
     }
-    fn call<'a>(&'a self, ctx: CallContext<'a>, _params: Value) -> CallFuture<'a> {
-        Box::pin(async move { Ok(state(browser(ctx.gateway)?).await) })
+    fn call<'a>(&'a self, ctx: CallContext<'a>, params: Value) -> CallFuture<'a> {
+        Box::pin(async move { Ok(state(browser(ctx.gateway)?, params["tab"].as_str()).await) })
     }
 }
 
@@ -119,13 +168,13 @@ impl AppMethod for Start {
                     .map_err(|e| CallError::owned("failed", &crate::mask::global().mask(&e)))?;
                 tracing::info!(client = %ctx.client.id, "앱: 브라우저 화면 넘겨받기 시작");
             }
-            Ok(state(h).await)
+            Ok(state(h, None).await)
         })
     }
 }
 
-/// `browser.handover.input {tab, kind, x?, y?, text?, key?, dy?}`: 넘겨받은 화면에 입력을 보낸다.
-/// 넣은 글과 누른 자리는 기록하지 않는다.
+/// `browser.handover.input {tab, kind, x?, y?, from?, to?, ms?, text?, key?, dy?, fill?}`: 넘겨받은 화면에 입력을
+/// 보낸다. 넣은 글과 누른 자리는 기록하지 않는다. 종류와 한도는 관리 화면과 같은 함수가 읽는다(결정 0080 C4).
 struct Input;
 
 impl AppMethod for Input {
@@ -143,30 +192,31 @@ impl AppMethod for Input {
                 .as_str()
                 .filter(|t| !t.is_empty())
                 .ok_or_else(|| bad("tab이 없다"))?;
-            let point = |k: &str| params[k].as_u64().and_then(|v| u32::try_from(v).ok());
-            let input = match params["kind"].as_str().unwrap_or("") {
-                "click" => match (point("x"), point("y")) {
-                    (Some(x), Some(y)) => HandInput::Click { x, y },
-                    _ => return Err(bad("click에는 x와 y가 있어야 한다")),
-                },
-                "text" => match params["text"].as_str() {
-                    Some(t) if !t.is_empty() && t.chars().count() <= TEXT_MAX => {
-                        HandInput::Text(t.to_owned())
-                    }
-                    _ => return Err(bad("text는 1~2000자다")),
-                },
-                "key" => match params["key"].as_str() {
-                    Some(k) if !k.is_empty() && k.len() <= 20 => HandInput::Key(k.to_owned()),
-                    _ => return Err(bad("key가 없다")),
-                },
-                "scroll" => match params["dy"].as_i64() {
-                    Some(dy) => HandInput::Scroll(
-                        dy.clamp(i64::from(-SCROLL_MAX), i64::from(SCROLL_MAX)) as i32,
-                    ),
-                    None => return Err(bad("scroll에는 dy가 있어야 한다")),
-                },
-                _ => return Err(bad("kind는 click, text, key, scroll 가운데 하나다")),
+            let kind = params["kind"].as_str().unwrap_or("");
+            // 끌기는 from·to를 한 번에 받는다. 다른 종류는 x·y.
+            let (x, y, to_x, to_y) = if kind == "drag" {
+                (
+                    params["from"]["x"].as_u64(),
+                    params["from"]["y"].as_u64(),
+                    params["to"]["x"].as_u64(),
+                    params["to"]["y"].as_u64(),
+                )
+            } else {
+                (params["x"].as_u64(), params["y"].as_u64(), None, None)
             };
+            let fields = crate::browser::handover::Fields {
+                kind,
+                x,
+                y,
+                to_x,
+                to_y,
+                text: params["text"].as_str(),
+                key: params["key"].as_str(),
+                dy: params["dy"].as_i64(),
+                ms: params["ms"].as_u64(),
+                fill: params["fill"].as_str(),
+            };
+            let input = crate::browser::handover::parse(&fields).map_err(|e| bad(&e))?;
             if h.left().await.is_none() {
                 return Err(CallError::new("not_active", "넘겨받은 상태가 아니다"));
             }
@@ -174,6 +224,31 @@ impl AppMethod for Input {
                 .await
                 .map_err(|e| CallError::owned("failed", &crate::mask::global().mask(&e)))?;
             Ok(json!({"sent": true}))
+        })
+    }
+}
+
+/// `browser.handover.extend`(결정 0080 C4): 넘겨받기 시간을 지금부터 다시 15분으로(세 번까지). 상태를 돌려준다.
+struct Extend;
+
+impl AppMethod for Extend {
+    fn name(&self) -> &'static str {
+        "browser.handover.extend"
+    }
+    fn scope(&self) -> Option<&'static str> {
+        Some(scopes::BROWSER_HANDOVER)
+    }
+    fn call<'a>(&'a self, ctx: CallContext<'a>, _params: Value) -> CallFuture<'a> {
+        Box::pin(async move {
+            let h = browser(ctx.gateway)?;
+            if h.left().await.is_none() {
+                return Err(CallError::new("not_active", "넘겨받은 상태가 아니다"));
+            }
+            h.extend()
+                .await
+                .map_err(|e| CallError::owned("failed", &crate::mask::global().mask(&e)))?;
+            tracing::info!(client = %ctx.client.id, "앱: 브라우저 화면 넘겨받기 연장");
+            Ok(state(h, None).await)
         })
     }
 }

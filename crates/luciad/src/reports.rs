@@ -181,6 +181,11 @@ pub fn weekly_stats(store: &Store, now: DateTime<Utc>, tz: Tz) -> String {
         }
     }
 
+    // 꿈의 한 주(결정 0079 B4): 코드가 센 숫자.
+    out.push_str(&crate::dream_weekly::section(store, now, tz));
+    // 자율(결정 0078 A4): 장부·자동 좁히기·구역·묻기 카드·자율 비용.
+    out.push_str(&crate::bounds::weekly::section(store, since, now, tz));
+
     out.push_str("## 비용(API 환산)\n");
     let total = store.spend_between(since, now).ok();
     if let Some(t) = &total {

@@ -211,6 +211,25 @@ impl Store {
         )?)
     }
 
+    /// 기간에 목적이 `purposes` 가운데 하나인 실행의 비용 합(자율 예산, 결정 0078 A2).
+    pub fn cost_for_purposes(
+        &self,
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+        purposes: &[&str],
+    ) -> Result<f64> {
+        let mut total = 0.0;
+        for purpose in purposes {
+            total += self.conn.query_row(
+                "SELECT COALESCE(SUM(cost_usd), 0) FROM ledger
+                 WHERE started_at >= ?1 AND started_at < ?2 AND purpose = ?3",
+                params![ts(from), ts(to), purpose],
+                |r| r.get::<_, f64>(0),
+            )?;
+        }
+        Ok(total)
+    }
+
     /// 기간의 실행을 목적·모델별로(주간 보고, 결정 0035): (목적, 모델, 실행 수, 비용). 비용 많은 순.
     pub fn spend_by_purpose(
         &self,

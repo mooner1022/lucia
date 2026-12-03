@@ -10,7 +10,8 @@
 - 정정으로 바뀐 주문 번호는 실행 단계가 옮겨 둔다. 정산이 옛 번호의 REPLACED를 보면 같은 종목·방향의 미체결 주문이 딱 하나일 때만
   새 번호로 잇고, 아니면 예약을 푼다.
 - 결과 모름 주문(번호가 없는 항목): 토스의 주문 응답에는 clientOrderId 칸이 없다. 그래서 미체결·종료 목록에서 종목·방향·호가 유형·
-  수량·가격이 같고 접수 시각이 비슷하며 우리가 아직 모르는 주문이 **딱 하나**일 때만 그것이라고 본다. 못 찾으면 30분 뒤 예약을 푼다.
+  수량·가격이 같고 접수 시각이 비슷하며 우리가 아직 모르는 주문이 **딱 하나**일 때만 그것이라고 본다. 닮은 주문이 하나도 없고 두 목록이
+  완전하며 15분이 지났을 때만 "없다"고 보고 예약을 푼다(시간만으로는 풀지 않는다). 모호하거나 목록이 불완전하면 계속 잡아 둔다.
 - 조건 주문: 조건의 `triggeredOrderId`(문서: 일반 주문 API에 그대로 쓸 수 있는 값)가 채워지면 그 주문을 자식 항목으로 만들어 위와
   같이 추적한다(예약·매도 수량은 자식이 이어받는다). 조건 주문이 끝나면(COMPLETED·EXPIRED·찾을 수 없음) 남은 예약을 푼다.
 - 어긋남: 실제 보유(`GET /api/v1/holdings`)가 루시아 몫보다 적으면(사용자가 앱에서 팔았다) 60초 뒤에도 그대로일 때 루시아 몫을 줄이고
@@ -25,6 +26,7 @@ from lucia_addon import AddonError
 from . import book as B
 from . import util
 from .client import TossApiError
+from .reserve import FEE_FALLBACK_RATE, reserve_krw
 from .util import plain, quote, to_dec
 
 # 주문 상태(openapi.json OrderStatus): PENDING·PENDING_CANCEL·PENDING_REPLACE는 진행 중, FILLED·CANCELED·REJECTED·REPLACED는 끝(CANCELED·
@@ -75,11 +77,12 @@ class _Pass:
         return {o.get("orderId") for o in self.open_orders()}
 
     def closed_orders(self, symbol, since):
+        """(종료된 주문 목록, 목록이 완전한가). 쪽이 더 있으면(hasNext) 완전하지 않다."""
         key = (symbol, since)
         if key not in self._closed:
-            q = {"status": "CLOSED", "symbol": symbol, "from": since, "limit": 20}
+            q = {"status": "CLOSED", "symbol": symbol, "from": since, "limit": 100}
             got = self.svc.client.get("/api/v1/orders", "ORDER_HISTORY", params=q, account=self.acct) or {}
-            self._closed[key] = got.get("orders") or []
+            self._closed[key] = (got.get("orders") or [], not got.get("hasNext"))
         return self._closed[key]
 
     def rate(self, country):
@@ -251,14 +254,22 @@ class Reconciler:
         entry["order_id"] = o["orderId"]
         entry["unknown"] = False
         entry["acct_qty"] = entry["acct_amount"] = entry["acct_fees"] = "0"
-        entry["qty"] = o.get("quantity") if not o.get("orderAmount") else None
-        entry["amount"] = o.get("orderAmount")
+        # 금액 주문인지는 이 항목(우리가 낸 주문)을 따른다. 응답의 orderAmount로 가리지 않는다: 실제 토스는 국내 지정가 수량 주문에도
+        # orderAmount(수량 × 가격)를 채운다(2026-11-27 운영, 사양과 다르다). 그걸로 가리면 수량이 지워져 매도 묶음·예약이 틀어진다.
+        if entry.get("amount"):
+            entry["amount"] = o.get("orderAmount") or entry["amount"]
+        else:
+            entry["qty"] = o.get("quantity") or entry.get("qty")
+            entry["amount"] = None
         entry["price"] = o.get("price")
         entry["order_type"] = o.get("orderType") or entry["order_type"]
         if entry["side"] == "BUY" and o.get("price") and entry["qty"]:
             # 문서: REPLACED된 원주문은 자기 execution.filledQuantity를 그대로 갖는다. 미확인: 새 주문의 execution이 0부터 시작하는지
             # (여기서는 처음부터 센다. 일부 체결된 루시아 몫 주문의 정정은 준비 단계에서 받지 않는다)
-            res = ps.krw(B.dec(o["price"]) * B.dec(entry["qty"]), o.get("currency") or entry["currency"])
+            cur = o.get("currency") or entry["currency"]
+            rate = ps.rate("US" if cur == "USD" else "KR")
+            res = reserve_krw(B.dec(o["price"]) * B.dec(entry["qty"]), cur, ps.fx() if cur == "USD" else None, False,
+                              FEE_FALLBACK_RATE if rate is None else rate)
             entry["res_total"] = entry["reserved_krw"] = B.money(res)
         B.log(st, now, "link", "%s %s: %s(%s)" % (entry["symbol"], entry["side"], why, o["orderId"]), symbol=entry["symbol"])
 
@@ -281,7 +292,8 @@ class Reconciler:
     def _find_unknown_order(self, st, entry, ps):
         now = self.svc.now()
         placed = _parse(entry["placed_at"]) or now
-        cands = list(ps.open_orders()) + list(ps.closed_orders(entry["symbol"], placed.strftime("%Y-%m-%d")))
+        closed, complete = ps.closed_orders(entry["symbol"], placed.strftime("%Y-%m-%d"))
+        cands = list(ps.open_orders()) + list(closed)
         tracked = {e.get("order_id") for e in st["pending"].values() if e.get("order_id")}
         hits = {o["orderId"]: o for o in cands if o.get("orderId") not in tracked and self._matches(entry, o)}
         if len(hits) == 1:
@@ -290,8 +302,10 @@ class Reconciler:
             B.log(st, now, "link", "%s %s: 결과 모름 주문을 찾았다(%s)" % (entry["symbol"], entry["side"], o["orderId"]),
                   symbol=entry["symbol"])
             self._settle(st, entry, o, ps)
-        elif now - placed > B.UNKNOWN_RELEASE:
-            B.release(st, entry, now, "결과 모름 주문을 30분 안에 찾지 못해 예약을 풀었다")
+        elif not hits and complete and now - placed >= B.UNKNOWN_RULE_OUT:
+            # 미체결 목록(전량)과 종료 목록(쪽이 더 없음)에 닮은 주문이 하나도 없다: 주문이 없다고 본다. 목록이 불완전하거나 닮은 주문이
+            # 여럿이면(모호) 풀지 않고 예약을 계속 잡아 둔다(자율 실행의 원금 상한이 이 예약에 기대고 있다).
+            B.release(st, entry, now, "결과 모름 주문이 없음을 확인해 예약을 풀었다(미체결·종료 목록에 닮은 주문 없음)")
         return []
 
     # ── 조건 주문 ─────────────────────────────────────────
@@ -359,11 +373,12 @@ class Reconciler:
             return True
 
         hits = [c for c in (got.get("conditionalOrders") or []) if same(c)]
+        complete = not got.get("hasNext")
         if len(hits) == 1:
             entry["cond_id"], entry["unknown"] = hits[0]["conditionalOrderId"], False
             B.log(st, now, "link", "%s 조건 주문: 결과 모름 등록을 찾았다(%s)" % (entry["symbol"], entry["cond_id"]), symbol=entry["symbol"])
-        elif now - placed > B.UNKNOWN_RELEASE:
-            B.release(st, entry, now, "결과 모름 조건 주문을 30분 안에 찾지 못해 예약을 풀었다")
+        elif not hits and complete and now - placed >= B.UNKNOWN_RULE_OUT:
+            B.release(st, entry, now, "결과 모름 조건 주문이 없음을 확인해 예약을 풀었다(진행 중 목록에 닮은 조건 주문 없음)")
         return []
 
     # ── 어긋남 ────────────────────────────────────────────

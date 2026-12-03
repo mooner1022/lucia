@@ -101,6 +101,12 @@ pub struct Thought {
     pub delivery: Option<String>,
     pub delivered_at: Option<DateTime<Utc>>,
     pub delivery_note: Option<String>,
+    /// 숙고가 건 말(`mode "ponder"`, `speak`의 글. 결정 0078 A2-라). 다른 줄은 비어 있다.
+    pub speech: Option<String>,
+    /// 이 줄을 만든·쓴 숙고 턴.
+    pub turn: Option<i64>,
+    /// 문지기 판정 때 문턱에 더해진 값(빈손 올림, 결정 0079 B4). 옛 줄과 문지기가 아닌 줄은 0.
+    pub lift: f64,
 }
 
 /// 새 생각 로그.
@@ -123,6 +129,12 @@ pub struct NewThought<'a> {
     pub cost_usd: f64,
     /// `live`에서 전달을 기다리면 `pending`·`briefing`.
     pub delivery: Option<&'a str>,
+    /// 숙고가 건 말(`mode "ponder"`).
+    pub speech: Option<&'a str>,
+    /// 이 줄을 만든 숙고 턴.
+    pub turn: Option<i64>,
+    /// 문지기 판정 때 문턱에 더해진 값(결정 0079 B4).
+    pub lift: f64,
 }
 
 const ITEM_COLUMNS: &str = "id, kind, summary, source_kind, source_ref, tainted, links, status, run_id, \
@@ -157,7 +169,8 @@ fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SituationItem> {
 }
 
 const THOUGHT_COLUMNS: &str = "id, at, mode, reasons, diff, user_state, candidates, decision, decision_reason, \
-     level, deliver, score, bonus, stimulus, items, calls, cost_usd, label, labeled_at, delivery, delivered_at, delivery_note";
+     level, deliver, score, bonus, stimulus, items, calls, cost_usd, label, labeled_at, delivery, delivered_at, delivery_note, \
+     speech, turn, lift";
 
 fn json_col(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<Value> {
     let s: String = r.get(i)?;
@@ -189,6 +202,9 @@ fn thought_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Thought> {
         delivery: r.get(19)?,
         delivered_at: opt_ts(r.get(20)?),
         delivery_note: r.get(21)?,
+        speech: r.get(22)?,
+        turn: r.get(23)?,
+        lift: r.get(24)?,
     })
 }
 
@@ -437,6 +453,28 @@ impl Store {
             .collect()
     }
 
+    /// 항목 하나가 `since` 뒤(포함하지 않음)에 바뀐 것(오래된 것부터). 의제의 상황판 깨울 조건(결정 0078 A2-라)이 본다.
+    pub fn situation_changes_of(
+        &self,
+        item_id: &str,
+        since: DateTime<Utc>,
+    ) -> Result<Vec<SituationChange>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT seq, item_id, change, at FROM situation_changes WHERE item_id = ?1 AND at > ?2
+             ORDER BY seq",
+        )?;
+        let rows = stmt.query_map(params![item_id, ts(since)], |r| {
+            let at: String = r.get(3)?;
+            Ok(SituationChange {
+                seq: r.get(0)?,
+                item_id: r.get(1)?,
+                change: r.get(2)?,
+                at: parse_ts(&at).unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 지금까지의 마지막 일련번호.
     pub fn situation_last_seq(&self) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -461,14 +499,16 @@ impl Store {
             "DELETE FROM thoughts WHERE at < ?1",
             params![ts(now - Duration::days(KEEP_THOUGHT_DAYS))],
         )?;
+        // 숙고의 턴과 깨움 기록도 생각 로그와 같이 90일(결정 0078 A2-라).
+        self.prune_ponder(now)?;
         Ok(n)
     }
 
     pub fn add_thought(&self, t: &NewThought<'_>, now: DateTime<Utc>) -> Result<i64> {
         self.conn.execute(
             "INSERT INTO thoughts (at, mode, reasons, diff, user_state, candidates, decision, decision_reason,
-                level, deliver, score, bonus, stimulus, items, calls, cost_usd, delivery)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                level, deliver, score, bonus, stimulus, items, calls, cost_usd, delivery, speech, turn, lift)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 ts(now),
                 t.mode,
@@ -487,6 +527,9 @@ impl Store {
                 t.calls,
                 t.cost_usd,
                 t.delivery,
+                t.speech,
+                t.turn,
+                t.lift,
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -571,6 +614,15 @@ impl Store {
             params![id, label, label.map(|_| ts(now))],
         )?;
         Ok(n > 0)
+    }
+
+    /// 숙고가 건 말(`mode "ponder"`) 가운데 `since` 뒤에 만든 것(오래된 것부터).
+    pub fn ponder_speeches_since(&self, since: DateTime<Utc>) -> Result<Vec<Thought>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {THOUGHT_COLUMNS} FROM thoughts WHERE mode = 'ponder' AND at >= ?1 ORDER BY id"
+        ))?;
+        let rows = stmt.query_map(params![ts(since)], thought_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// 라벨이 달린 생각(보정 화면).

@@ -63,6 +63,7 @@ export interface Snapshot {
       last_exit: string | null;
       last_ok: string | null;
       log: Array<string>;
+      money_daily_max: number;
       pid: number | null;
       previous: string | null;
       review: {
@@ -112,6 +113,10 @@ export interface Snapshot {
       state_detail: string | null;
       state_label: string;
       tools: Array<{
+        autonomous: boolean;
+        autonomy_held: boolean;
+        autonomy_paused: boolean;
+        can_autonomous: boolean;
         changed: boolean;
         description: string;
         effect: string;
@@ -159,6 +164,22 @@ export interface Snapshot {
       tone: Tone;
     };
   }>;
+  archived_memories: Array<{
+    archived_at: string;
+    body: string;
+    created_at: string;
+    revision: number;
+    section: string;
+    slug: string;
+    summary: string;
+    title: string;
+    ui: {
+      archived: boolean;
+      section_key: string;
+      section_label: string;
+    };
+    updated_at: string;
+  }>;
   backup: {
     cron: string;
     enabled: boolean;
@@ -180,11 +201,38 @@ export interface Snapshot {
     running: boolean;
     sandbox: string;
     sites: Array<{
+      approval_left: number | null;
+      builtin: boolean;
+      factors: {
+        factors: Array<string>;
+        mail_sender: string;
+        totp: boolean;
+      };
       id: string;
+      label: string;
+      last_login_at: string | null;
+      login_host: string;
+      marked: boolean;
       name: string;
       origin: string;
+      realm: Array<string>;
+      realm_domain: string | null;
+      recipe: {
+        approved_at: string;
+        fail_count: number;
+        last_fail_at: string | null;
+        last_fail_note: string;
+        last_ok_at: string | null;
+        lines: Array<string>;
+        source: string;
+        state: string;
+      } | null;
       saved: boolean;
-      username: string;
+      state: string;
+      state_at: string;
+      state_note: string;
+      username: string | null;
+      via: string | null;
     }>;
   } | null;
   checks: Array<{
@@ -460,7 +508,9 @@ export interface Snapshot {
       deadline: string | null;
       id: string;
       interests: string;
+      kind: string;
       next_review_at: string | null;
+      overrides: string;
       purpose: string;
       review_every_hours: number;
       status: string;
@@ -474,8 +524,10 @@ export interface Snapshot {
       text: string;
     }>;
     ui: {
+      kind_label: string;
       open: boolean;
       status_label: string;
+      zone: boolean;
     };
   }>;
   google: {
@@ -582,6 +634,7 @@ export interface Snapshot {
     text: string;
   } | null;
   memories: Array<{
+    archived_at: unknown;
     body: string;
     created_at: string;
     revision: number;
@@ -590,6 +643,7 @@ export interface Snapshot {
     summary: string;
     title: string;
     ui: {
+      archived: boolean;
       section_key: string;
       section_label: string;
     };
@@ -792,6 +846,7 @@ export interface Snapshot {
   tasks_closed: Array<{
     base: unknown;
     brief: string;
+    cause: string;
     closed_at: string;
     conversation: unknown;
     created_at: string;
@@ -805,6 +860,7 @@ export interface Snapshot {
     session_id: unknown;
     source: string;
     status: string;
+    tainted: boolean;
     thread: boolean;
     title: string;
     ui: {
@@ -816,6 +872,7 @@ export interface Snapshot {
   tasks_open: Array<{
     base: unknown;
     brief: string;
+    cause: string;
     closed_at: unknown;
     conversation: unknown;
     created_at: string;
@@ -829,6 +886,7 @@ export interface Snapshot {
     session_id: unknown;
     source: string;
     status: string;
+    tainted: boolean;
     thread: boolean;
     title: string;
     ui: {
@@ -1067,11 +1125,364 @@ export interface ExtraActivity {
   filter: string;
 }
 
+/** `extra`: autonomy_autonomy */
+export interface ExtraAutonomyAutonomy {
+  agenda: {
+    closed: Array<{
+      closed: string;
+      id: string;
+      status_label: string;
+      title: string;
+    }>;
+    count: number;
+    limit: number;
+    open: Array<{
+      can_down: boolean;
+      can_up: boolean;
+      id: string;
+      links: Array<string>;
+      next_step: string;
+      note: string;
+      origin_label: string;
+      review: string;
+      status: string;
+      status_label: string;
+      status_tone: string;
+      tainted: boolean;
+      title: string;
+      updated: string;
+      wake: Array<string>;
+      why: string;
+    }>;
+  };
+  asks: {
+    deferred_count: number;
+    form: {
+      per_day: string;
+      per_day_help: string;
+      per_day_max: number;
+      per_day_min: number;
+      per_run: string;
+      per_run_help: string;
+      per_run_max: number;
+      per_run_min: number;
+    };
+    left: boolean;
+    pending: Array<{
+      always: boolean;
+      always_label: string;
+      always_note: string;
+      at: string;
+      cause: string;
+      deny_label: string;
+      expires: string;
+      id: string;
+      kind_label: string;
+      once_label: string;
+      state: string;
+      state_label: string;
+      state_tone: string;
+      summary: string;
+      tainted: boolean;
+      tainted_note: string;
+      what: string;
+    }>;
+    per_day: number;
+    per_run: number;
+    refusal_days: number;
+    refusals: Array<{
+      active: boolean;
+      at: string;
+      can_clear: boolean;
+      id: number;
+      state_label: string;
+      summary: string;
+      tool: string;
+      until: string;
+      what: string;
+    }>;
+    today: number;
+    today_label: string;
+  };
+  bounds: Array<{
+    action: string;
+    always: string;
+    area: string;
+    balanced: string;
+    choices: Array<{
+      id: string;
+      label: string;
+      selected: boolean;
+    }>;
+    elsewhere: boolean;
+    id: string;
+    label: string;
+    level: string;
+    lowered: boolean;
+    narrowed: string | null;
+    nature: string;
+    now: string;
+    tone: Tone;
+    widest: string;
+  }>;
+  broken: boolean;
+  budget: {
+    cap: string;
+    cap_value: string;
+    default: string;
+    left: boolean;
+    spent: string;
+  };
+  count_days: number;
+  counts: Array<{
+    done: number;
+    id: string;
+    undone: number;
+    what: string;
+  }>;
+  fixed: Array<string>;
+  ledger: Array<{
+    at: string;
+    cause: string;
+    id: number;
+    level: string;
+    summary: string;
+    tool: string;
+    undoable: boolean;
+    undone: boolean;
+    undone_note: string;
+    what: string;
+    zone: string | null;
+  }>;
+  levels: Array<Array<string>>;
+  narrow: {
+    about: string;
+    days: number;
+    days_max: number;
+    days_min: number;
+    label: string;
+    on: boolean;
+    undos: number;
+    undos_max: number;
+    undos_min: number;
+  };
+  outside: Array<Array<string>>;
+  paused: boolean;
+  ponder: {
+    backoff_label: string;
+    labels: Array<{
+      label: string;
+      value: string;
+    }>;
+    next: {
+      at: string;
+      why: string;
+    } | null;
+    note: string;
+    on: boolean;
+    settings: {
+      afternoon: string;
+      batch_minutes: number;
+      choices: {
+        mode: Array<Array<string>>;
+        session: Array<Array<string>>;
+        talk: Array<Array<string>>;
+      };
+      daily_turns: number;
+      gap_minutes: number;
+      mode: string;
+      mode_label: string;
+      model: string;
+      model_label: string;
+      ranges: {
+        batch_minutes: Array<number>;
+        daily_turns: Array<number>;
+        gap_minutes: Array<number>;
+        turn_usd: Array<number>;
+      };
+      session: string;
+      session_label: string;
+      talk: string;
+      talk_label: string;
+      turn_usd: number;
+    };
+    streak: number;
+    today: {
+      cost: string;
+      say_limit: number;
+      says: number;
+      turn_limit: number;
+      turns: number;
+    };
+    turns: Array<{
+      at: string;
+      can_label: boolean;
+      cost: string;
+      id: number;
+      label: string | null;
+      label_text: string;
+      next: string;
+      outcome: string;
+      outcome_label: string;
+      said: Array<{
+        delivery_label: string;
+        text: string;
+      }>;
+      secs: number | null;
+      summary: string;
+      woke: Array<{
+        kind_label: string;
+        text: string;
+      }>;
+    }>;
+    waiting: Array<{
+      at: string;
+      kind_label: string;
+      text: string;
+      urgent: boolean;
+    }>;
+  };
+  preset: string;
+  presets: Array<{
+    id: string;
+    label: string;
+    selected: boolean;
+  }>;
+  self_tasks: {
+    limits: {
+      daily: string;
+      minutes: string;
+      open: string;
+      usd: string;
+    };
+    open: Array<{
+      can_stop: boolean;
+      cause: string;
+      id: string;
+      source_label: string;
+      started: string;
+      status_label: string;
+      status_tone: string;
+      title: string;
+    }>;
+    recent: Array<{
+      cause: string;
+      cost: string;
+      finished: string;
+      id: string;
+      minutes: string;
+      result: string;
+      status_label: string;
+      status_tone: string;
+      tainted: boolean;
+      title: string;
+    }>;
+    today: number;
+  };
+  strict: boolean;
+  tools: Array<Array<string>>;
+  view: string;
+  zones: {
+    about: string;
+    can_create: boolean;
+    count: number;
+    create: {
+      review_default: number;
+      review_max: number;
+      review_min: number;
+    };
+    inactive: string | null;
+    items: Array<{
+      close_question: string;
+      done: number;
+      id: string;
+      interests: Array<string>;
+      log: Array<{
+        at: string;
+        text: string;
+      }>;
+      narrowed: Array<string>;
+      next_review: string;
+      override_form: Array<{
+        choices: Array<{
+          id: string;
+          label: string;
+          selected: boolean;
+        }>;
+        global: string | null;
+        item: string;
+        label: string;
+      }>;
+      overrides: Array<{
+        global: string | null;
+        item: string;
+        label: string;
+        level: string;
+      }>;
+      purpose: string;
+      review_every: string;
+      review_question: string;
+      status_label: string;
+      title: string;
+      undone: number;
+      week: string;
+    }>;
+    limit: number;
+    open_goals: number;
+  };
+}
+
 /** `extra`: browser_handover */
 export interface ExtraBrowserHandover {
   auto: boolean;
   available: boolean;
+  drag: {
+    hint: string;
+    x: number;
+    y: number;
+  } | null;
+  extend: {
+    can: boolean;
+    label: string;
+    left: number;
+    max: number;
+    note: string;
+  };
+  fill: {
+    account: string;
+    account_name: string;
+    buttons: Array<{
+      kind: string;
+      label: string;
+    }>;
+    note: string;
+  } | null;
+  hold_ms: {
+    default: number;
+    max: number;
+    min: number;
+  } | null;
   left_secs: number | null;
+  mode: string;
+  mode_hint: string;
+  modes: Array<{
+    key: string;
+    label: string;
+    selected: boolean;
+  }>;
+  record: {
+    account: string | null;
+    account_name: string | null;
+    choices: Array<{
+      id: string;
+      name: string;
+    }>;
+    help: string;
+    label: string;
+    notes: Array<string>;
+    on: boolean;
+    steps: number;
+  };
   refresh: number | null;
   tab: string | null;
   tabs: Array<{
@@ -1140,9 +1551,332 @@ export interface ExtraCharacterRevisionMissing {
   view: string;
 }
 
+/** `extra`: dreams_dreams */
+export interface ExtraDreamsDreams {
+  broken: boolean;
+  bundle_note: string;
+  cleanup: boolean;
+  compact: boolean;
+  compact_note: string;
+  consolidate: boolean;
+  enabled: boolean;
+  evaluate: boolean;
+  first_backup: string | null;
+  keep_revisions: number;
+  kept: Array<{
+    days: number;
+    default: number;
+    id: string;
+    label: string;
+    name: string;
+    note: string;
+  }>;
+  last_dream: {
+    at: string;
+    ok: boolean;
+    text: string;
+  } | null;
+  lesson_add_action: string;
+  lesson_limits: {
+    active: number;
+    text: number;
+    word: number;
+    words: number;
+  };
+  lesson_rules: Array<Array<string>>;
+  lesson_runs: Array<{
+    label: string;
+    name: string;
+    value: string;
+  }>;
+  lessons: Array<{
+    created: string;
+    edit_action: string;
+    evidence_count: number;
+    evidence_latest: string;
+    id: number;
+    locked_note: string;
+    negative_count: number;
+    origin: string;
+    origin_label: string;
+    pin_action: string;
+    pin_label: string;
+    pinned: boolean;
+    pinned_label: string;
+    retire_action: string;
+    runs: Array<string>;
+    scope_label: string;
+    shown_count: number;
+    shown_label: string;
+    status: string;
+    status_label: string;
+    supported: string;
+    text: string;
+    tone: Tone;
+    words_value: string;
+  }>;
+  lessons_count: string;
+  lessons_note: string;
+  lessons_retired: Array<{
+    id: number;
+    origin_label: string;
+    restore_action: string;
+    retire_reason: string;
+    retired_on: string;
+    scope_label: string;
+    status_label: string;
+    text: string;
+  }>;
+  limits: {
+    days: Array<number>;
+    keep_revisions: Array<number>;
+    max_ops: Array<number>;
+    model: number;
+    night_usd: Array<number>;
+  };
+  max_ops: number;
+  model: string;
+  model_label: string;
+  model_rules: Array<Array<string>>;
+  night_usd: number;
+  nights: Array<{
+    can_undo: boolean;
+    corrections: Array<string>;
+    cost: string;
+    cost_usd: number;
+    lesson_changes: Array<{
+      action: string;
+      action_label: string;
+      id: number;
+      status_label: string;
+      text: string;
+      tone: Tone;
+    }>;
+    lessons_line: string;
+    night: string;
+    note: string;
+    ok: boolean;
+    ops: Array<{
+      at: string;
+      decided: string | null;
+      id: number;
+      items: Array<{
+        href: string;
+        name: string;
+      }>;
+      kind: string;
+      kind_label: string;
+      line: string;
+      night: string;
+      reason: string;
+      status: string;
+      status_label: string;
+      tone: Tone;
+      undo_action: string;
+      undoable: boolean;
+    }>;
+    ops_summary: string;
+    pending: boolean;
+    pending_label: string;
+    removed: Array<{
+      count: number;
+      label: string;
+    }>;
+    removed_total: number;
+    review_count: number;
+    stages: Array<{
+      key: string;
+      label: string;
+      ok: boolean;
+      state: string;
+      state_label: string;
+      text: string;
+      tone: Tone;
+    }>;
+    started: string;
+    tone: Tone;
+    took: string;
+    undo_action: string;
+  }>;
+  reflect: boolean;
+  review: Array<{
+    href: string;
+    id: string;
+    kind: string;
+    text: string;
+  }>;
+  review_night: string | null;
+  review_rules: Array<Array<string>>;
+  schedule: string;
+  stage_rules: Array<{
+    key: string;
+    label: string;
+    text: string;
+  }>;
+  suggestion_rules: Array<Array<string>>;
+  suggestions: Array<{
+    apply_action: string | null;
+    apply_label: string;
+    created: string;
+    detail: string;
+    expires: string;
+    from_label: string;
+    id: number;
+    kind: string;
+    kind_label: string;
+    night: string;
+    note: string;
+    skip_action: string;
+    skip_label: string;
+    title: string;
+    tone: Tone;
+  }>;
+  suggestions_count: string;
+  suggestions_decided: Array<{
+    by_label: string;
+    decided: string | null;
+    id: number;
+    kind_label: string;
+    night: string;
+    outcome_note: string;
+    status: string;
+    status_label: string;
+    title: string;
+    tone: Tone;
+  }>;
+  suggestions_note: string;
+  tomorrow: boolean;
+  tomorrow_note: string;
+  undo_note: string;
+  view: string;
+  waiting: Array<{
+    apply_action: string | null;
+    at: string;
+    decided: unknown;
+    dismiss_action: string;
+    dismiss_label: string;
+    id: number;
+    items: Array<{
+      href: string;
+      name: string;
+    }>;
+    kind: string;
+    kind_label: string;
+    line: string;
+    night: string;
+    question: string | null;
+    reason: string;
+    status: string;
+    status_label: string;
+    tone: Tone;
+  }>;
+  waiting_href: string;
+  waiting_note: string;
+  waiting_total: number;
+}
+
+/** `extra`: logins_logins */
+export interface ExtraLoginsLogins {
+  accounts: Array<{
+    builtin: boolean;
+    can_confirm: boolean;
+    can_forget: boolean;
+    factors: {
+      mail_sender: string;
+      mail_text: string;
+      order: string;
+      order_label: string;
+      tone: Tone;
+      totp: boolean;
+      totp_text: string;
+    };
+    id: string;
+    keep: {
+      check: {
+        done: boolean;
+        label: string;
+        note: string;
+        tone: Tone;
+        when: string;
+      };
+      choices: Array<{
+        label: string;
+        value: string;
+      }>;
+      days: string;
+      restore_text: string;
+      stash_text: string;
+      stashed: boolean;
+    };
+    label: string;
+    last_login: string;
+    login_host: string;
+    login_via: {
+      via: string | null;
+      via_choices: Array<{
+        label: string;
+        value: string;
+      }>;
+      via_locked_text: string;
+      via_text: string;
+      via_warning: string;
+      waiting: boolean;
+      waiting_text: string;
+    };
+    marked: boolean;
+    marked_text: string;
+    name: string;
+    origin: string;
+    realm: Array<string>;
+    realm_rule: string;
+    recipe: {
+      approved_when: string;
+      badge: string;
+      can_retry: boolean;
+      delete_question: string;
+      fail_note: string;
+      fail_text: string;
+      has: boolean;
+      last_fail: string;
+      last_ok: string;
+      lines: Array<string>;
+      source_label: string;
+      summary: string;
+      tone: Tone;
+    };
+    saved: boolean;
+    saved_text: string;
+    state: string;
+    state_label: string;
+    state_note: string;
+    state_when: string;
+    tone: Tone;
+  }>;
+  enabled: boolean;
+  factor_notes: Array<string>;
+  factor_orders: Array<{
+    label: string;
+    value: string;
+  }>;
+  keeping: {
+    default_days: number;
+    night: boolean;
+    night_help: string;
+    stash: boolean;
+  };
+  limits: {
+    label: number;
+    mail_sender: number;
+    realm: number;
+  };
+  via_warning: string;
+  view: string;
+}
+
 /** `extra`: memory_entry */
 export interface ExtraMemoryEntry {
   entry: {
+    archived_at: string | null;
     body: string;
     created_at: string;
     revision: number;
@@ -1151,6 +1885,7 @@ export interface ExtraMemoryEntry {
     summary: string;
     title: string;
     ui: {
+      archived: boolean;
       section_key: string;
       section_label: string;
     };
@@ -1204,6 +1939,7 @@ export interface ExtraSkillsDetail {
   skill: {
     created_at: string;
     description: string;
+    failures: number;
     footprint: {
       hosts: Array<string>;
       tools: Array<string>;
@@ -1238,6 +1974,7 @@ export interface ExtraSkillsList {
   skills: Array<{
     created_at: string;
     description: string;
+    failures: number;
     footprint: {
       hosts: Array<string>;
       tools: Array<string>;
@@ -1352,6 +2089,7 @@ export interface ExtraThinkingThinking {
     theta_hold: number;
     theta_say: number;
     theta_urgent: number;
+    theta_wake: number;
     w_effect: number;
     w_gap: number;
     w_relevance: number;
@@ -1379,6 +2117,7 @@ export interface ExtraThinkingThinking {
       theta_hold: number;
       theta_say: number;
       theta_urgent: number;
+      theta_wake: number;
       w_effect: number;
       w_gap: number;
       w_relevance: number;
@@ -1447,13 +2186,19 @@ export interface ExtraThinkingThinking {
     diff: string;
     id: number;
     items: Array<string>;
+    kind_label: string;
     label: string | null;
     label_text: string | null;
+    labels: Array<{
+      label: string;
+      value: string;
+    }>;
     level_label: string | null;
     mode: string;
     reason_texts: Array<string>;
     reasons: Array<string>;
     score: number | null;
+    speech: unknown;
     user_state: string;
     user_state_label: string;
   }>;

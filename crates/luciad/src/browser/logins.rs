@@ -22,14 +22,28 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use lucia_channel::ChannelAdapter;
 use lucia_core::{ConversationId, Outbound};
-use lucia_store::{ApprovalStatus, EpisodeKind, NewApproval, NewEpisode, Origin, Store};
+use lucia_store::{
+    ApprovalStatus, EpisodeKind, NewApproval, NewEpisode, NewSiteAccount, Origin, SessionState,
+    SiteAccount, Store,
+};
 use serde_json::json;
 use tokio::sync::mpsc;
 use url::Url;
 use uuid::Uuid;
 
 use super::{BoxFut, Browser, LoginResult, SiteProfile};
-use crate::approvals::{KIND_LOGIN_CODE, KIND_LOGIN_INPUT, KIND_SITE_LOGIN, SiteLoginExec};
+use crate::approvals::{
+    KIND_LOGIN_CODE, KIND_LOGIN_INPUT, KIND_LOGIN_REALM, KIND_SITE_LOGIN, SiteLoginExec,
+};
+
+/// 2단계 수단(결정 0080, C2-나): TOTP·메일로 코드 단계를 넘는다.
+pub mod factors;
+pub mod handover;
+pub mod recipes;
+/// 다른 계정으로 로그인(결정 0080 C4): `via` 계정의 재생, 동의 화면 카드.
+pub mod via;
+/// 기다리는 로그인(결정 0080 C4): 다른 기기의 승인을 따로 지켜본다.
+pub mod waiting;
 
 /// 소유자에게 알린다(Discord DM).
 pub trait Notifier: Send + Sync {
@@ -146,6 +160,30 @@ pub struct SiteStatus {
     pub origin: String,
     pub saved: bool,
     pub username: Option<String>,
+    /// 아래는 계정의 것(결정 0080).
+    /// 사람이 붙인 이름표.
+    pub label: String,
+    pub builtin: bool,
+    /// 로그인 페이지의 호스트.
+    pub login_host: String,
+    /// 사용자가 확인한 영역 호스트(로그인 호스트와 다른 등록 도메인).
+    pub realm: Vec<String>,
+    /// 이 등록 도메인의 호스트는 적지 않아도 영역이다(일반 프로필).
+    pub realm_domain: Option<String>,
+    pub state: SessionState,
+    pub state_note: String,
+    pub state_at: Option<DateTime<Utc>>,
+    pub last_login_at: Option<DateTime<Utc>>,
+    /// "로그인됨" 표지(쿠키 이름)를 잡아 두었다. 이름은 싣지 않는다.
+    pub marked: bool,
+    /// 2단계 수단(C2-나). TOTP 비밀은 들어 있는지만.
+    pub factors: factors::FactorStatus,
+    /// 로그인 레시피(결정 0080 C2). 없으면 일반 규칙.
+    pub recipe: Option<recipes::RecipeInfo>,
+    /// 로그인 수단(결정 0080 C4): 이 계정이 로그인할 때 쓰는 그 회사 계정의 ID. 없으면 아이디·비밀번호.
+    pub via: Option<String>,
+    /// 다른 기기의 승인을 기다리는 중이면 남은 초(결정 0080 C4).
+    pub approval_left: Option<i64>,
 }
 
 struct PendingInput {
@@ -162,6 +200,8 @@ struct PendingInput {
     card: bool,
     /// 요청한 까닭(다시 올리는 카드에 그대로 보인다).
     why: String,
+    /// 로그인 레시피 녹화에 쓸 값을 청했다(결정 0080 C2): 받으면 로그인하지 않고 메모리에 둔다.
+    recipe: bool,
 }
 
 /// 입력 링크의 지금 상태(결과 화면, 결정 0038).
@@ -200,7 +240,33 @@ pub struct SiteLogins {
     code: Mutex<Option<PendingCode>>,
     /// 사람이 화면을 넘겨받아 쓰는 중(결정 0017): 데몬은 로그인 칸을 채우지 않는다.
     handover: std::sync::atomic::AtomicBool,
+    /// 사람 확인 단계에서 멈춰 있는 계정(결정 0080): 넘겨받기가 끝날 때 로그인됐는지 가린다.
+    awaiting: Mutex<Option<Awaiting>>,
+    /// 2단계 수단(C2-나): 메일 수단의 Gmail과 자동 수단을 해 보는 동안의 붙잡기.
+    factors: factors::FactorState,
+    /// 로그인 레시피 녹화(결정 0080 C2): 하나만, 15분.
+    recording: tokio::sync::Mutex<Option<recipes::Recording>>,
+    /// 레시피 녹화에 쓰려고 받아 둔 아이디·비밀번호(계정별, 메모리에만).
+    held: Mutex<HashMap<String, recipes::Held>>,
+    /// 세션 지키기(결정 0080 C3): 쿠키 갈무리. 계정을 잊을 때 갈무리도 지운다.
+    stash: std::sync::OnceLock<Arc<super::stash::Stash>>,
+    /// 기다리는 로그인(결정 0080 C4): 다른 기기의 승인을 기다리는 계정 하나.
+    approval: waiting::WaitState,
+    /// 화면 넘겨받기(결정 0080 C4): 시작 때 뜬 쿠키 이름, 로그인 주소를 연 계정, 순서 남기기.
+    hand: handover::HandoverWatch,
 }
+
+struct Awaiting {
+    account: String,
+    /// 멈춘 때의 쿠키 이름(표지가 없는 계정은 이 뒤에 생긴 것으로 가린다).
+    names: Vec<String>,
+    since: DateTime<Utc>,
+}
+
+/// 사람 확인 단계에서 멈춘 뒤 이만큼 지난 넘겨받기는 그 로그인의 것으로 보지 않는다 [제안].
+const AWAITING_HOURS: i64 = 2;
+/// 영역 확인 카드가 사는 시간 [제안]. 사람 없는 재로그인이 올리기도 해서 길게 둔다.
+const REALM_CARD_HOURS: i64 = 12;
 
 /// 저장된 로그인으로 다시 로그인한 결과(승인 카드의 실행).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +274,8 @@ pub enum SavedLogin {
     LoggedIn(String),
     /// 비밀번호는 받아들였고 인증 코드를 기다린다(아직 로그인하지 않았다).
     NeedsCode(String),
+    /// 다른 기기의 승인을 기다린다(결정 0080 C4, 아직 로그인하지 않았다). 데몬이 따로 지켜보고 결과를 알린다.
+    Waiting(String),
 }
 
 const HANDOVER_BUSY: &str = "사람이 브라우저 화면을 넘겨받아 쓰는 중이라 로그인하지 않았다";
@@ -222,15 +290,58 @@ struct PendingCode {
 pub const CODE_TTL_MINUTES: i64 = 5;
 const CODE_MAX: usize = 12;
 
+/// 옛 저장 방식(결정 0080 전): 설정 표의 `browser.site.<ID>.username|login_url`. 데몬이 처음 뜰 때 계정
+/// 표로 한 번 옮긴다([`SiteLogins::adopt_legacy`]).
 const SITE_PREFIX: &str = "browser.site.";
+const ADOPTED_KEY: &str = "browser.accounts.adopted";
 
-fn username_key(site: &SiteProfile) -> String {
-    format!("{SITE_PREFIX}{}.username", site.id)
+fn legacy_username_key(id: &str) -> String {
+    format!("{SITE_PREFIX}{id}.username")
 }
 
-/// 일반 프로필의 로그인 페이지 주소.
-fn login_url_key(id: &str) -> String {
+fn legacy_login_url_key(id: &str) -> String {
     format!("{SITE_PREFIX}{id}.login_url")
+}
+
+/// 시험용: 저장된 로그인이 있는 계정을 둔다(비밀번호는 시험이 가짜 금고에 따로 넣는다).
+#[cfg(test)]
+pub fn seed_saved(store: &Store, id: &str, credential: &str, username: &str) {
+    let now = Utc::now();
+    let url = format!("https://{id}/login");
+    store
+        .ensure_site_account(
+            &NewSiteAccount {
+                id,
+                site: id,
+                login_url: id.contains('.').then_some(url.as_str()),
+                credential,
+            },
+            now,
+        )
+        .unwrap();
+    store
+        .set_site_account_username(id, Some(username), now)
+        .unwrap();
+}
+
+/// 새로 생긴 쿠키 가운데 로그인 세션으로 보이는 이름 하나(결정 0080). 마땅한 것이 없으면 표지를 잡지 않는다
+/// (그 계정은 "확인되지 않음"으로 남는다).
+fn marker_candidate(fresh: &[String]) -> Option<String> {
+    const SKIP: [&str; 7] = ["csrf", "xsrf", "_ga", "_gid", "_fbp", "consent", "popup"];
+    const WANT: [&str; 9] = [
+        "sess", "auth", "login", "token", "jwt", "remember", "member", "sid", "user",
+    ];
+    let usable = |n: &&String| {
+        let l = n.to_ascii_lowercase();
+        n.len() <= 80 && !SKIP.iter().any(|s| l.contains(s))
+    };
+    WANT.iter().find_map(|w| {
+        fresh
+            .iter()
+            .filter(usable)
+            .find(|n| n.to_ascii_lowercase().contains(w))
+            .cloned()
+    })
 }
 
 const USERNAME_MAX: usize = 100;
@@ -247,7 +358,7 @@ impl SiteLogins {
         sites: Vec<SiteProfile>,
         cfg: LoginsConfig,
     ) -> Self {
-        Self {
+        let me = Self {
             browser,
             secrets,
             store,
@@ -258,6 +369,154 @@ impl SiteLogins {
             inputs: Mutex::default(),
             code: Mutex::default(),
             handover: std::sync::atomic::AtomicBool::new(false),
+            awaiting: Mutex::default(),
+            factors: factors::FactorState::default(),
+            recording: tokio::sync::Mutex::default(),
+            held: Mutex::default(),
+            stash: std::sync::OnceLock::new(),
+            approval: waiting::WaitState::default(),
+            hand: handover::HandoverWatch::default(),
+        };
+        me.adopt_legacy();
+        me.seed_builtin_recipes();
+        me
+    }
+
+    /// 옛 저장 방식의 로그인을 계정으로 옮긴다(결정 0080). 한 번만 한다. 옛 줄은 지우지 않는다(이전
+    /// 바이너리로 되돌려도 그 로그인을 쓸 수 있게. 잊은 로그인의 줄은 잊을 때 지운다). 자격 증명 파일은
+    /// 이름이 그대로라 손대지 않는다. 영역은 그 로그인 호스트 하나(와 같은 등록 도메인)로 시작한다.
+    fn adopt_legacy(&self) {
+        let store = self.store();
+        if store.setting(ADOPTED_KEY).ok().flatten().is_some() {
+            return;
+        }
+        let now = Utc::now();
+        let mut found: std::collections::BTreeMap<String, (Option<String>, Option<String>)> =
+            std::collections::BTreeMap::new();
+        for (key, value) in store.settings_with_prefix(SITE_PREFIX).unwrap_or_default() {
+            let Some(rest) = key.strip_prefix(SITE_PREFIX) else {
+                continue;
+            };
+            if let Some(id) = rest.strip_suffix(".username") {
+                found.entry(id.to_owned()).or_default().0 = Some(value);
+            } else if let Some(id) = rest.strip_suffix(".login_url") {
+                found.entry(id.to_owned()).or_default().1 = Some(value);
+            }
+        }
+        for (id, (username, login_url)) in found {
+            let profile = match self.sites.iter().find(|s| s.id == id) {
+                Some(s) => Some(s.clone()),
+                None => login_url
+                    .as_deref()
+                    .and_then(|u| Url::parse(u).ok())
+                    .filter(|u| u.host_str() == Some(id.as_str()))
+                    .or_else(|| Url::parse(&format!("https://{id}/")).ok())
+                    .and_then(|u| SiteProfile::generic(&u).ok())
+                    .filter(|p| p.id == id),
+            };
+            let Some(profile) = profile else {
+                tracing::warn!(site = %id, "옛 저장 방식의 로그인을 계정으로 옮기지 못했다(호스트가 아니다)");
+                continue;
+            };
+            let made = store
+                .ensure_site_account(
+                    &NewSiteAccount {
+                        id: &profile.id,
+                        site: &profile.id,
+                        login_url: (!profile.is_builtin()).then_some(profile.login.url.as_str()),
+                        credential: &profile.credential_name(),
+                    },
+                    now,
+                )
+                .unwrap_or(false);
+            if made && let Some(username) = username {
+                let _ = store.set_site_account_username(&profile.id, Some(&username), now);
+            }
+        }
+        let _ = store.set_setting(ADOPTED_KEY, "1", now);
+    }
+
+    fn account(&self, id: &str) -> Option<SiteAccount> {
+        self.store().site_account(id).ok().flatten()
+    }
+
+    /// 이 프로필의 계정을 둔다(없으면 만든다).
+    fn ensure_account(&self, site: &SiteProfile) {
+        let _ = self.store().ensure_site_account(
+            &NewSiteAccount {
+                id: &site.id,
+                site: &site.id,
+                login_url: (!site.is_builtin()).then_some(site.login.url.as_str()),
+                credential: &site.credential_name(),
+            },
+            Utc::now(),
+        );
+    }
+
+    /// 빌려 쓰던 세션이 통하지 않는다(결정 0080): 로그인됨으로 알던 계정을 풀림으로 적는다.
+    pub fn session_lost(&self, id: &str) {
+        let store = self.store();
+        if store
+            .site_account(id)
+            .ok()
+            .flatten()
+            .is_some_and(|a| a.state == SessionState::Ok)
+        {
+            let _ = store.set_site_account_state(
+                id,
+                SessionState::Expired,
+                "빌려 쓰던 세션이 통하지 않음",
+                false,
+                Utc::now(),
+            );
+        }
+    }
+
+    /// 이 프로필의 자격 증명 이름(계정이 있으면 계정의 것).
+    fn credential(&self, site: &SiteProfile) -> String {
+        self.account(&site.id)
+            .map_or_else(|| site.credential_name(), |a| a.credential)
+    }
+
+    /// 계정의 프로필: 로그인 페이지, 영역(확인한 호스트), "로그인됨" 표지, 이름표.
+    fn profile_of(&self, a: &SiteAccount) -> Option<SiteProfile> {
+        let base = match self.sites.iter().find(|s| s.id == a.site) {
+            Some(s) => s.clone(),
+            None => {
+                let url = a
+                    .login_url
+                    .as_deref()
+                    .and_then(|u| Url::parse(u).ok())
+                    .filter(|u| u.host_str() == Some(a.site.as_str()))
+                    .or_else(|| Url::parse(&format!("https://{}/", a.site)).ok())?;
+                SiteProfile::generic(&url).ok()?
+            }
+        };
+        let mut site = base.with_account(&a.realm, a.marker_cookie.as_deref());
+        if !a.label.is_empty() {
+            site.name = a.label.clone();
+        }
+        Some(site)
+    }
+
+    /// 계정의 세션 상태를 적는다(계정이 없으면 만든다).
+    fn mark(&self, site: &SiteProfile, state: SessionState, note: &str, logged_in: bool) {
+        self.ensure_account(site);
+        let note: String = crate::mask::global().mask(note).chars().take(200).collect();
+        let _ = self
+            .store()
+            .set_site_account_state(&site.id, state, &note, logged_in, Utc::now());
+    }
+
+    /// 로그인됐다: 상태를 적고, 표지가 없으면 이번 로그인에서 새로 생긴 쿠키 가운데 후보를 잡는다.
+    fn logged_in(&self, site: &SiteProfile) {
+        self.mark(site, SessionState::Ok, "", true);
+        if site.login.marker_cookie.is_none()
+            && let Some(name) = marker_candidate(&self.browser.login_marks())
+        {
+            let _ = self
+                .store()
+                .set_site_account_marker(&site.id, Some(&name), Utc::now());
         }
     }
 
@@ -277,11 +536,26 @@ impl SiteLogins {
             .expect("code lock")
             .as_ref()
             .is_some_and(|c| c.expires > Utc::now())
+            || self.factor_hold()
+            || self.approval_waiting()
     }
 
     /// 인증 코드 칸이 나왔다: 승인 카드([코드 입력] 버튼)와 웹 입력 링크(버튼을 못 쓰는 채널용)를 함께 준다.
     /// 사람에게 보일 안내를 돌려준다.
     fn request_code(&self, site: &SiteProfile, hint: &str) -> String {
+        // 밤의 로그인 점검(결정 0080 C3)은 사람을 깨우지 않는다: 코드 카드를 올리지 않고 "사람 필요"로 남긴다.
+        if super::session_check::quiet() {
+            self.mark(
+                site,
+                SessionState::NeedsHuman,
+                "인증 코드가 필요함(밤에는 묻지 않음)",
+                false,
+            );
+            return format!(
+                "{}이(가) 인증 코드를 요구했습니다. 밤이라 묻지 않고 \"사람 필요\"로 남겼습니다.",
+                site.name
+            );
+        }
         let now = Utc::now();
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let expires = now + Duration::minutes(CODE_TTL_MINUTES);
@@ -352,6 +626,7 @@ impl SiteLogins {
             .ok_or_else(|| format!("모르는 사이트: {site_id}"))?;
         match self.browser.submit_code(&site, code).await {
             Ok(LoginResult::LoggedIn | LoginResult::AlreadyLoggedIn) => {
+                self.logged_in(&site);
                 self.activity(
                     "login_ok",
                     &format!("{} 로그인(인증 코드)", site.name),
@@ -364,9 +639,17 @@ impl SiteLogins {
                 Ok("로그인했습니다. 하던 일을 다시 말씀해 주세요.".into())
             }
             Ok(LoginResult::NeedsCode { .. }) => Err("코드를 넣었지만 다시 코드를 묻는다".into()),
+            Ok(LoginResult::RecipeFailed { step, why }) => Err(recipes::failed_note(step, &why)),
+            Ok(LoginResult::Elsewhere { host }) => Err(format!(
+                "코드를 넣은 뒤 영역 밖의 호스트로 넘어갔다: {host}"
+            )),
             Ok(LoginResult::NeedsHuman { why }) => {
                 let note = self.human_step(&site, &why).await;
                 Err(note)
+            }
+            // 코드 뒤 다른 기기의 승인(결정 0080 C4): 사람이 넣은 코드라 기다린다(아직 로그인되지 않았다).
+            Ok(LoginResult::NeedsApproval { why, qr }) => {
+                self.approval_step(&site, &why, qr, true).await
             }
             Ok(LoginResult::Rejected(reason)) => {
                 self.activity(
@@ -421,8 +704,12 @@ impl SiteLogins {
         &self.sites
     }
 
-    /// ID로 프로필을 찾는다: 내장 ID, 또는 일반 프로필의 호스트(저장된 로그인 페이지 주소를 쓴다).
+    /// ID로 프로필을 찾는다: 계정의 ID(내장 ID나 로그인 호스트), 또는 아직 계정이 없는 호스트.
+    /// 계정이 있으면 그 영역과 표지를 입힌다(결정 0080).
     pub fn site(&self, id: &str) -> Option<SiteProfile> {
+        if let Some(a) = self.account(id) {
+            return self.profile_of(&a);
+        }
         if let Some(s) = self.sites.iter().find(|s| s.id == id) {
             return Some(s.clone());
         }
@@ -430,20 +717,59 @@ impl SiteLogins {
         if host != id || !host.contains('.') {
             return None;
         }
-        let saved = self.store().setting(&login_url_key(&host)).ok().flatten();
-        let url = saved
-            .and_then(|u| Url::parse(&u).ok())
-            .filter(|u| u.host_str() == Some(host.as_str()))
-            .or_else(|| Url::parse(&format!("https://{host}/")).ok())?;
-        SiteProfile::generic(&url).ok()
+        SiteProfile::generic(&Url::parse(&format!("https://{host}/")).ok()?).ok()
     }
 
-    /// 주소에 맞는 프로필: 내장 사이트의 주소면 그 프로필, 아니면 그 호스트의 일반 프로필.
+    /// 로그인 페이지 주소에 맞는 프로필: 내장 사이트의 주소면 그 프로필, 아니면 그 호스트의 일반 프로필.
+    /// 그 호스트가 로그인 호스트인 계정이 있으면 그 영역·표지를 입히고(로그인 주소는 준 것), 사용자가 다른
+    /// 계정의 영역으로 확인해 둔 호스트면 그 계정의 프로필을 준다(결정 0080).
     pub fn profile_for(&self, url: &Url) -> Result<SiteProfile, String> {
         if let Some(s) = self.sites.iter().find(|s| s.allows(url)) {
-            return Ok(s.clone());
+            return Ok(self.site(&s.id).unwrap_or_else(|| s.clone()));
         }
-        SiteProfile::generic(url)
+        let fresh = SiteProfile::generic(url)?;
+        let accounts = self.store().site_accounts().unwrap_or_default();
+        if let Some(a) = accounts.iter().find(|a| a.id == fresh.id) {
+            let mut site = fresh.with_account(&a.realm, a.marker_cookie.as_deref());
+            if !a.label.is_empty() {
+                site.name = a.label.clone();
+            }
+            return Ok(site);
+        }
+        if let Some(a) = accounts.iter().find(|a| a.realm.contains(&fresh.id))
+            && let Some(site) = self.profile_of(a)
+        {
+            return Ok(site);
+        }
+        Ok(fresh)
+    }
+
+    /// 이 호스트의 세션을 주는 계정(결정 0080): 내장 사이트의 호스트, 로그인 호스트이거나 사용자가 확인한
+    /// 영역 호스트인 계정. 없으면 로그인 호스트가 같은 등록 도메인인 계정이 하나뿐일 때 그 계정(통합 로그인:
+    /// 내용은 `lms.…`에 있고 로그인은 `sso.…`에서 한다).
+    pub fn account_for_host(&self, host: &str) -> Option<String> {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if let Some(s) = self
+            .sites
+            .iter()
+            .find(|s| s.hosts.iter().any(|p| super::sites::host_matches(p, &host)))
+        {
+            return Some(s.id.clone());
+        }
+        let accounts = self.store().site_accounts().unwrap_or_default();
+        if let Some(a) = accounts
+            .iter()
+            .find(|a| a.site == host || a.realm.contains(&host))
+        {
+            return Some(a.id.clone());
+        }
+        let mut same = accounts
+            .iter()
+            .filter(|a| lucia_store::same_site(&a.site, &host));
+        match (same.next(), same.next()) {
+            (Some(a), None) => Some(a.id.clone()),
+            _ => None,
+        }
     }
 
     /// 내장 사이트의 주소면 그 프로필.
@@ -456,50 +782,90 @@ impl SiteLogins {
         if site.is_builtin() {
             return;
         }
-        let _ = self
-            .store()
-            .set_setting(&login_url_key(&site.id), &site.login.url, Utc::now());
+        self.ensure_account(site);
+    }
+
+    /// 세션 지키기를 건다(결정 0080 C3). 한 번만 걸린다.
+    pub fn set_stash(&self, stash: Arc<super::stash::Stash>) {
+        let _ = self.stash.set(stash);
+    }
+
+    /// 쿠키 갈무리(브라우저가 있을 때 데몬이 건다).
+    pub fn stash(&self) -> Option<&Arc<super::stash::Stash>> {
+        self.stash.get()
+    }
+
+    /// 사람이 브라우저를 쓰고 있거나 인증 코드를 기다리는 중이다(사람 없는 점검은 비킨다).
+    pub fn held_by_human(&self) -> bool {
+        self.handed_over() || self.code_pending()
+    }
+
+    /// 계정과 그 프로필(영역과 표지를 입힌 것). 저장소를 쥐지 않은 채 부른다.
+    pub fn kept_accounts(&self) -> Vec<super::stash::Kept> {
+        let accounts = self.store().site_accounts().unwrap_or_default();
+        accounts
+            .into_iter()
+            .filter_map(|account| {
+                let site = self.profile_of(&account)?;
+                Some(super::stash::Kept { account, site })
+            })
+            .collect()
     }
 
     pub fn browser(&self) -> &Arc<dyn Browser> {
         &self.browser
     }
 
-    /// 내장 사이트와, 로그인한 적 있는 일반 사이트.
+    /// 내장 사이트와 계정(로그인을 요청한 적 있는 일반 사이트).
     pub fn status(&self) -> Vec<SiteStatus> {
-        let generic: Vec<String> = {
-            let store = self.store();
-            let mut hosts: Vec<String> = store
-                .settings_with_prefix(SITE_PREFIX)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|(k, _)| {
-                    let rest = k.strip_prefix(SITE_PREFIX)?;
-                    rest.strip_suffix(".username")
-                        .or_else(|| rest.strip_suffix(".login_url"))
-                        .map(str::to_owned)
-                })
-                .filter(|h| h.contains('.') && !self.sites.iter().any(|s| &s.id == h))
-                .collect();
-            hosts.sort();
-            hosts.dedup();
-            hosts
-        };
-        let profiles: Vec<SiteProfile> = self
+        let accounts = self.store().site_accounts().unwrap_or_default();
+        let mut profiles: Vec<SiteProfile> = self
             .sites
             .iter()
-            .cloned()
-            .chain(generic.iter().filter_map(|h| self.site(h)))
+            .map(|s| {
+                accounts
+                    .iter()
+                    .find(|a| a.id == s.id)
+                    .and_then(|a| self.profile_of(a))
+                    .unwrap_or_else(|| s.clone())
+            })
             .collect();
-        let store = self.store();
+        profiles.extend(
+            accounts
+                .iter()
+                .filter(|a| !self.sites.iter().any(|s| s.id == a.id))
+                .filter_map(|a| self.profile_of(a)),
+        );
         profiles
             .iter()
-            .map(|s| SiteStatus {
-                id: s.id.clone(),
-                name: s.name.clone(),
-                origin: s.origin.clone(),
-                saved: self.secrets.exists(&s.credential_name()),
-                username: store.setting(&username_key(s)).ok().flatten(),
+            .map(|s| {
+                let a = accounts.iter().find(|a| a.id == s.id);
+                let credential = a.map_or_else(|| s.credential_name(), |a| a.credential.clone());
+                SiteStatus {
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    origin: s.origin.clone(),
+                    saved: self.secrets.exists(&credential),
+                    username: a.and_then(|a| a.username.clone()),
+                    label: a.map(|a| a.label.clone()).unwrap_or_default(),
+                    builtin: s.is_builtin(),
+                    login_host: if s.is_builtin() {
+                        s.hosts.first().cloned().unwrap_or_default()
+                    } else {
+                        s.login_host()
+                    },
+                    realm: a.map(|a| a.realm.clone()).unwrap_or_default(),
+                    realm_domain: s.realm_domain.clone(),
+                    state: a.map_or(SessionState::Unknown, |a| a.state),
+                    state_note: a.map(|a| a.state_note.clone()).unwrap_or_default(),
+                    state_at: a.and_then(|a| a.state_at),
+                    last_login_at: a.and_then(|a| a.last_login_at),
+                    marked: a.is_some_and(|a| a.marker_cookie.is_some()),
+                    factors: self.factor_status(&s.id, &credential),
+                    recipe: self.recipe_info(&s.id),
+                    via: a.and_then(|a| a.via.clone()),
+                    approval_left: self.approval_left(&s.id),
+                }
             })
             .collect()
     }
@@ -519,6 +885,7 @@ impl SiteLogins {
                 done: false,
                 card,
                 why: why.chars().take(300).collect(),
+                recipe: false,
             },
         );
         token
@@ -751,10 +1118,16 @@ impl SiteLogins {
         if self.pending_approval(&site.id, now) {
             return Ok(Requested::AlreadyPending);
         }
-        let username = self.store().setting(&username_key(&site)).ok().flatten();
-        if let Some(username) = username
-            && self.secrets.exists(&site.credential_name())
-        {
+        // 다른 계정으로 로그인하는 계정(결정 0080 C4): 아이디·비밀번호를 청하지 않는다. 레시피가 있으면 재로그인 카드.
+        if let Some(why) = self.via_unready(&site.id) {
+            return Err(why);
+        }
+        let username = self
+            .account(&site.id)
+            .filter(|a| self.secrets.exists(&a.credential))
+            .and_then(|a| a.username);
+        let username = username.or_else(|| self.via_label(&site.id));
+        if let Some(username) = username {
             let Some(posts) = &self.approval_posts else {
                 return Err("승인 카드를 올릴 수 없다(승인 데스크 없음)".into());
             };
@@ -801,6 +1174,10 @@ impl SiteLogins {
         why: &str,
         run_id: Option<&str>,
     ) -> Result<Requested, String> {
+        // 밤의 로그인 점검(결정 0080 C3)은 사람을 깨우지 않는다: 입력을 청하지 않는다(계정 상태에 남는다).
+        if super::session_check::quiet() {
+            return Err("밤이라 로그인 입력을 청하지 않았다".into());
+        }
         let now = Utc::now();
         if self.card_target() {
             let token = self.issue(&site.id, why, true, now);
@@ -898,7 +1275,9 @@ impl SiteLogins {
         let token = token.to_owned();
         tokio::spawn(async move {
             let run = me.run_submit(&token, &site, &username, &password, save);
-            if tokio::time::timeout(SUBMIT_DEADLINE, run).await.is_err() {
+            // 2단계 수단의 기다림(메일 3분 등)은 시간 한도에서 빼고 센다.
+            let deadline = SUBMIT_DEADLINE + me.factor_allowance(&site);
+            if tokio::time::timeout(deadline, run).await.is_err() {
                 let outcome = me
                     .form_failed(
                         &site,
@@ -988,6 +1367,10 @@ impl SiteLogins {
         password: &str,
         save: bool,
     ) -> FormOutcome {
+        if let Some(outcome) = self.hold_for_recipe(token, site, username, password).await {
+            self.finish(token, &outcome);
+            return outcome;
+        }
         let outcome = self.attempt(token, site, username, password, save).await;
         self.finish(token, &outcome);
         self.repost_card(token, site, &outcome);
@@ -1003,6 +1386,7 @@ impl SiteLogins {
         save: bool,
     ) -> FormOutcome {
         let site = site.clone();
+        let started = factors::now();
         // 토큰을 확인한 뒤에야 가림 목록에 넣는다(이 경로에는 로그인이 없으므로, 아무 글이나 가림 목록에
         // 밀어 넣어 Lucia의 말을 망가뜨리지 못하게). 오류 문구에 섞여 나가지 않게 시도하기 전에 넣는다.
         if !password.is_empty() {
@@ -1027,7 +1411,13 @@ impl SiteLogins {
                 retry_token: self.release(token, false),
             };
         }
-        let result = self.browser.login(&site, username, password).await;
+        if let Some(busy) = self.approval_busy() {
+            return FormOutcome::Failed {
+                reason: busy,
+                retry_token: self.release(token, false),
+            };
+        }
+        let result = self.sign_in(&site, username, password).await;
         match result {
             Ok(LoginResult::LoggedIn) => {
                 let note = if save {
@@ -1039,9 +1429,10 @@ impl SiteLogins {
                         }
                     }
                 } else {
-                    let _ = self.forget(&site.id).await;
+                    let _ = self.forget_saved(&site).await;
                     "저장하지 않았습니다.".to_owned()
                 };
+                self.logged_in(&site);
                 self.activity("login_ok", &format!("{} 로그인(입력)", site.name), None);
                 self.episode(&format!(
                     "[로그인] {}에 로그인했다(사용자 입력). 로그인이 필요해 멈췄던 일을 이어서 할 수 있다.",
@@ -1077,6 +1468,25 @@ impl SiteLogins {
                     code_link: Some(self.handover_link()),
                 }
             }
+            // 다른 기기의 승인(결정 0080 C4): 사람이 넣은 로그인이라 기다린다. 저장을 골랐으면 저장해 둔다.
+            Ok(LoginResult::NeedsApproval { why, qr }) => {
+                let saved = save && self.save(&site, username, password).await.is_ok();
+                let note = match self.approval_step(&site, &why, qr, true).await {
+                    Ok(n) | Err(n) => n,
+                };
+                FormOutcome::Pending {
+                    site_name: site.name.clone(),
+                    note: format!(
+                        "{note}{}",
+                        if saved {
+                            " 넣은 로그인 정보는 저장했습니다."
+                        } else {
+                            ""
+                        }
+                    ),
+                    code_link: qr.then(|| self.handover_link()),
+                }
+            }
             Ok(LoginResult::NeedsCode { hint }) => {
                 // 비밀번호는 맞았다(코드 단계로 넘어갔다). 저장은 코드까지 끝난 뒤가 아니라 지금 한다.
                 let saved = if save {
@@ -1084,25 +1494,15 @@ impl SiteLogins {
                 } else {
                     false
                 };
-                let note = format!(
-                    "{}{}",
-                    self.request_code(&site, &hint),
-                    if saved {
-                        " 로그인 정보는 저장했습니다."
-                    } else {
-                        ""
-                    }
-                );
-                FormOutcome::Pending {
-                    site_name: site.name.clone(),
-                    note,
-                    code_link: self.code_link(),
-                }
+                // 계정의 2단계 수단(TOTP·메일)을 먼저 해 보고, 넘지 못하면 코드 카드(C2-나).
+                self.code_step_form(&site, &hint, save, saved, started)
+                    .await
             }
             Ok(LoginResult::AlreadyLoggedIn) => {
                 let note =
                     "이미 로그인돼 있었습니다. 넣은 비밀번호는 확인하지 못해 저장하지 않았습니다."
                         .to_owned();
+                self.mark(&site, SessionState::Ok, "", false);
                 self.activity("login_ok", &format!("{} 이미 로그인됨", site.name), None);
                 // 카드로 넣었으면 결과를 볼 화면이 없다(카드는 "로그인하고 있습니다"로 닫혔다). 알림으로 알린다.
                 let by_card = self
@@ -1122,10 +1522,324 @@ impl SiteLogins {
                 }
             }
             Ok(LoginResult::Rejected(reason)) => self.form_failed(&site, token, reason).await,
+            Ok(LoginResult::RecipeFailed { step, why }) => {
+                self.form_failed(&site, token, recipes::failed_note(step, &why))
+                    .await
+            }
+            Ok(LoginResult::Elsewhere { host }) => {
+                // 영역 밖의 호스트로 넘어갔다: 비밀번호는 넣지 않았다. 이 링크는 닫고, 사용자가 그 호스트를
+                // 영역에 넣으면(카드) 입력을 새로 청한다. 넣은 값은 어디에도 남기지 않는다.
+                let reason = self.realm_step(&site, &host, None, false);
+                self.notifier
+                    .notify(format!("🧭 {}: {reason}", site.name))
+                    .await;
+                let outcome = FormOutcome::Failed {
+                    reason,
+                    retry_token: None,
+                };
+                if let Some(p) = self.inputs.lock().expect("inputs lock").get_mut(token) {
+                    p.busy = false;
+                    p.done = true;
+                    p.last = Some(outcome.clone());
+                }
+                outcome
+            }
             Err(e) => {
                 let reason = crate::mask::global().mask(&e.to_string());
                 self.form_failed(&site, token, reason).await
             }
+        }
+    }
+
+    fn pending_realm(&self, site: &str, host: &str, now: DateTime<Utc>) -> bool {
+        self.store()
+            .recent_approvals(50)
+            .unwrap_or_default()
+            .iter()
+            .any(|a| {
+                a.kind == KIND_LOGIN_REALM
+                    && a.status == ApprovalStatus::Pending
+                    && a.expires_at > now
+                    && a.payload["site"].as_str() == Some(site)
+                    && a.payload["host"].as_str() == Some(host)
+            })
+    }
+
+    /// 로그인 흐름이 영역 밖의 호스트로 넘어갔다(결정 0080): 기록하고, 그 호스트를 영역에 넣을지 사용자에게
+    /// 묻는 카드를 올린다. 비밀번호는 넣지 않았다. 사람에게 보일 안내를 돌려준다.
+    fn realm_step(
+        &self,
+        site: &SiteProfile,
+        host: &str,
+        run_id: Option<&str>,
+        quiet: bool,
+    ) -> String {
+        self.ensure_account(site);
+        let now = Utc::now();
+        self.activity(
+            "login_realm",
+            &format!(
+                "{} 로그인이 영역 밖의 호스트 {host}(으)로 넘어가 멈춤(비밀번호는 넣지 않음)",
+                site.display()
+            ),
+            run_id,
+        );
+        self.episode(&format!(
+            "[로그인] {}의 로그인 페이지가 {host}(으)로 넘어가 멈췄다(비밀번호는 넣지 않았다). 사용자가 그 호스트를 이 계정의 로그인 영역에 넣어야 로그인할 수 있다(확인 카드, 또는 관리 페이지 \"로그인\").",
+            site.name
+        ));
+        let by_hand = format!(
+            "이 사이트는 {host}에서 로그인합니다. 그곳은 아직 이 계정의 로그인 영역이 아니라 비밀번호를 넣지 않았습니다. 관리 페이지 \"로그인\"에서 영역에 넣은 뒤 다시 로그인해 주세요."
+        );
+        // 밤의 로그인 점검(결정 0080 C3)은 사람을 깨우지 않는다: 영역 확인 카드도 올리지 않고 "사람 필요"로 남긴다
+        // (아침 묶음이 싣는다). 방해 금지 시간이 없어도 새벽에 카드가 올라가지 않게 `defer_quiet`에 기대지 않는다.
+        if super::session_check::quiet() {
+            self.mark(
+                site,
+                SessionState::NeedsHuman,
+                "로그인 영역 확인이 필요함(밤에는 묻지 않음)",
+                false,
+            );
+            return by_hand;
+        }
+        if self.pending_realm(&site.id, host, now) {
+            return format!(
+                "이 사이트는 {host}에서 로그인합니다. 그곳에 비밀번호를 넣어도 되는지 묻는 확인 카드가 이미 가 있습니다."
+            );
+        }
+        let Some(posts) = &self.approval_posts else {
+            return by_hand;
+        };
+        let id = Uuid::new_v4().simple().to_string();
+        // 저장소를 잡기 전에 읽는다(같은 문장 안에서 다시 잡으면 막힌다).
+        let via_warning = self.via_warning(&site.id);
+        let made = self.store().create_approval(
+            &NewApproval {
+                id: id.clone(),
+                kind: KIND_LOGIN_REALM.into(),
+                payload: json!({
+                    "site": site.id,
+                    "site_name": site.name,
+                    "origin": site.origin,
+                    "host": host,
+                    "host_domain": lucia_store::registrable_domain(host),
+                    "defer_quiet": quiet,
+                    "via_warning": via_warning,
+                }),
+                summary: format!("로그인 영역 → {}: {host}", site.display()),
+                run_id: run_id.map(str::to_owned),
+                expires_at: now + Duration::hours(REALM_CARD_HOURS),
+            },
+            now,
+        );
+        if made.is_err() || posts.send(id).is_err() {
+            return by_hand;
+        }
+        format!(
+            "이 사이트는 {host}에서 로그인합니다. 그곳에 비밀번호를 넣어도 되는지 묻는 확인 카드를 올렸습니다(비밀번호는 아직 넣지 않았습니다). 확인하면 이어서 로그인합니다."
+        )
+    }
+
+    /// 계정의 로그인 영역에 호스트를 넣는다(사용자가 확인한 것: 카드나 관리 화면). 새로 넣었으면 `true`,
+    /// 이미 영역이면(같은 등록 도메인 포함) `false`.
+    pub fn add_realm_host(&self, id: &str, host: &str, by: &str) -> Result<bool, String> {
+        let site = self.site(id).ok_or_else(|| format!("모르는 계정: {id}"))?;
+        let host = lucia_store::valid_host(host)?;
+        if site.in_realm(&host) {
+            return Ok(false);
+        }
+        self.ensure_account(&site);
+        let added = self
+            .store()
+            .add_site_account_host(&site.id, &host, Utc::now())
+            .map_err(|e| e.to_string())?;
+        if added {
+            self.activity(
+                "login_realm",
+                &format!("{}의 로그인 영역에 {host}을(를) 넣음({by})", site.display()),
+                None,
+            );
+            self.episode(&format!(
+                "[로그인] 사용자가 {}의 로그인 영역에 {host}을(를) 넣었다. 이제 그 호스트의 로그인 페이지에도 이 계정으로 로그인할 수 있다.",
+                site.name
+            ));
+        }
+        Ok(added)
+    }
+
+    /// 영역에서 호스트를 뺀다(관리 화면).
+    pub fn remove_realm_host(&self, id: &str, host: &str) -> Result<bool, String> {
+        let site = self.site(id).ok_or_else(|| format!("모르는 계정: {id}"))?;
+        let removed = self
+            .store()
+            .remove_site_account_host(&site.id, host, Utc::now())
+            .map_err(|e| e.to_string())?;
+        if removed {
+            self.activity(
+                "login_realm",
+                &format!(
+                    "{}의 로그인 영역에서 {host}을(를) 뺌(관리 화면)",
+                    site.display()
+                ),
+                None,
+            );
+        }
+        Ok(removed)
+    }
+
+    /// 계정의 이름표를 바꾼다(관리 화면).
+    pub fn set_label(&self, id: &str, label: &str) -> Result<(), String> {
+        let site = self.site(id).ok_or_else(|| format!("모르는 계정: {id}"))?;
+        self.ensure_account(&site);
+        self.store()
+            .set_site_account_label(&site.id, label, Utc::now())
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// 사용자가 "로그인돼 있다"고 확인했다(관리 화면). 넘겨받기 뒤에 표지로 가리지 못한 때의 답이다.
+    pub fn confirm_logged_in(&self, id: &str) -> Result<(), String> {
+        let site = self.site(id).ok_or_else(|| format!("모르는 계정: {id}"))?;
+        self.mark(&site, SessionState::Ok, "사용자가 확인함", true);
+        self.activity(
+            "login_ok",
+            &format!("{} 로그인됨(사용자가 확인)", site.name),
+            None,
+        );
+        self.episode(&format!(
+            "[로그인] 사용자가 {}에 로그인돼 있다고 확인했다. 멈췄던 일을 이어서 할 수 있다.",
+            site.name
+        ));
+        Ok(())
+    }
+
+    /// 영역 확인 카드의 승인(결정 0080): 호스트를 영역에 넣고, 저장된 로그인이 있으면 바로 다시 로그인한다
+    /// (없으면 입력을 새로 청한다). 카드에 보일 문구.
+    pub async fn confirm_realm(&self, id: &str, host: &str) -> Result<String, String> {
+        self.add_realm_host(id, host, "확인 카드")?;
+        let site = self.site(id).ok_or_else(|| format!("모르는 계정: {id}"))?;
+        // 다른 계정으로 로그인하는 계정(결정 0080 C4): 레시피가 아직 없으면(녹화 중) 아이디·비밀번호를 청하지 않는다.
+        if self.via_of(id).is_some() && !self.has_saved(id) {
+            return Ok(format!(
+                "{host}을(를) 로그인 영역에 넣었습니다. 녹화 중이면 Lucia가 같은 단계를 다시 짚습니다."
+            ));
+        }
+        if self.has_saved(id) {
+            return Ok(match self.login_saved(id).await {
+                Ok(SavedLogin::LoggedIn(_)) => {
+                    format!("{host}을(를) 로그인 영역에 넣고 로그인했습니다.")
+                }
+                Ok(SavedLogin::NeedsCode(note)) => {
+                    format!("{host}을(를) 로그인 영역에 넣었습니다. {note}")
+                }
+                Ok(SavedLogin::Waiting(note)) => {
+                    format!("{host}을(를) 로그인 영역에 넣었습니다. {note}")
+                }
+                Err(e) => format!(
+                    "{host}을(를) 로그인 영역에 넣었습니다. 이어서 로그인하지는 못했습니다: {e}"
+                ),
+            });
+        }
+        Ok(
+            match self
+                .ask_input(
+                    &site,
+                    "로그인 영역을 확인했습니다. 아이디와 비밀번호를 다시 넣어 주세요.",
+                    None,
+                )
+                .await
+            {
+                Ok(_) => format!(
+                    "{host}을(를) 로그인 영역에 넣었습니다. 로그인 정보를 다시 넣어 주세요(입력 요청을 새로 보냈습니다)."
+                ),
+                Err(e) => format!(
+                    "{host}을(를) 로그인 영역에 넣었습니다. 입력 요청은 보내지 못했습니다({e}). Lucia에게 로그인을 다시 요청해 주세요."
+                ),
+            },
+        )
+    }
+
+    /// 넘겨받기가 끝났다(결정 0080): 사람 확인 단계에서 멈춰 있던 계정이 로그인됐는지 가린다. 브라우저가
+    /// 넘겨받기 탭을 닫기 전에 부른다. 표지가 있으면 그 쿠키를, 없으면 멈춘 뒤 새로 생긴 세션 쿠키를 본다.
+    /// 가리지 못하면 사용자에게 묻는다(관리 화면 "로그인"의 [로그인됨으로 표시]).
+    // 넘겨받기의 끝은 이제 `handover_finished`(결정 0080 C4)가 맡는다. 이 판정은 기다리는 로그인(C4-가)이 쓴다.
+    #[allow(dead_code)]
+    pub async fn handover_ended(&self) {
+        let waiting = self.awaiting.lock().expect("awaiting lock").take();
+        let Some(waiting) =
+            waiting.filter(|w| Utc::now() - w.since < Duration::hours(AWAITING_HOURS))
+        else {
+            return;
+        };
+        let Some(site) = self.site(&waiting.account) else {
+            return;
+        };
+        let names = self
+            .browser
+            .cookie_names(&site.login.url)
+            .await
+            .unwrap_or_default();
+        let ok = match &site.login.marker_cookie {
+            Some(marker) => names.contains(marker),
+            None => {
+                let fresh: Vec<String> = names
+                    .into_iter()
+                    .filter(|n| !waiting.names.contains(n))
+                    .collect();
+                match marker_candidate(&fresh) {
+                    Some(name) => {
+                        let _ =
+                            self.store()
+                                .set_site_account_marker(&site.id, Some(&name), Utc::now());
+                        true
+                    }
+                    None => false,
+                }
+            }
+        };
+        if ok {
+            self.mark(&site, SessionState::Ok, "화면 넘겨받기로 마침", true);
+            self.activity(
+                "login_ok",
+                &format!("{} 로그인(사람이 화면을 넘겨받아 마침)", site.name),
+                None,
+            );
+            self.episode(&format!(
+                "[로그인] 사용자가 화면을 넘겨받아 {} 로그인을 마쳤다. 멈췄던 일을 이어서 할 수 있다.",
+                site.name
+            ));
+            self.notifier
+                .notify(format!(
+                    "✅ {}에 로그인된 것을 확인했습니다. 하던 일을 다시 말씀해 주세요.",
+                    site.name
+                ))
+                .await;
+        } else {
+            self.mark(
+                &site,
+                SessionState::NeedsHuman,
+                "넘겨받기가 끝났지만 로그인된 것을 확인하지 못함",
+                false,
+            );
+            self.activity(
+                "login_challenge",
+                &format!(
+                    "{} 로그인: 넘겨받기가 끝났지만 로그인됐는지 확인하지 못함",
+                    site.name
+                ),
+                None,
+            );
+            self.episode(&format!(
+                "[로그인] 화면 넘겨받기가 끝났지만 {}에 로그인됐는지 확인하지 못했다. 사용자가 로그인했다고 하면 그대로 이어 하고, 아니면 다시 로그인을 요청한다.",
+                site.name
+            ));
+            self.notifier
+                .notify(format!(
+                    "🧩 {}: 넘겨받기가 끝났지만 로그인됐는지 확인하지 못했습니다. 로그인하셨다면 관리 페이지 \"로그인\"에서 [로그인됨으로 표시]를 눌러 주세요: {}/logins",
+                    site.name,
+                    self.cfg.form_base.trim_end_matches('/')
+                ))
+                .await;
         }
     }
 
@@ -1178,6 +1892,18 @@ impl SiteLogins {
     /// 사람 확인 단계(캡차·추가 보안 확인 등)가 나왔다: 기록하고 Discord로 알린다. 브라우저는 그 화면에 그대로 있다.
     /// 사람에게 보일 안내를 돌려준다.
     async fn human_step(&self, site: &SiteProfile, why: &str) -> String {
+        // 넘겨받기가 끝날 때 이 계정이 로그인됐는지 가린다([`Self::handover_ended`]).
+        self.mark(site, SessionState::NeedsHuman, why, false);
+        let names = self
+            .browser
+            .cookie_names(&site.login.url)
+            .await
+            .unwrap_or_default();
+        *self.awaiting.lock().expect("awaiting lock") = Some(Awaiting {
+            account: site.id.clone(),
+            names,
+            since: Utc::now(),
+        });
         self.activity(
             "login_challenge",
             &format!("{} 로그인: 사람 확인이 필요함({why})", site.name),
@@ -1198,6 +1924,10 @@ impl SiteLogins {
             site.name,
             self.handover_link()
         );
+        // 밤의 로그인 점검(결정 0080 C3)은 사람을 깨우지 않는다: 상태와 기록만 남긴다.
+        if super::session_check::quiet() {
+            return note;
+        }
         self.notifier
             .notify(crate::mask::global().mask(&format!("🧩 {note}")))
             .await;
@@ -1224,43 +1954,68 @@ impl SiteLogins {
 
     async fn save(&self, site: &SiteProfile, username: &str, password: &str) -> anyhow::Result<()> {
         // JSON으로 감싸 저장한다(저장소가 앞뒤 공백을 다듬으므로 비밀번호를 그대로 지키려고).
+        self.ensure_account(site);
         self.secrets
             .write(
-                &site.credential_name(),
+                &self.credential(site),
                 &json!({ "password": password }).to_string(),
             )
             .await?;
         self.store()
-            .set_setting(&username_key(site), username, Utc::now())?;
+            .set_site_account_username(&site.id, Some(username), Utc::now())?;
         Ok(())
     }
 
-    /// 저장된 로그인을 지운다(관리 페이지, 또는 저장하지 않기로 했을 때).
+    /// 저장된 로그인을 지운다(관리 페이지). 일반 사이트는 계정째 지운다(영역·이름표·표지도). 내장 사이트는
+    /// 목록에 늘 있으므로 저장한 것과 표지·상태만 지운다. 브라우저의 로그인 상태(쿠키)는 그대로다.
     pub async fn forget(&self, site_id: &str) -> anyhow::Result<()> {
         let site = self
             .site(site_id)
             .ok_or_else(|| anyhow::anyhow!("모르는 사이트: {site_id}"))?;
-        if self.secrets.exists(&site.credential_name()) {
-            self.secrets.remove(&site.credential_name()).await?;
+        // TOTP 비밀과 수단도 함께 잊는다(C2-나).
+        self.forget_factors(&site).await?;
+        // 기다리는 승인을 그치고, 이 계정으로 로그인하던 계정의 수단을 비운다(결정 0080 C4).
+        self.approval_cancel(&site.id);
+        self.via_release(&site.id, &site.name);
+        // 갈무리한 쿠키도 지운다(결정 0080 C3). 자격 증명 이름은 계정을 지우기 전에 읽는다.
+        if let Some(stash) = self.stash.get() {
+            stash
+                .drop_stash(&site.id, &self.credential(&site), true)
+                .await?;
         }
-        self.store().delete_setting(&username_key(&site))?;
-        if !site.is_builtin() {
-            self.store().delete_setting(&login_url_key(&site.id))?;
+        self.forget_saved(&site).await?;
+        let store = self.store();
+        let now = Utc::now();
+        // 레시피도 지운다(일반 계정은 계정과 함께 지워진다. 내장은 다음 로그인 때 다시 생긴다).
+        store.delete_login_recipe(&site.id)?;
+        if site.is_builtin() {
+            store.set_site_account_marker(&site.id, None, now)?;
+            store.set_site_account_state(&site.id, SessionState::Unknown, "", false, now)?;
+        } else {
+            store.delete_site_account(&site.id)?;
         }
         Ok(())
     }
 
-    /// 이 사이트에 저장된 로그인(아이디와 비밀번호)이 있는가.
+    /// 저장한 아이디·비밀번호만 지운다(로그인할 때 저장하지 않기로 했다). 계정은 남는다.
+    async fn forget_saved(&self, site: &SiteProfile) -> anyhow::Result<()> {
+        let credential = self.credential(site);
+        if self.secrets.exists(&credential) {
+            self.secrets.remove(&credential).await?;
+        }
+        let store = self.store();
+        store.set_site_account_username(&site.id, None, Utc::now())?;
+        // 옛 저장 방식의 줄도 지운다(이전 바이너리로 되돌렸을 때 잊은 로그인이 되살아나지 않게).
+        store.delete_setting(&legacy_username_key(&site.id))?;
+        store.delete_setting(&legacy_login_url_key(&site.id))?;
+        Ok(())
+    }
+
+    /// 이 계정에 저장된 로그인(아이디와 비밀번호)이 있는가.
     pub fn has_saved(&self, site_id: &str) -> bool {
-        let Some(site) = self.site(site_id) else {
-            return false;
-        };
-        self.store()
-            .setting(&username_key(&site))
-            .ok()
-            .flatten()
-            .is_some()
-            && self.secrets.exists(&site.credential_name())
+        self.account(site_id)
+            .is_some_and(|a| a.username.is_some() && self.secrets.exists(&a.credential))
+            || self.via_ready(site_id)
     }
 
     /// 승인된 재로그인: 저장된 로그인으로 한 번 시도한다. 사이트가 받지 않으면 입력 링크를 새로 보낸다.
@@ -1279,21 +2034,25 @@ impl SiteLogins {
         site_id: &str,
         delegated: Option<&str>,
     ) -> Result<SavedLogin, String> {
+        let started = factors::now();
         if self.handed_over() {
             return Err(HANDOVER_BUSY.into());
+        }
+        if let Some(busy) = self.approval_busy() {
+            return Ok(SavedLogin::Waiting(busy));
         }
         let site = self
             .site(site_id)
             .ok_or_else(|| format!("모르는 사이트: {site_id}"))?;
-        let username = self
-            .store()
-            .setting(&username_key(&site))
-            .ok()
-            .flatten()
-            .ok_or("저장된 아이디가 없다")?;
+        // 다른 계정으로 로그인하는 계정(결정 0080 C4): 그 회사 계정의 세션으로, 비밀 없이.
+        if let Some(via) = self.via_of(&site.id) {
+            return self.login_via(&site, &via, delegated).await;
+        }
+        let account = self.account(&site.id).ok_or("저장된 아이디가 없다")?;
+        let username = account.username.clone().ok_or("저장된 아이디가 없다")?;
         let raw = self
             .secrets
-            .read(&site.credential_name())
+            .read(&account.credential)
             .await
             .map_err(|e| crate::mask::global().mask(&e.to_string()))?
             .ok_or("저장된 비밀번호가 없다")?;
@@ -1302,12 +2061,13 @@ impl SiteLogins {
             .and_then(|v| v["password"].as_str().map(str::to_owned))
             .ok_or("저장된 비밀번호를 읽을 수 없다")?;
         crate::mask::global().register(&password);
-        match self.browser.login(&site, &username, &password).await {
+        match self.sign_in(&site, &username, &password).await {
             Ok(LoginResult::LoggedIn) => {
                 let how = match delegated {
                     Some(by) => format!("저장된 로그인, 사람에게 묻지 않고: {by}"),
                     None => "저장된 로그인, 사용자 승인".to_owned(),
                 };
+                self.logged_in(&site);
                 self.activity(
                     if delegated.is_some() {
                         "login_delegated"
@@ -1326,13 +2086,32 @@ impl SiteLogins {
                 ))
             }
             Ok(LoginResult::AlreadyLoggedIn) => {
+                self.mark(&site, SessionState::Ok, "", false);
                 Ok(SavedLogin::LoggedIn("이미 로그인돼 있었습니다.".into()))
             }
             Ok(LoginResult::NeedsHuman { why }) => Err(self.human_step(&site, &why).await),
+            // 다른 기기의 승인(결정 0080 C4): 사람이 있으면 따로 기다리고, 없거나 밤이면 "사람 필요"로 남긴다.
+            Ok(LoginResult::NeedsApproval { why, qr }) => {
+                let human =
+                    delegated.is_none() || crate::delegation::caller().is_some_and(|c| c.human);
+                self.approval_step(&site, &why, qr, human)
+                    .await
+                    .map(SavedLogin::Waiting)
+            }
+            Ok(LoginResult::Elsewhere { host }) => {
+                Err(self.realm_step(&site, &host, None, delegated.is_some()))
+            }
             Ok(LoginResult::NeedsCode { hint }) => {
-                Ok(SavedLogin::NeedsCode(self.request_code(&site, &hint)))
+                // 계정의 2단계 수단(TOTP·메일)을 먼저 해 본다(C2-나). 사람 없는 재로그인은 카드를 올리지 않는다.
+                self.code_step_saved(&site, &hint, delegated, started).await
             }
             Ok(LoginResult::Rejected(reason)) => {
+                self.mark(
+                    &site,
+                    SessionState::Expired,
+                    "저장된 로그인을 사이트가 받지 않음",
+                    false,
+                );
                 self.activity(
                     "login_failed",
                     &format!("{} 저장된 로그인 거절: {reason}", site.name),
@@ -1347,6 +2126,7 @@ impl SiteLogins {
                     .await;
                 Err(format!("사이트가 받지 않았습니다: {reason}"))
             }
+            Ok(LoginResult::RecipeFailed { step, why }) => Err(recipes::failed_note(step, &why)),
             Err(e) => Err(crate::mask::global().mask(&e.to_string())),
         }
     }
@@ -1386,6 +2166,44 @@ impl SiteLoginExec for SiteLogins {
     fn cancel_input(&self, token: &str) {
         SiteLogins::cancel_input(self, token);
     }
+
+    fn confirm_realm<'a>(
+        &'a self,
+        account: &'a str,
+        host: &'a str,
+    ) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(SiteLogins::confirm_realm(self, account, host))
+    }
+
+    fn confirm_recipe<'a>(
+        &'a self,
+        payload: &'a serde_json::Value,
+    ) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(SiteLogins::confirm_recipe(self, payload))
+    }
+
+    fn recipe_closed(&self, account: &str) {
+        SiteLogins::recipe_closed(self, account);
+    }
+
+    fn confirm_consent<'a>(
+        &'a self,
+        payload: &'a serde_json::Value,
+    ) -> BoxFut<'a, Result<String, String>> {
+        Box::pin(SiteLogins::confirm_consent(self, payload))
+    }
+
+    fn consent_closed(&self, payload: &serde_json::Value) {
+        SiteLogins::consent_closed(self, payload);
+    }
+
+    fn confirm_handover_login(&self, payload: &serde_json::Value) -> Result<String, String> {
+        SiteLogins::confirm_handover_login(self, payload)
+    }
+
+    fn handover_login_denied(&self, account: &str) {
+        SiteLogins::handover_login_denied(self, account);
+    }
 }
 
 #[cfg(test)]
@@ -1393,6 +2211,9 @@ mod tests {
     use super::super::fake::{FakeBrowser, FakeNotifier, FakeSecrets};
     use super::*;
     use crate::browser::BrowserError;
+
+    /// 2단계 수단(C2-나)의 시험.
+    mod factor_tests;
 
     struct Setup {
         logins: Arc<SiteLogins>,
@@ -1404,10 +2225,15 @@ mod tests {
     }
 
     fn setup() -> Setup {
+        setup_on(
+            Arc::new(Mutex::new(Store::open_in_memory().unwrap())),
+            Arc::new(FakeSecrets::default()),
+        )
+    }
+
+    fn setup_on(store: Arc<Mutex<Store>>, secrets: Arc<FakeSecrets>) -> Setup {
         let browser = Arc::new(FakeBrowser::default());
-        let secrets = Arc::new(FakeSecrets::default());
         let notes = Arc::new(FakeNotifier::default());
-        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
         let (tx, rx) = mpsc::unbounded_channel();
         let logins = SiteLogins::new(
             browser.clone(),
@@ -1488,15 +2314,27 @@ mod tests {
             "pa ss-word ",
             "저장소가 다듬어도 비밀번호는 지켜진다"
         );
+        let status = s.logins.status().remove(0);
         assert_eq!(
-            s.logins.status()[0],
-            SiteStatus {
-                id: "quasarzone".into(),
-                name: "퀘이사존".into(),
-                origin: "https://quasarzone.com".into(),
-                saved: true,
-                username: Some("me".into()),
-            }
+            (
+                status.id.as_str(),
+                status.name.as_str(),
+                status.origin.as_str(),
+                status.saved,
+                status.username.as_deref(),
+            ),
+            (
+                "quasarzone",
+                "퀘이사존",
+                "https://quasarzone.com",
+                true,
+                Some("me"),
+            )
+        );
+        assert_eq!(
+            (status.state, status.last_login_at.is_some(), status.builtin),
+            (SessionState::Ok, true, true),
+            "로그인되면 계정의 상태에 적힌다"
         );
         assert!(
             s.notes.0.lock().unwrap()[1].contains("로그인했습니다"),
@@ -2708,4 +3546,413 @@ mod tests {
         };
         assert!(!note.contains("앱의"), "{note}");
     }
+
+    const SSO: &str = "sso.school.ac.kr";
+
+    /// 통합 로그인 계정 하나: 로그인은 `sso.school.ac.kr`에서 한다. 저장된 로그인도 둔다.
+    fn sso_setup() -> Setup {
+        let s = setup();
+        let url = Url::parse("https://sso.school.ac.kr/auth/login").unwrap();
+        let site = s.logins.profile_for(&url).unwrap();
+        s.logins.remember_login_url(&site);
+        let credential = site.credential_name();
+        s.store
+            .lock()
+            .unwrap()
+            .set_site_account_username(SSO, Some("stu"), Utc::now())
+            .unwrap();
+        s.secrets
+            .0
+            .lock()
+            .unwrap()
+            .insert(credential, r#"{"password":"sso-pw-1"}"#.into());
+        s
+    }
+
+    /// 결정 0080: 옛 저장 방식(설정 표)의 로그인은 계정으로 한 번 옮긴다. 자격 증명 파일은 그대로 쓴다.
+    #[tokio::test]
+    async fn legacy_saved_logins_become_accounts_once() {
+        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let secrets = Arc::new(FakeSecrets::default());
+        let generic =
+            SiteProfile::generic(&Url::parse("https://sso.school.ac.kr/auth/login").unwrap())
+                .unwrap();
+        {
+            let st = store.lock().unwrap();
+            let now = Utc::now();
+            for (k, v) in [
+                ("browser.site.quasarzone.username", "me"),
+                ("browser.site.sso.school.ac.kr.username", "stu"),
+                (
+                    "browser.site.sso.school.ac.kr.login_url",
+                    "https://sso.school.ac.kr/auth/login",
+                ),
+                (
+                    "browser.site.only-url.example.com.login_url",
+                    "https://only-url.example.com/x",
+                ),
+            ] {
+                st.set_setting(k, v, now).unwrap();
+            }
+            let mut sec = secrets.0.lock().unwrap();
+            sec.insert("site-quasarzone".into(), r#"{"password":"a"}"#.into());
+            sec.insert(generic.credential_name(), r#"{"password":"b"}"#.into());
+        }
+        let s = setup_on(store.clone(), secrets.clone());
+        assert!(s.logins.has_saved("quasarzone") && s.logins.has_saved(SSO));
+        assert!(!s.logins.has_saved("only-url.example.com"));
+        let status = s.logins.status();
+        assert_eq!(
+            status.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["quasarzone", "only-url.example.com", SSO]
+        );
+        let sso = status.iter().find(|x| x.id == SSO).unwrap();
+        assert_eq!(sso.username.as_deref(), Some("stu"));
+        assert_eq!(sso.login_host, SSO);
+        assert_eq!(sso.realm_domain.as_deref(), Some("school.ac.kr"));
+        assert!(sso.realm.is_empty() && sso.state == SessionState::Unknown);
+        assert_eq!(
+            s.logins.site(SSO).unwrap().login.url,
+            "https://sso.school.ac.kr/auth/login",
+            "로그인 페이지 주소도 옮긴다"
+        );
+        // 저장된 로그인으로 그대로 로그인된다(자격 증명 이름이 같다).
+        assert!(s.logins.login_saved(SSO).await.is_ok());
+        assert_eq!(s.browser.passwords.lock().unwrap().as_slice(), ["b"]);
+        // 옛 줄은 남겨 둔다(이전 바이너리로 되돌릴 때). 잊으면 그 줄도 지운다.
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .setting("browser.site.sso.school.ac.kr.username")
+                .unwrap()
+                .is_some()
+        );
+        s.logins.forget(SSO).await.unwrap();
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .settings_with_prefix("browser.site.sso.school.ac.kr")
+                .unwrap()
+                .is_empty()
+        );
+        // 다시 떠도 다시 옮기지 않는다(잊은 것이 되살아나지 않는다).
+        store
+            .lock()
+            .unwrap()
+            .set_setting("browser.site.late.example.com.username", "x", Utc::now())
+            .unwrap();
+        let again = setup_on(store, secrets);
+        let ids: Vec<String> = again.logins.status().into_iter().map(|x| x.id).collect();
+        assert_eq!(ids, ["quasarzone", "only-url.example.com"]);
+    }
+
+    /// 결정 0080: 내용 호스트로 계정을 찾는다(통합 로그인). 같은 등록 도메인이면 적지 않아도, 다른 등록
+    /// 도메인이면 사용자가 확인한 호스트만.
+    #[tokio::test]
+    async fn content_hosts_find_the_account_that_logs_in_elsewhere() {
+        let s = sso_setup();
+        let find = |h: &str| s.logins.account_for_host(h);
+        assert_eq!(find("lms.school.ac.kr").as_deref(), Some(SSO));
+        assert_eq!(find("LMS.School.ac.kr.").as_deref(), Some(SSO));
+        assert_eq!(find(SSO).as_deref(), Some(SSO));
+        assert_eq!(
+            find("lms.other.ac.kr"),
+            None,
+            "같은 공용 접미사의 다른 학교"
+        );
+        assert_eq!(find("lms.school-cdn.com"), None);
+        assert_eq!(find("img2.quasarzone.com").as_deref(), Some("quasarzone"));
+
+        // 다른 등록 도메인은 사용자가 영역에 넣어야 한다. 공용 접미사·같은 도메인은 넣을 것이 없다.
+        assert_eq!(
+            s.logins.add_realm_host(SSO, "lms.school-cdn.com", "시험"),
+            Ok(true)
+        );
+        assert_eq!(
+            s.logins.add_realm_host(SSO, "lms.school-cdn.com", "시험"),
+            Ok(false)
+        );
+        assert_eq!(
+            s.logins.add_realm_host(SSO, "lms.school.ac.kr", "시험"),
+            Ok(false)
+        );
+        assert!(s.logins.add_realm_host(SSO, "ac.kr", "시험").is_err());
+        assert_eq!(find("lms.school-cdn.com").as_deref(), Some(SSO));
+        let site = s.logins.site(SSO).unwrap();
+        assert!(site.allows(&Url::parse("https://lms.school-cdn.com/sso/return").unwrap()));
+        assert!(!site.allows(&Url::parse("https://x.school-cdn.com/").unwrap()));
+        // 그 호스트의 주소로 로그인을 청하면 이 계정의 로그인 페이지로 간다.
+        let via = s
+            .logins
+            .profile_for(&Url::parse("https://lms.school-cdn.com/login").unwrap())
+            .unwrap();
+        assert_eq!(
+            (via.id.as_str(), via.login.url.as_str()),
+            (SSO, "https://sso.school.ac.kr/auth/login")
+        );
+
+        // 같은 도메인에 로그인 호스트가 둘이면 어느 계정인지 정할 수 없다(정확히 맞는 것만 찾는다).
+        let other = s
+            .logins
+            .profile_for(&Url::parse("https://portal.school.ac.kr/login").unwrap())
+            .unwrap();
+        s.logins.remember_login_url(&other);
+        assert_eq!(find("lms.school.ac.kr"), None);
+        assert_eq!(
+            find("portal.school.ac.kr").as_deref(),
+            Some("portal.school.ac.kr")
+        );
+        assert_eq!(find("lms.school-cdn.com").as_deref(), Some(SSO));
+
+        assert_eq!(
+            s.logins.remove_realm_host(SSO, "lms.school-cdn.com"),
+            Ok(true)
+        );
+        assert_eq!(find("lms.school-cdn.com"), None);
+
+        // 이름표를 붙이면 그 이름으로 부른다.
+        s.logins.set_label(SSO, "학교").unwrap();
+        assert_eq!(
+            s.logins.site(SSO).unwrap().display(),
+            "학교 (https://sso.school.ac.kr)"
+        );
+    }
+
+    /// 결정 0080: 로그인이 영역 밖의 호스트로 넘어가면 비밀번호를 넣지 않고 멈추고, 그 호스트를 그대로 보인
+    /// 카드로 묻는다. 승인하면 영역에 들고, 저장된 로그인이 있으면 이어서 로그인한다.
+    #[tokio::test]
+    async fn logins_that_leave_the_realm_stop_and_ask() {
+        let mut s = sso_setup();
+        let elsewhere = || {
+            Ok(LoginResult::Elsewhere {
+                host: "auth.idp-example.net".into(),
+            })
+        };
+        s.browser.logins.lock().unwrap().push_back(elsewhere());
+        let err = s.logins.login_delegated(SSO, "시험").await.unwrap_err();
+        assert!(
+            err.contains("auth.idp-example.net") && err.contains("확인 카드"),
+            "{err}"
+        );
+        let id = s.posts.try_recv().unwrap();
+        let card = s.store.lock().unwrap().approval(&id).unwrap().unwrap();
+        assert_eq!(card.kind, KIND_LOGIN_REALM);
+        assert_eq!(card.payload["site"], SSO);
+        assert_eq!(card.payload["host"], "auth.idp-example.net");
+        assert_eq!(card.payload["host_domain"], "idp-example.net");
+        assert_eq!(
+            card.payload["defer_quiet"], true,
+            "사람 없는 재로그인이 올린 카드"
+        );
+        assert!(card.expires_at > Utc::now() + Duration::hours(11));
+        assert_absent_from_store(&s, "sso-pw-1", true);
+        // 같은 호스트로 다시 넘어가도 카드를 또 올리지 않는다.
+        s.browser.logins.lock().unwrap().push_back(elsewhere());
+        let err = s.logins.login_saved(SSO).await.unwrap_err();
+        assert!(err.contains("이미 가 있습니다"), "{err}");
+        assert!(s.posts.try_recv().is_err());
+        assert!(!s.logins.site(SSO).unwrap().in_realm("auth.idp-example.net"));
+
+        // 승인: 영역에 넣고 저장된 로그인으로 이어서 로그인한다.
+        let said = s
+            .logins
+            .confirm_realm(SSO, "auth.idp-example.net")
+            .await
+            .unwrap();
+        assert!(said.contains("로그인했습니다"), "{said}");
+        let site = s.logins.site(SSO).unwrap();
+        assert!(site.in_realm("auth.idp-example.net"));
+        assert_eq!(
+            s.logins
+                .status()
+                .iter()
+                .find(|x| x.id == SSO)
+                .unwrap()
+                .state,
+            SessionState::Ok
+        );
+        let kinds: Vec<String> = s
+            .store
+            .lock()
+            .unwrap()
+            .recent_activity(20)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.kind)
+            .collect();
+        assert!(kinds.iter().any(|k| k == "login_realm"), "{kinds:?}");
+    }
+
+    /// 입력 링크로 넣은 로그인이 영역 밖으로 넘어가면: 그 링크는 닫고, 넣은 값은 어디에도 남기지 않으며,
+    /// 승인 뒤에 입력을 새로 청한다.
+    #[tokio::test]
+    async fn typed_logins_that_leave_the_realm_keep_nothing() {
+        let mut s = setup();
+        let site = s
+            .logins
+            .profile_for(&Url::parse("https://www.shop-example.com/member/login").unwrap())
+            .unwrap();
+        s.logins.remember_login_url(&site);
+        s.logins.request(&site.id, "처음", None).await.unwrap();
+        let token = token_from(&s.notes.0.lock().unwrap()[0]);
+        s.browser
+            .logins
+            .lock()
+            .unwrap()
+            .push_back(Ok(LoginResult::Elsewhere {
+                host: "login.pay-example.co.kr".into(),
+            }));
+        let out = s.logins.form_submit(&token, "me", "typed-pw-9", true).await;
+        let FormOutcome::Failed {
+            reason,
+            retry_token,
+        } = out
+        else {
+            panic!("영역 밖이면 실패로 닫는다");
+        };
+        assert!(reason.contains("login.pay-example.co.kr"), "{reason}");
+        assert_eq!(retry_token, None, "이 링크는 닫는다");
+        assert!(!s.logins.has_saved(&site.id), "넣은 값을 저장하지 않는다");
+        assert!(s.secrets.0.lock().unwrap().is_empty());
+        assert_absent_from_store(&s, "typed-pw-9", true);
+        let id = s.posts.try_recv().unwrap();
+        assert_eq!(
+            s.store
+                .lock()
+                .unwrap()
+                .approval(&id)
+                .unwrap()
+                .unwrap()
+                .payload["defer_quiet"],
+            false
+        );
+        let before = s.notes.0.lock().unwrap().len();
+        let said = s
+            .logins
+            .confirm_realm(&site.id, "login.pay-example.co.kr")
+            .await
+            .unwrap();
+        assert!(said.contains("다시 넣어"), "{said}");
+        let notes = s.notes.0.lock().unwrap();
+        assert!(notes.len() > before && notes.last().unwrap().contains("/site-login/"));
+    }
+
+    /// 결정 0080: 넘겨받기가 끝나면 사람 확인 단계에서 멈춰 있던 계정이 로그인됐는지 가린다.
+    #[tokio::test]
+    async fn handover_end_judges_the_waiting_login() {
+        let s = sso_setup();
+        let state = |s: &Setup| {
+            let x = s.logins.status().into_iter().find(|x| x.id == SSO).unwrap();
+            (x.state, x.marked)
+        };
+        let human = || {
+            Ok(LoginResult::NeedsHuman {
+                why: "추가 보안 확인".into(),
+            })
+        };
+        // 1. 멈춘 뒤 새 세션 쿠키가 생겼다: 로그인된 것으로 보고 그 쿠키를 표지로 잡는다.
+        {
+            let mut names = s.browser.names.lock().unwrap();
+            names.push_back(vec!["JSESSIONID".into(), "_ga".into()]);
+            names.push_back(vec!["JSESSIONID".into(), "_ga".into(), "SSO_AUTH".into()]);
+        }
+        s.browser.logins.lock().unwrap().push_back(human());
+        assert!(s.logins.login_saved(SSO).await.is_err());
+        assert_eq!(state(&s), (SessionState::NeedsHuman, false));
+        s.logins.handover_ended().await;
+        assert_eq!(state(&s), (SessionState::Ok, true));
+        assert!(
+            s.notes
+                .0
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .contains("로그인된 것을 확인")
+        );
+        assert_eq!(
+            s.logins.site(SSO).unwrap().login.marker_cookie.as_deref(),
+            Some("SSO_AUTH")
+        );
+        // 기다리던 것이 없으면 아무것도 하지 않는다.
+        let notes = s.notes.0.lock().unwrap().len();
+        s.logins.handover_ended().await;
+        assert_eq!(s.notes.0.lock().unwrap().len(), notes);
+
+        // 2. 표지가 있는 계정: 넘겨받기가 끝났는데 그 쿠키가 없으면 로그인됐다고 하지 않고 묻는다.
+        *s.browser.names.lock().unwrap() = vec![vec!["JSESSIONID".into()]].into();
+        s.browser.logins.lock().unwrap().push_back(human());
+        assert!(s.logins.login_saved(SSO).await.is_err());
+        s.logins.handover_ended().await;
+        assert_eq!(state(&s).0, SessionState::NeedsHuman);
+        let last = s.notes.0.lock().unwrap().last().cloned().unwrap();
+        assert!(
+            last.contains("확인하지 못했습니다") && last.contains("/logins"),
+            "{last}"
+        );
+        // 사용자의 답.
+        s.logins.confirm_logged_in(SSO).unwrap();
+        assert_eq!(state(&s).0, SessionState::Ok);
+    }
+
+    /// 결정 0080: 처음 로그인에 성공했을 때 새로 생긴 쿠키에서 "로그인됨" 표지를 잡는다. 저장된 로그인이
+    /// 거절되면 풀림으로 적는다.
+    #[tokio::test]
+    async fn first_login_catches_a_marker_and_rejection_marks_expired() {
+        assert_eq!(
+            marker_candidate(&["_ga".into(), "csrf_token".into(), "theme".into()]),
+            None
+        );
+        assert_eq!(
+            marker_candidate(&["_ga".into(), "auth_token".into(), "PHPSESSID".into()]).as_deref(),
+            Some("PHPSESSID"),
+            "세션 이름이 먼저"
+        );
+        assert_eq!(
+            marker_candidate(&["XSRF-TOKEN".into(), "member_no".into()]).as_deref(),
+            Some("member_no")
+        );
+        let s = sso_setup();
+        *s.browser.marks.lock().unwrap() = vec!["_ga".into(), "LOGIN_SESSION".into()];
+        assert!(s.logins.login_saved(SSO).await.is_ok());
+        let site = s.logins.site(SSO).unwrap();
+        assert_eq!(site.login.marker_cookie.as_deref(), Some("LOGIN_SESSION"));
+        // 표지는 한 번 잡으면 바꾸지 않는다.
+        *s.browser.marks.lock().unwrap() = vec!["other_session".into()];
+        assert!(s.logins.login_saved(SSO).await.is_ok());
+        assert_eq!(
+            s.logins.site(SSO).unwrap().login.marker_cookie.as_deref(),
+            Some("LOGIN_SESSION")
+        );
+        s.browser
+            .logins
+            .lock()
+            .unwrap()
+            .push_back(Ok(LoginResult::Rejected("비밀번호가 다릅니다".into())));
+        assert!(s.logins.login_saved(SSO).await.is_err());
+        let x = s.logins.status().into_iter().find(|x| x.id == SSO).unwrap();
+        assert_eq!(x.state, SessionState::Expired);
+        assert!(x.last_login_at.is_some());
+        // 빌려 쓰던 세션이 통하지 않으면 로그인됨이던 계정만 풀림이 된다.
+        s.logins.confirm_logged_in(SSO).unwrap();
+        s.logins.session_lost(SSO);
+        assert_eq!(
+            s.logins
+                .status()
+                .into_iter()
+                .find(|x| x.id == SSO)
+                .unwrap()
+                .state,
+            SessionState::Expired
+        );
+    }
+
+    /// 기다리는 로그인과 다른 계정으로 로그인(결정 0080 C4)의 시험.
+    mod c4_tests;
+    mod recipe_tests;
+
+    /// 화면 넘겨받기와 로그인(결정 0080 C4)의 시험.
+    mod handover_tests;
 }

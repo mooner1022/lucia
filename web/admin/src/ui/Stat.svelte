@@ -32,8 +32,8 @@
   .stat {
     display: flex;
     flex-direction: column;
-    gap: 0.15rem;
-    padding: var(--s3) var(--s4);
+    gap: 0.05rem;
+    padding: var(--s2) var(--s3);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
     /* 흰 타일의 아래쪽이 옅게 푸르다(치마의 번짐). */

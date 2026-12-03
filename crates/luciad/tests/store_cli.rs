@@ -75,6 +75,8 @@ fn store_with_work(path: &Path) -> Store {
                     initiator: Initiator::Human,
                     source: "chat",
                     run_id: None,
+                    cause: "",
+                    tainted: false,
                 },
                 at,
             )

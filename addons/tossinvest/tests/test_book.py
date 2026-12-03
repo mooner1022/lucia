@@ -72,7 +72,7 @@ class ExampleTest(BookBase):
     def test_profit_makes_money_available_again(self):
         self.fake.auto_fill = True
         p, r = self.place("BUY", "10", "50000")
-        self.assertIn("루시아 가용 금액 1,000,000원 → 주문 뒤 500,000원", "\n".join(p.lines))
+        self.assertIn("루시아 가용 금액 1,000,000원 → 주문 뒤 499,925원 (예약 500,075원: 수수료 0.015% 포함)", "\n".join(p.lines))
         self.assertEqual(p.payload["book"], "lucia")
         sm = self.sm()
         self.assertEqual(sm["open_cost"], D("500075.00"))  # 500,000 + 수수료 75
@@ -111,18 +111,18 @@ class ReserveTest(BookBase):
     def test_pending_buy_reserves_and_overspend_is_refused_at_prepare(self):
         self.place("BUY", "10", "70000")  # 체결 전: 700,000원 예약
         sm = self.sm()
-        self.assertEqual((sm["reserved"], sm["open_cost"], sm["available"]), (D("700000.00"), D(0), D("300000.00")))
+        self.assertEqual((sm["reserved"], sm["open_cost"], sm["available"]), (D("700105.00"), D(0), D("299895.00")))
         e = self.refused("lucia_budget_exceeded", self.prep, "BUY", "5", "70000")
-        for part in ("원금 1,000,000원", "실현 손익 0원", "보유 원가 0원", "예약 700,000원", "가용 300,000원", "350,000원"):
+        for part in ("원금 1,000,000원", "실현 손익 0원", "보유 원가 0원", "예약 700,105원", "가용 299,895원", "350,053원"):
             self.assertIn(part, e.message)
-        p = self.prep("BUY", "4", "70000")
-        self.assertIn("루시아 가용 금액 300,000원 → 주문 뒤 20,000원", "\n".join(p.lines))
+        p = self.prep("BUY", "4", "70000")  # 280,000원 + 수수료 42원을 예약한다
+        self.assertIn("루시아 가용 금액 299,895원 → 주문 뒤 19,853원", "\n".join(p.lines))
 
     def test_cards_approved_in_a_row_cannot_overspend(self):
         a, b = self.prep("BUY", "8", "70000"), self.prep("BUY", "8", "70000")  # 각각 560,000원: 따로는 된다
         self.act.commit("toss.order_place", a.payload, Ctx(self.aid()))
         e = self.refused("lucia_budget_exceeded", self.act.commit, "toss.order_place", b.payload, Ctx(self.aid()))
-        self.assertIn("예약 560,000원", e.message)
+        self.assertIn("예약 560,084원", e.message)
         self.assertEqual(len([c for c in self.fake.calls if c["method"] == "POST" and c["path"] == "/api/v1/orders"]), 1)
 
     def test_principal_zero_refuses_buys_but_not_sells_from_owner(self):
@@ -151,8 +151,8 @@ class ReserveTest(BookBase):
         self.assertIn("[루시아 몫]", self.svc.orders({}).text)
         text = self.svc.budget({}).text
         self.assertIn("진행 중인 주문 1건", text)
-        self.assertIn("예약 500,000원", text)
-        self.assertIn("루시아 몫: 원금 상한 1,000,000원 · 가용 500,000원", self.svc.holdings({}).text)
+        self.assertIn("예약 500,075원", text)
+        self.assertIn("루시아 몫: 원금 상한 1,000,000원 · 가용 499,925원", self.svc.holdings({}).text)
         self.assertEqual(self.svc.budget({}).data["pending"][0]["order_id"], oid)
 
 
@@ -164,7 +164,7 @@ class FillTest(BookBase):
         self.svc.budget({})
         sm = self.sm()
         self.assertEqual(B.lucia_qty(self.state(), "005930"), D(4))
-        self.assertEqual((sm["open_cost"], sm["reserved"], sm["available"]), (D("200030.00"), D("300000.00"), D("499970.00")))
+        self.assertEqual((sm["open_cost"], sm["reserved"], sm["available"]), (D("200030.00"), D("300045.00"), D("499925.00")))
         self.svc.budget({})  # 다시 정산해도 같은 체결을 두 번 세지 않는다
         self.assertEqual(self.sm()["open_cost"], D("200030.00"))
         self.fake.fill(oid, qty=6)  # 나머지 전량
@@ -191,7 +191,7 @@ class FillTest(BookBase):
         self.fake.orders[r.data["orderId"]]["status"] = "CANCEL_REJECTED"  # 거부 기록이 우리 주문의 상태로 보이는 경우
         self.svc.budget({})
         self.assertEqual(len(self.state()["pending"]), 1)
-        self.assertEqual(self.sm()["reserved"], D("500000.00"))
+        self.assertEqual(self.sm()["reserved"], D("500075.00"))
 
     def test_rejected_and_vanished_orders_release(self):
         _, r = self.place("BUY", "10", "50000")
@@ -226,8 +226,10 @@ class FillTest(BookBase):
     def test_us_orders_use_the_fx_at_fill_time(self):
         self.env.settings["lucia_principal_krw"] = "5000000"
         p, _ = self.place("BUY", "2", "190", symbol="AAPL")
-        self.assertEqual(p.payload["book_krw"], "532000")  # 준비 때 환율 1,400원 × $380
-        self.assertEqual(self.sm()["reserved"], D("532000.00"))
+        # 준비 때 환율 1,400원 × $380 = 532,000원에 환율 여유 2%·수수료 0.1%를 얹는다
+        self.assertEqual(p.payload["est_krw"], "532000")
+        self.assertEqual(p.payload["book_krw"], "543183")
+        self.assertEqual(self.sm()["reserved"], D("543183.00"))
         self.fake.fx = "1500.00"
         self.fake.fill(self.last_order())
         self.svc.budget({})
@@ -248,13 +250,13 @@ class ModifyTest(BookBase):
         _, r = self.place("BUY", "10", "50000")
         old = r.data["orderId"]
         p = self.act.prepare_modify({"order_id": old, "price": "55000"}, Ctx())
-        self.assertEqual((p.payload["book"], p.payload["book_krw"]), ("lucia", "550000"))
-        self.assertIn("루시아 가용 금액 500,000원 → 정정 뒤 450,000원(예약 500,000원 → 550,000원)", "\n".join(p.lines))
+        self.assertEqual((p.payload["book"], p.payload["book_krw"]), ("lucia", "550083"))
+        self.assertIn("루시아 가용 금액 499,925원 → 정정 뒤 449,917원(예약 500,075원 → 550,083원: 수수료 0.015% 포함)", "\n".join(p.lines))
         out = self.act.commit("toss.order_modify", p.payload, Ctx(self.aid()))
         new = out.data["orderId"]
         entry = list(self.state()["pending"].values())[0]
-        self.assertEqual((entry["order_id"], entry["reserved_krw"]), (new, "550000.00"))
-        self.assertEqual(self.avail(), D("450000.00"))
+        self.assertEqual((entry["order_id"], entry["reserved_krw"]), (new, "550083.00"))
+        self.assertEqual(self.avail(), D("449917.00"))
         self.fake.fill(new)  # 새 번호가 체결된다
         self.svc.budget({})
         self.assertEqual(self.sm()["open_cost"], D("550082.00"))  # 550,000 + 수수료 82(82.5는 짝수로 반올림)
@@ -265,7 +267,7 @@ class ModifyTest(BookBase):
         _, r = self.place("BUY", "10", "60000")  # 600,000원
         self.place("BUY", "5", "60000")  # 300,000원: 가용 100,000원
         e = self.refused("lucia_budget_exceeded", self.act.prepare_modify, {"order_id": r.data["orderId"], "price": "90000"}, Ctx())
-        self.assertIn("가용 100,000원", e.message)
+        self.assertIn("가용 99,865원", e.message)  # 1,000,000 − (600,000 + 300,000) − 수수료 예약 135
         self.act.prepare_modify({"order_id": r.data["orderId"], "price": "65000"}, Ctx())  # +50,000원은 된다
 
     def test_modifying_a_buy_the_owner_made_cannot_raise_it(self):
@@ -292,7 +294,26 @@ class ModifyTest(BookBase):
         new = reply[2]["result"]["orderId"]
         self.svc.budget({})
         entry = list(self.state()["pending"].values())[0]
-        self.assertEqual((entry["order_id"], entry["reserved_krw"]), (new, "520000.00"))
+        self.assertEqual((entry["order_id"], entry["reserved_krw"]), (new, "520078.00"))  # 520,000 + 수수료 0.015%
+
+    def test_relinked_lucia_sell_keeps_its_quantity_locked(self):
+        # 실제 토스는 국내 지정가 수량 주문에도 orderAmount(수량 × 가격)를 채운다(2026-11-27 운영). 이어 붙일 때 그걸로 금액 주문이라
+        # 보면 수량이 지워져, 이미 팔려고 내 둔 수량이 풀린 것처럼 셈된다.
+        self.fake.auto_fill = True
+        self.place("BUY", "10", "50000")
+        self.fake.auto_fill = False
+        _, r = self.place("SELL", "10", "60000")
+        old = r.data["orderId"]
+        self.assertIsNotNone(self.fake.orders[old]["orderAmount"], "가짜 서버가 실제처럼 orderAmount를 채운다")
+        with self.fake.lock:  # 사용자가 앱에서 정정했다
+            reply = self.fake._modify_order(old, {"orderType": "LIMIT", "quantity": "10", "price": "61000"})
+        new = reply[2]["result"]["orderId"]
+        self.svc.budget({})
+        entry = list(self.state()["pending"].values())[0]
+        self.assertEqual((entry["order_id"], entry["qty"], entry["amount"]), (new, "10", None))
+        self.assertEqual(B.lucia_sellable(self.state(), "005930"), Decimal(0))
+        self.refused("lucia_qty_exceeded", self.prep, "SELL", "1", "62000")
+        self.assertNotIn("$", self.svc.budget({}).text)
 
 
 class SellTest(BookBase):
@@ -403,7 +424,7 @@ class UnknownResultTest(BookBase):
         entry = list(self.state()["pending"].values())[0]
         self.assertTrue(entry["unknown"])
         self.assertIsNone(entry["order_id"])
-        self.assertEqual(self.sm()["reserved"], D("500000.00"))  # 모르는 동안에도 예약은 잡혀 있다
+        self.assertEqual(self.sm()["reserved"], D("500075.00"))  # 모르는 동안에도 예약은 잡혀 있다
         self.refused("lucia_budget_exceeded", self.prep, "BUY", "11", "50000")
         self.fake.drop_orders = 0
         oid = list(self.fake.orders)[0]
@@ -415,31 +436,25 @@ class UnknownResultTest(BookBase):
         self.assertEqual(self.sm()["open_cost"], D("500075.00"))
         self.assertEqual(self.state()["pending"], {})
 
-    def test_unknown_buy_without_an_order_is_released_after_30_minutes(self):
+    def test_unknown_buy_is_ruled_out_only_by_complete_lists_after_the_grace_time(self):
         self.fake.in_progress_orders = 10  # 토스는 접수하지 않았다(처리 중 응답만)
         p = self.prep("BUY", "10", "50000")
         self.refused("unknown_result", self.act.commit, "toss.order_place", p.payload, Ctx(self.aid()))
-        self.later(minutes=29)
+        self.later(minutes=14)
         self.svc.budget({})
-        self.assertEqual(self.sm()["reserved"], D("500000.00"))
-        self.later(minutes=2)
+        self.assertEqual(self.sm()["reserved"], D("500075.00"))  # 유예(15분) 전에는 풀지 않는다
+        self.later(hours=5)
+        self.fake.closed_has_next = True  # 종료 목록에 쪽이 더 있다: 불완전해서 "없다"고 말할 수 없다
+        out = self.svc.budget({})
+        self.assertEqual(self.sm()["reserved"], D("500075.00"))
+        self.assertIn("확인되지 않은 주문 1건", out.text)
+        self.assertEqual(len(out.data["unresolved"]), 1)
+        self.fake.closed_has_next = False  # 완전한 목록에 닮은 주문이 없다
         self.svc.budget({})
         self.assertEqual(self.sm()["reserved"], D(0))
         self.assertEqual(self.state()["pending"], {})
-        self.assertTrue(any("30분" in h["text"] for h in self.state()["history"]))
-
-    def test_rejected_request_records_are_not_candidates(self):
-        self.fake.drop_orders = 5
-        p = self.prep("BUY", "10", "50000")
-        self.refused("unknown_result", self.act.commit, "toss.order_place", p.payload, Ctx(self.aid()))
-        with self.fake.lock:  # 거부된 정정·취소 요청은 별도 주문 기록으로 남는다(같은 종목·방향·수량·가격)
-            for status in ("REPLACE_REJECTED", "CANCEL_REJECTED"):
-                oid = self.fake._new_order({"symbol": "005930", "side": "BUY", "orderType": "LIMIT", "quantity": "10", "price": "50000"}, None)
-                self.fake.orders[oid]["status"] = status
-        real = list(self.fake.orders)[0]
-        self.svc.budget({})
-        entry = list(self.state()["pending"].values())[0]
-        self.assertEqual((entry["order_id"], entry["unknown"]), (real, False))
+        self.assertTrue(any("없음을 확인" in h["text"] for h in self.state()["history"]))
+        self.assertNotIn("확인되지 않은 주문", self.svc.budget({}).text)
 
     def test_ambiguous_candidates_are_not_adopted(self):
         self.fake.drop_orders = 5
@@ -449,6 +464,10 @@ class UnknownResultTest(BookBase):
             self.fake._new_order({"symbol": "005930", "side": "BUY", "orderType": "LIMIT", "quantity": "10", "price": "50000"}, None)
         self.svc.budget({})
         self.assertTrue(list(self.state()["pending"].values())[0]["unknown"])
+        self.later(hours=6)  # 시간이 지나도 모호한 채로는 풀지 않는다
+        self.svc.budget({})
+        self.assertTrue(list(self.state()["pending"].values())[0]["unknown"])
+        self.assertEqual(self.sm()["reserved"], D("500075.00"))
 
 
 class ConditionalBookTest(BookBase):
@@ -462,20 +481,20 @@ class ConditionalBookTest(BookBase):
     def test_conditional_buy_reserves_until_it_triggers_and_fills(self):
         p, r = self.cond()
         cid = r.data["conditionalOrderId"]
-        self.assertEqual((p.payload["book"], p.payload["book_krw"]), ("lucia", "681000"))
-        self.assertIn("루시아 가용 금액 1,000,000원 → 주문 뒤 319,000원", "\n".join(p.lines))
-        self.assertEqual(self.sm()["reserved"], D("681000.00"))
+        self.assertEqual((p.payload["book"], p.payload["book_krw"]), ("lucia", "681103"))  # 681,000 + 수수료 0.015%(올림)
+        self.assertIn("루시아 가용 금액 1,000,000원 → 주문 뒤 318,897원", "\n".join(p.lines))
+        self.assertEqual(self.sm()["reserved"], D("681103.00"))
         self.refused("lucia_budget_exceeded", self.prep, "BUY", "5", "70000")  # 발동 전에도 돈은 묶여 있다
         oid = self.fake.trigger_cond(cid)
         self.svc.budget({})
         keys = sorted(self.state()["pending"])
         self.assertEqual(keys, [r.data["clientOrderId"], "t-" + oid])
-        self.assertEqual(self.sm()["reserved"], D("681000.00"))  # 예약은 자식 주문이 이어받는다(두 번 세지 않는다)
+        self.assertEqual(self.sm()["reserved"], D("681103.00"))  # 예약은 자식 주문이 이어받는다(두 번 세지 않는다)
         self.fake.fill(oid)
         self.fake.cond[cid]["status"] = "COMPLETED"
         self.svc.budget({})
         sm = self.sm()
-        self.assertEqual((sm["reserved"], sm["open_cost"]), (D(0), D("681102.00")))  # 681,000 + 수수료 102
+        self.assertEqual((sm["reserved"], sm["open_cost"]), (D(0), D("681102.00")))  # 681,000 + 실제 수수료 102(예약은 올림 681,103)
         self.assertEqual(self.state()["pending"], {})
         self.assertEqual(B.lucia_qty(self.state(), "005930"), D(10))
 
@@ -539,7 +558,7 @@ class ConditionalBookTest(BookBase):
         sell = {"side": "SELL", "trigger_price": "75000", "order_price": "74900"}
         p, r = self.cond(type="OTO", second=sell)
         cid = r.data["conditionalOrderId"]
-        self.assertEqual(p.payload["book_krw"], "681000")
+        self.assertEqual(p.payload["book_krw"], "681103")
         self.assertEqual(list(self.state()["pending"].values())[0]["sell_qty"], "0")  # 둘째 조건은 첫째가 채워진 뒤의 주식
         o1 = self.fake.trigger_cond(cid, "first")
         self.fake.fill(o1)
@@ -568,7 +587,7 @@ class ConditionalBookTest(BookBase):
         p = self.act.prepare_conditional_place(params, Ctx())
         self.refused("unknown_result", self.act.commit, "toss.conditional_order_place", p.payload, Ctx(self.aid()))
         self.svc.client.http.request = orig
-        self.assertEqual(self.sm()["reserved"], D("681000.00"))
+        self.assertEqual(self.sm()["reserved"], D("681103.00"))
         self.svc.budget({})
         entry = list(self.state()["pending"].values())[0]
         self.assertEqual((entry["cond_id"], entry["unknown"]), (list(self.fake.cond)[0], False))
@@ -584,11 +603,11 @@ class PersistenceTest(BookBase):
                              daily_max_krw="100000000")
         st = again.svc.book.snapshot()
         self.assertEqual(B.lucia_qty(st, "005930"), D(10))
-        self.assertEqual(B.available(st, D(self.PRINCIPAL)), D("299925.00"))  # 1,000,000 − 500,075 − 200,000
+        self.assertEqual(B.available(st, D(self.PRINCIPAL)), D("299895.00"))  # 1,000,000 − 500,075 − 예약 200,030
         self.assertEqual(len(st["pending"]), 1)
         self.assertEqual(sorted(os.listdir(self.tmp.name)).count("lucia_book.json"), 1)
         self.assertNotIn("lucia_book.json.tmp", os.listdir(self.tmp.name))
-        self.assertEqual(again.svc.budget({}).data["available_krw"], "299925.00")
+        self.assertEqual(again.svc.budget({}).data["available_krw"], "299895.00")
 
     def test_unreadable_book_blocks_money_instead_of_resetting(self):
         self.fake.auto_fill = True

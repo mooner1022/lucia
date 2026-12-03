@@ -1,6 +1,7 @@
 // 화면이 쓰는 부품. 화면(src/pages, src/standalone)은 여기서만 가져다 쓴다.
 export { default as ActionForm } from './ActionForm.svelte';
 export { default as Badge } from './Badge.svelte';
+export { default as Board } from './Board.svelte';
 export { default as Button } from './Button.svelte';
 export { default as Callout } from './Callout.svelte';
 export { default as Cell } from './Cell.svelte';
@@ -40,5 +41,6 @@ export { default as Tabs } from './Tabs.svelte';
 export { default as Text } from './Text.svelte';
 export { default as TextArea } from './TextArea.svelte';
 export { default as TextField } from './TextField.svelte';
+export { default as Tile } from './Tile.svelte';
 export { default as Time } from './Time.svelte';
 export { TONE_ICON } from './tone';

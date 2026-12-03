@@ -1,6 +1,7 @@
 //! 목표(결정 0032): 후속 조치·반복 루틴·감시를 하나로 묶어 진행을 추적하고, 목표 점검이 다음 할 일을 정한다.
 //!
-//! - **만들기**: 대화에서 `goal_create`(사람 필요). 카드는 없다(사람이 대화에서 맡긴 일이다). 필요한 사이트 위임은
+//! - **만들기**: 대화에서 `goal_create`. 카드는 없다(사람이 대화에서 맡긴 일이다). 사람 없는 실행은 틀이 열어 둔
+//!   만큼만 만들고(결정 0078 A2) 자율 장부에 남긴다. 필요한 사이트 위임은
 //!   지금처럼 `site_grant_propose` 카드로 받는다.
 //! - **점검**: 점검 주기마다, 그리고 하위 항목·신호가 오면 곧 깨어난다(엔진 `run_goal_review`, 사람 없음).
 //!   목표는 실행 맥락(`runctx`)에서 정한다. 모델이 준 목표 ID를 믿지 않는다.
@@ -10,7 +11,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
-use lucia_store::{Goal, GoalStatus, NewGoal, Schedule, ScheduleKind, Store};
+use lucia_store::{Goal, GoalKind, GoalStatus, NewGoal, Schedule, ScheduleKind, Store};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 
@@ -222,8 +223,9 @@ pub fn context_block(store: &Store, now: DateTime<Utc>, tz: Tz) -> String {
             .unwrap_or_default();
         let _ = writeln!(
             out,
-            "- {} · {} · {}{}{}",
+            "- {} · {}{} · {}{}{}",
             g.id,
+            zone_mark(g),
             crate::context::escape(&g.title),
             g.status.label(),
             g.deadline
@@ -237,6 +239,24 @@ pub fn context_block(store: &Store, now: DateTime<Utc>, tz: Tz) -> String {
     out
 }
 
+/// 목표 목록에서 맡은 구역에 붙이는 표지(목표는 빈 글: 구역이 없으면 글이 바뀌지 않는다).
+pub fn zone_mark(g: &Goal) -> &'static str {
+    if g.kind == GoalKind::Zone {
+        ZONE_MARK
+    } else {
+        ""
+    }
+}
+
+/// 맡은 구역의 표지.
+pub const ZONE_MARK: &str = "[구역] ";
+
+/// 맡은 구역 점검의 지침(결정 0078 A4): 끝내는 일이 아니라 챙기는 일이다. 목표 점검 지침의 5번(완료 카드)을 대신한다.
+pub const ZONE_GUIDE: &str = "맡은 구역이다: 끝내는 일이 아니라 꾸준히 챙기는 일이다(끝 조건이 없고 완료로 닫지 않는다).\n\
+- 관심사에 맞는 새 소식과 지난 점검 뒤 달라진 것을 본다.\n\
+- 틀과 이 구역에서 넓어진 것 안의 일은 묻지 않고 하고, 사용자가 알아야 할 것만 알린다.\n\
+- 달라진 것이 없으면 goal_update(note)로 기록 한 줄만 남기고 끝낸다.\n";
+
 /// 점검 실행에 넣는 목표 한 개의 자세한 모습.
 pub fn review_block(store: &Store, g: &Goal, now: DateTime<Utc>, tz: Tz) -> String {
     let e = crate::context::escape;
@@ -244,7 +264,11 @@ pub fn review_block(store: &Store, g: &Goal, now: DateTime<Utc>, tz: Tz) -> Stri
     let _ = writeln!(out, "<goal id=\"{}\">", g.id);
     let _ = writeln!(out, "제목: {}", e(&g.title));
     let _ = writeln!(out, "목적: {}", e(&g.purpose));
-    let _ = writeln!(out, "끝났다고 볼 조건: {}", e(&g.success));
+    if g.kind == GoalKind::Zone {
+        out.push_str(ZONE_GUIDE);
+    } else {
+        let _ = writeln!(out, "끝났다고 볼 조건: {}", e(&g.success));
+    }
     if let Some(d) = g.deadline {
         let left = d - now;
         let _ = writeln!(
@@ -324,7 +348,8 @@ pub struct GoalCreate {
     pub title: String,
     /// 무엇을 위해, 무엇을 하는지.
     pub purpose: String,
-    /// 끝났다고 볼 조건(예: "접수 완료 메일을 받음").
+    /// 끝났다고 볼 조건(예: "접수 완료 메일을 받음"). 맡은 구역(kind=zone)이면 주지 않는다.
+    #[serde(default)]
     pub success: String,
     /// 마감(선택, 현지 시각 `YYYY-MM-DD HH:MM`).
     #[serde(default)]
@@ -335,6 +360,10 @@ pub struct GoalCreate {
     /// 점검 주기(시간, 1~168, 기본 24).
     #[serde(default)]
     pub review_every_hours: Option<i64>,
+    /// 종류: "goal"(기본, 끝이 있는 목표) | "zone"(맡은 구역: 끝 조건 없이 꾸준히 챙기는 영역, 예 "집 관리"). 구역은
+    /// success가 없어도 되고, 사람 없는 실행이 만들려 하면 사용자에게 카드로 묻는다.
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 /// `goal_update` 인자. 바꿀 칸만 준다.
@@ -390,6 +419,49 @@ impl Caller {
     }
 }
 
+/// `goal_create`의 종류(없으면 목표). 모르는 값이면 모델에게 줄 말.
+pub fn kind_arg(args: &GoalCreate) -> Result<GoalKind, String> {
+    match args
+        .kind
+        .as_deref()
+        .map(str::trim)
+        .filter(|k| !k.is_empty())
+    {
+        None => Ok(GoalKind::Goal),
+        Some(k) => GoalKind::parse(k)
+            .ok_or_else(|| format!("만들지 않았다: 모르는 종류({k}). goal 또는 zone이다.")),
+    }
+}
+
+/// 사람 없는 실행이 맡은 구역을 만들려 할 때의 틀의 답(결정 0078 A4): 틀의 `goal_create` 수준과 상관없이 묻기 카드다
+/// (구역은 늘 사용자가 정한다). 카드를 승인해 데몬이 다시 하는 중이면 한다. 구역이 아니거나 사람이 대화 중이면 `None`
+/// (지금 규칙대로).
+pub fn zone_create_gate(
+    store: &Store,
+    tz: Tz,
+    args: &GoalCreate,
+    run: Option<&str>,
+    human: bool,
+    now: DateTime<Utc>,
+) -> Option<crate::bounds::Gate> {
+    use crate::bounds::{Decision, Gate, Item, Level};
+    if human || kind_arg(args) != Ok(GoalKind::Zone) {
+        return None;
+    }
+    if crate::asks::replaying() {
+        return Some(Gate::Do(Level::Quiet));
+    }
+    let facts = crate::bounds::facts(store, tz, run, false, now);
+    match crate::bounds::decide(Item::GoalCreate, Some(Level::Ask), facts) {
+        Decision::Deny(why) => Some(Gate::Deny(why)),
+        _ => {
+            let why = "맡은 구역은 사용자가 정해 카드로 묻는다";
+            crate::asks::on_card(store, tz, run, Item::GoalCreate, why, now);
+            Some(Gate::Card(why.to_owned()))
+        }
+    }
+}
+
 fn interests_text(list: &[String]) -> String {
     crate::signals::parse_interests(&list.join("\n")).join("\n")
 }
@@ -406,6 +478,8 @@ fn kind_of(child: &str) -> Option<&'static str> {
     }
 }
 
+/// 사람이 만든 목표처럼 만든다(시험용, 도구는 [`create_by`]를 쓴다).
+#[cfg(test)]
 pub fn create(
     store: &Store,
     args: &GoalCreate,
@@ -413,15 +487,43 @@ pub fn create(
     now: DateTime<Utc>,
     tz: Tz,
 ) -> String {
+    create_by(store, args, conversation, now, tz, None).0
+}
+
+/// 목표를 만든다. `unattended`는 사람 없는 실행이 만들 때 그 계기(결정 0078 A2): 진행 기록 첫 줄에 남긴다.
+/// 돌려주는 것은 모델에게 줄 말과 만든 목표 ID.
+pub fn create_by(
+    store: &Store,
+    args: &GoalCreate,
+    conversation: Option<&str>,
+    now: DateTime<Utc>,
+    tz: Tz,
+    unattended: Option<&str>,
+) -> (String, Option<String>) {
     let title = clip(&args.title, TITLE_MAX);
     let purpose = clip(&args.purpose, TEXT_MAX);
-    let success = clip(&args.success, TEXT_MAX);
-    if title.is_empty() || success.is_empty() {
-        return "만들지 않았다: 제목과 끝났다고 볼 조건이 필요하다.".into();
+    let kind = match kind_arg(args) {
+        Ok(kind) => kind,
+        Err(why) => return (why, None),
+    };
+    // 구역에는 끝 조건이 없다(결정 0078 A4): 준 글은 쓰지 않고 빈 글로 둔다.
+    let success = if kind == GoalKind::Zone {
+        String::new()
+    } else {
+        clip(&args.success, TEXT_MAX)
+    };
+    if title.is_empty() {
+        return ("만들지 않았다: 제목이 필요하다.".into(), None);
+    }
+    if kind == GoalKind::Goal && success.is_empty() {
+        return (
+            "만들지 않았다: 제목과 끝났다고 볼 조건이 필요하다.".into(),
+            None,
+        );
     }
     for t in [&title, &purpose, &success] {
         if let Some(why) = crate::autonomy::injection(t) {
-            return format!("만들지 않았다: {why}가 들어 있다.");
+            return (format!("만들지 않았다: {why}가 들어 있다."), None);
         }
     }
     let deadline = match args
@@ -432,13 +534,13 @@ pub fn create(
     {
         Some(d) => match crate::autonomy::parse_when(d, tz) {
             Ok(t) => Some(t),
-            Err(e) => return format!("만들지 않았다: 마감: {e}"),
+            Err(e) => return (format!("만들지 않았다: 마감: {e}"), None),
         },
         None => None,
     };
     let every = args.review_every_hours.unwrap_or(REVIEW_EVERY_DEFAULT);
     if !REVIEW_EVERY_RANGE.contains(&every) {
-        return "만들지 않았다: 점검 주기는 1~168시간이다.".into();
+        return ("만들지 않았다: 점검 주기는 1~168시간이다.".into(), None);
     }
     let interests = interests_text(args.interests.as_deref().unwrap_or_default());
     let id = format!("goal-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -454,24 +556,51 @@ pub fn create(
             review_every_hours: every,
             next_review_at: first,
             conversation,
+            kind,
         },
         now,
     );
     match created {
         Ok(Ok(())) => {}
-        Ok(Err(why)) => return format!("만들지 않았다: {why}"),
-        Err(e) => return format!("만들지 못했다: {e}"),
+        Ok(Err(why)) => return (format!("만들지 않았다: {why}"), None),
+        Err(e) => return (format!("만들지 못했다: {e}"), None),
     }
     let _ = arm(store, &id, first);
+    if let Some(cause) = unattended {
+        let text = if kind == GoalKind::Zone {
+            format!("사람 없는 실행이 청하고 사용자가 카드로 맡긴 구역이다(계기: {cause})")
+        } else {
+            format!("사람 없는 실행이 만든 목표다(계기: {cause})")
+        };
+        let _ = store.add_goal_log(&id, "note", &clip(&text, NOTE_MAX), now);
+    }
+    if kind == GoalKind::Zone {
+        let _ = store.add_activity(
+            "goal_create",
+            &crate::mask::global().mask(&format!("맡은 구역 만듦 {id} \"{title}\"")),
+            None,
+            now,
+        );
+        return (
+            format!(
+                "맡은 구역 {id}을(를) 만들었다. 끝이 없는 일이라 완료로 닫지 않는다(그만 맡기는 것은 사용자가 한다). 첫 점검 {}. 관심사에 맞는 새 소식이 오면 곧 점검한다. 꾸준히 볼 것은 루틴·감시로 만들어 goal_update(id, link=[…])로 잇는다.",
+                local(first, tz)
+            ),
+            Some(id),
+        );
+    }
     let _ = store.add_activity(
         "goal_create",
         &crate::mask::global().mask(&format!("목표 만듦 {id} \"{title}\"")),
         None,
         now,
     );
-    format!(
-        "목표 {id}을(를) 만들었다. 첫 점검 {}. 이 목표에 쓸 후속 조치·루틴·감시를 만든 뒤 goal_update(id, link=[…])로 이어 둔다. 사람 없이 열어야 할 로그인 사이트가 있으면 site_grant_propose로 위임을 제안한다.",
-        local(first, tz)
+    (
+        format!(
+            "목표 {id}을(를) 만들었다. 첫 점검 {}. 이 목표에 쓸 후속 조치·루틴·감시를 만든 뒤 goal_update(id, link=[…])로 이어 둔다. 사람 없이 열어야 할 로그인 사이트가 있으면 site_grant_propose로 위임을 제안한다.",
+            local(first, tz)
+        ),
+        Some(id),
     )
 }
 
@@ -485,9 +614,10 @@ pub fn list(store: &Store, tz: Tz) -> String {
         .take(20)
         .map(|g| {
             format!(
-                "- {} · {} · {}{} · 다음 점검 {}",
+                "- {} · {} · {}{}{} · 다음 점검 {}",
                 g.id,
                 g.status.label(),
+                zone_mark(g),
                 crate::context::escape(&g.title),
                 g.deadline
                     .map(|d| format!(" · 마감 {}", local(d, tz)))
@@ -550,6 +680,12 @@ pub fn update(
     }
     if !g.status.open() {
         return (format!("이미 닫힌 목표다({}).", g.status.label()), None);
+    }
+    // 맡은 구역은 끝나지 않는다(결정 0078 A4): 완료로 닫지 않는다. 그만 맡기기(포기)는 사용자가 한다.
+    if g.kind == GoalKind::Zone
+        && args.status.as_deref().map(str::trim) == Some(GoalStatus::Done.as_str())
+    {
+        return (ZONE_NOT_DONE.into(), None);
     }
     let mut done = Vec::new();
     for t in [&args.note, &args.title, &args.success]
@@ -699,6 +835,51 @@ pub fn update(
     if done.is_empty() {
         return ("바꿀 것이 없다.".into(), None);
     }
+    // 되돌릴 자료: 칸이나 상태를 바꿨으면 바꾸기 전의 목표. 진행 기록만 남긴 것은 되돌릴 것이 없다.
+    let changed = fields
+        || matches!(
+            args.status
+                .as_deref()
+                .map(str::trim)
+                .and_then(GoalStatus::parse),
+            Some(GoalStatus::Active | GoalStatus::Waiting)
+        );
+    let undo = changed
+        .then(|| store.goal(id).ok().flatten())
+        .flatten()
+        .filter(|after| after.status.open())
+        .map(|after| {
+            serde_json::json!({
+                "kind": "goal",
+                "op": "update",
+                "id": id,
+                "updated_at": after.updated_at,
+                "before": {
+                    "title": g.title,
+                    "success": g.success,
+                    "deadline": g.deadline,
+                    "interests": g.interests,
+                    "review_every_hours": g.review_every_hours,
+                    "next_review_at": g.next_review_at,
+                    "status": g.status.as_str(),
+                },
+            })
+        });
+    crate::bounds::record(
+        store,
+        tz,
+        caller.human,
+        Some(&caller.run),
+        crate::bounds::Did {
+            tool: "goal_update",
+            item: crate::bounds::Item::GoalProgress,
+            summary: &format!("목표 {id}: {}", done.join(", ")),
+            undo,
+            level: None,
+            builtin: false,
+        },
+        now,
+    );
     let _ = store.add_activity(
         "goal_update",
         &crate::mask::global().mask(&format!("목표 {id}: {}", done.join(", "))),
@@ -708,7 +889,10 @@ pub fn update(
     (format!("{id}: {}.", done.join(", ")), card)
 }
 
-/// 끝났는지 묻는 카드(결정 0032). 승인 = 완료(하위 항목 닫기), 거절 = 계속.
+/// 구역을 완료로 닫으려 할 때 돌려줄 말.
+pub const ZONE_NOT_DONE: &str = "하지 않았다: 구역은 끝나지 않는다. 그만 맡기는 것은 사용자가 한다(관리 화면, 또는 대화에서 사용자가 시킬 때 status=abandoned).";
+
+/// 끝났는지 묻는 카드(결정 0032). 승인 = 완료(하위 항목 닫기), 거절 = 계속. 맡은 구역에는 올리지 않는다.
 pub fn request_done(
     store: &Store,
     g: &Goal,
@@ -716,6 +900,9 @@ pub fn request_done(
     run: &str,
     now: DateTime<Utc>,
 ) -> Result<String, String> {
+    if g.kind == GoalKind::Zone {
+        return Err(ZONE_NOT_DONE.into());
+    }
     // 이미 열린 확인 카드가 있으면 또 올리지 않는다.
     let open = store
         .recent_approvals(200)
@@ -760,6 +947,110 @@ mod tests {
         chrono_tz::Asia::Seoul
     }
 
+    /// 맡은 구역(결정 0078 A4): 끝 조건 없이 만들어지고, 맡은 표지가 붙으며, Lucia는 완료로 닫지 못한다.
+    #[test]
+    fn a_zone_is_created_without_success_and_lucia_cannot_close_it_as_done() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let out = create(
+            &store,
+            &GoalCreate {
+                title: "집 관리".into(),
+                purpose: "관리비·수리를 챙긴다".into(),
+                success: String::new(),
+                deadline: None,
+                interests: Some(vec!["관리사무소".into()]),
+                review_every_hours: None,
+                kind: Some("zone".into()),
+            },
+            None,
+            now,
+            tz(),
+        );
+        assert!(out.starts_with("맡은 구역 goal-"), "{out}");
+        let g = store.goals(false).unwrap().remove(0);
+        assert_eq!((g.kind, g.success.as_str()), (GoalKind::Zone, ""));
+        assert!(context_block(&store, now, tz()).contains("· [구역] 집 관리"));
+        assert!(list(&store, tz()).contains("[구역] 집 관리"));
+        let block = review_block(&store, &g, now, tz());
+        assert!(block.contains("끝내는 일이 아니라"), "{block}");
+        assert!(!block.contains("끝났다고 볼 조건"), "{block}");
+        // 목표는 끝 조건 없이는 만들지 않는다(지금 규칙 그대로).
+        let plain = create(
+            &store,
+            &GoalCreate {
+                title: "원서".into(),
+                purpose: String::new(),
+                success: String::new(),
+                deadline: None,
+                interests: None,
+                review_every_hours: None,
+                kind: None,
+            },
+            None,
+            now,
+            tz(),
+        );
+        assert!(plain.starts_with("만들지 않았다"), "{plain}");
+        // 사람 없는 점검도, 사람과의 대화도 완료로 닫지 못한다. 포기(그만 맡기기)는 대화에서 사용자가 시킨다.
+        for human in [false, true] {
+            let caller = Caller {
+                run: "goal-zone-run".into(),
+                human,
+                goal: Some(g.id.clone()),
+                review: true,
+            };
+            let (text, card) = update(
+                &store,
+                &caller,
+                &GoalUpdate {
+                    id: g.id.clone(),
+                    status: Some("done".into()),
+                    ..Default::default()
+                },
+                now,
+                tz(),
+            );
+            assert_eq!((text.as_str(), card), (ZONE_NOT_DONE, None));
+        }
+        assert!(request_done(&store, &g, "", "goal-zone-run", now).is_err());
+        assert!(store.goal(&g.id).unwrap().unwrap().status.open());
+        let (text, _) = update(
+            &store,
+            &Caller {
+                run: "chat-1".into(),
+                human: true,
+                goal: None,
+                review: false,
+            },
+            &GoalUpdate {
+                id: g.id.clone(),
+                status: Some("abandoned".into()),
+                ..Default::default()
+            },
+            now,
+            tz(),
+        );
+        assert!(text.contains("포기"), "{text}");
+        assert!(!store.goal(&g.id).unwrap().unwrap().status.open());
+    }
+
+    /// 목표가 없거나 구역이 없으면 맥락 블록은 지금과 한 글자도 다르지 않다.
+    #[test]
+    fn without_zones_the_goal_blocks_are_unchanged() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let id = make(&store, now);
+        let g = store.goal(&id).unwrap().unwrap();
+        let block = context_block(&store, now, tz());
+        assert!(!block.contains("[구역]"), "{block}");
+        assert!(
+            block.contains(&format!("- {id} · 12월 원서 접수 · 진행 중")),
+            "{block}"
+        );
+        assert!(review_block(&store, &g, now, tz()).contains("끝났다고 볼 조건: 접수 완료 메일"));
+    }
+
     fn make(store: &Store, now: DateTime<Utc>) -> String {
         let out = create(
             store,
@@ -770,6 +1061,7 @@ mod tests {
                 deadline: Some("2026-12-05 18:00".into()),
                 interests: Some(vec!["입학처".into(), " ".into()]),
                 review_every_hours: None,
+                kind: None,
             },
             Some("dm"),
             now,

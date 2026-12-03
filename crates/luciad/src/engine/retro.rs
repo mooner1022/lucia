@@ -31,6 +31,12 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             if task.status != TaskStatus::Done {
                 continue;
             }
+            // 스스로 만든 작업(결정 0078 A2-다)은 사람이 확인하지 않았으므로 절차를 스킬로 남기지 않는다.
+            if crate::tasks::is_quiet(&task) {
+                self.store().mark_retro(&task.id, now)?;
+                tracing::info!(id = %task.id, "회고하지 않음: 스스로 만든 작업");
+                continue;
+            }
             let (turns, tools, context, events) = {
                 let store = self.store();
                 let (turns, tools) = store.turns_with_prefix(&task.id)?;
@@ -130,17 +136,18 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         Ok(ran)
     }
 
-    /// 오래 쓰지 않은 스킬을 오래됨·보관으로 옮긴다(고정한 것은 빼고).
-    pub fn age_skills(&self) {
+    /// 오래 쓰지 않은 스킬을 오래됨·보관으로 옮긴다(고정한 것은 빼고). (오래됨으로 옮긴 수, 보관한 수).
+    pub fn age_skills(&self) -> (usize, usize) {
         let now = self.clock.now();
         let result = self.store().age_skills(
             now,
             chrono::Duration::days(crate::skills::STALE_DAYS),
             chrono::Duration::days(crate::skills::ARCHIVE_DAYS),
         );
-        if let Ok((staled, archived)) = result
-            && staled + archived > 0
-        {
+        let Ok((staled, archived)) = result else {
+            return (0, 0);
+        };
+        if staled + archived > 0 {
             let _ = self.store().add_activity(
                 "skill_aging",
                 &format!("스킬 정리: 오래됨 {staled}개, 보관 {archived}개"),
@@ -148,5 +155,6 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 now,
             );
         }
+        (staled, archived)
     }
 }

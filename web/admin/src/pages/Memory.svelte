@@ -3,7 +3,7 @@
   import type { ExtraMemoryList } from '../lib/types.gen';
   import { ActionForm, Button, Columns, Empty, Item, Items, LastRun, Page, Section, Text, TextField, Time } from '../ui';
 
-  // 기억: 찾기와 "기억해 둘 것 말하기"를 먼저, 그 아래에 갈래(나·주제·영역)별 항목 목록.
+  // 기억: 찾기와 "기억해 둘 것 말하기"를 먼저, 그 아래에 갈래(나·주제·영역)별 항목 목록, 맨 아래에 보관함(결정 0079).
   let { data }: { data: PageData<ExtraMemoryList> } = $props();
   const s = $derived(data.snapshot);
   const query = $derived(data.extra.query);
@@ -14,6 +14,14 @@
     needle === ''
       ? s.memories
       : s.memories.filter((e) => [e.title, e.summary, e.body, e.slug].some((t) => t.toLowerCase().includes(needle))),
+  );
+  // 보관함도 같은 말로 거른다.
+  const archived = $derived(
+    needle === ''
+      ? s.archived_memories
+      : s.archived_memories.filter((e) =>
+          [e.title, e.summary, e.body, e.slug].some((t) => t.toLowerCase().includes(needle)),
+        ),
   );
 </script>
 
@@ -82,4 +90,18 @@
       </Section>
     {/if}
   {/each}
+
+  {#if archived.length > 0}
+    <Section id="memory-archived" title="보관함" icon="archive" hint={`${archived.length}개`}>
+      {#snippet lead()}Lucia의 색인에서 뺀 항목입니다. Lucia가 찾거나 읽을 수는 있고, 항목 화면에서 되살립니다.{/snippet}
+      <Items>
+        {#each archived as e (e.slug)}
+          <Item href={`/memory/${e.slug}`} title={e.title}>
+            {e.summary}
+            {#snippet end()}<Time at={e.updated_at} />{/snippet}
+          </Item>
+        {/each}
+      </Items>
+    </Section>
+  {/if}
 </Page>

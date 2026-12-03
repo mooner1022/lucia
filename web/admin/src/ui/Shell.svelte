@@ -215,7 +215,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--s5);
+    gap: var(--s4);
     width: 100%;
     max-width: var(--content-w);
     margin-inline: auto;
@@ -285,7 +285,7 @@
   .nav {
     display: flex;
     flex-direction: column;
-    gap: var(--s4);
+    gap: var(--s3);
   }
   .group {
     display: flex;
@@ -304,8 +304,8 @@
     display: flex;
     align-items: center;
     gap: var(--s3);
-    min-height: 2.5rem;
-    padding: 0.3rem var(--s4);
+    min-height: 2.125rem;
+    padding: 0.2rem var(--s4);
     border-radius: var(--r-full);
     color: var(--text-2);
     font-weight: 550;
@@ -538,7 +538,7 @@
       flex-direction: column;
       gap: var(--s4);
       width: 100%;
-      padding: var(--s5) var(--s3) var(--s3);
+      padding: var(--s4) var(--s3) var(--s3);
       overflow-y: auto;
     }
     .side .brand {
@@ -549,7 +549,7 @@
       display: none;
     }
     main {
-      padding: var(--s6) var(--s6) var(--s7);
+      padding: var(--s5) var(--s5) var(--s6);
     }
   }
   /* 강제 색 모드에서는 배경색이 사라진다. 지금 화면의 표시가 남게 테두리를 두르고, 장식은 그리지 않는다. */

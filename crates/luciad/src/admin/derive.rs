@@ -180,6 +180,9 @@ fn activity_icon(kind: &str) -> &'static str {
         "character_edit" => "chat",
         "followup_create" | "followup_cancel" | "followup_done" | "promise_check" => "clock",
         "write_held" | "write_applied" | "write_failed" => "shield",
+        "ask_card" | "ask_approved" | "ask_failed" | "ask_stale" | "ask_refusal_cleared" => {
+            "shield"
+        }
         "web_search" => "search",
         "browser_open" | "browser_act" => "link",
         "browser_approval" | "browser_refused" | "browser_failed" => "shield",
@@ -188,6 +191,8 @@ fn activity_icon(kind: &str) -> &'static str {
         "action_requested" | "action_approved" | "action_denied" => "shield",
         "shell_net" => "link",
         "login_requested" | "login_ok" | "login_failed" | "login_input" => "shield",
+        "login_recipe" => "shield",
+        "login_approval" | "login_via" => "shield",
         "file_create" | "file_sent" | "file_download" => "upload",
         "expression_add" | "expression_remove" | "expression_edit" => "smile",
         "image_generate" | "image_admin" => "spark",
@@ -210,6 +215,9 @@ fn decorate_work(snap: &mut Value, s: &Snapshot) {
         json!({
             "open": v.goal.status.open(),
             "status_label": v.goal.status.label(),
+            // 맡은 구역(결정 0078 A4): 종류 이름표, 구역이면 끝 조건·완료가 없다.
+            "kind_label": v.goal.kind.label(),
+            "zone": v.goal.kind == lucia_store::GoalKind::Zone,
         })
     });
     each(
@@ -585,6 +593,12 @@ fn hardening_ui(raw: Option<&str>) -> Value {
 /// Lucia 자신: 기억 항목(스킬과 캐릭터는 `extra`).
 fn decorate_lucia(snap: &mut Value, s: &Snapshot) {
     each(snap, "/memories", &s.memories, memory_entry_ui);
+    each(
+        snap,
+        "/archived_memories",
+        &s.archived_memories,
+        memory_entry_ui,
+    );
 }
 
 /// 기억 항목의 갈래(`section_key`는 `consts.memory.sections[].key`와 같다).
@@ -592,6 +606,7 @@ pub(super) fn memory_entry_ui(e: &lucia_store::MemoryEntry) -> Value {
     json!({
         "section_key": e.section.as_str(),
         "section_label": e.section.label(),
+        "archived": e.archived_at.is_some(),
     })
 }
 
@@ -622,6 +637,9 @@ fn run_origin(run_id: Option<&str>) -> &'static str {
         "routine" => "반복 루틴(사람 없음)",
         "task" => "맡긴 작업(사람 없음)",
         "wrapup" => "하루 정리(사람 없음)",
+        "dream" => "꿈(사람 없음)",
+        "consolidate" => "꿈의 기억 통합(사람 없음)",
+        "evaluate" => "꿈의 자기 평가(사람 없음)",
         "retro" => "회고(사람 없음)",
         _ => "기타 실행",
     }
@@ -644,7 +662,7 @@ pub(super) fn skill_ui(s: &lucia_store::Skill) -> Value {
         "status_label": s.status.label(),
         "tone": tone,
         "usable": s.status.usable(),
-        "footprint": crate::skills::footprint_line(&s.footprint),
+        "footprint": crate::skill_care::footprint_line(s),
         "source_label": source,
         "can_approve": s.status == S::Pending,
         "can_restore": matches!(s.status, S::Stale | S::Archived),
@@ -1144,17 +1162,11 @@ fn expressions_table() -> Value {
 /// 브라우저: 화면 넘겨받기의 길이와 키 단추(결정 0017).
 fn browser_table() -> Value {
     // 키 이름은 브라우저 드라이버가 받는 값, 글은 단추에 적는 말이다(개편 전 브라우저 화면에서 옮겼다).
-    let keys: Vec<Value> = [
-        ("enter", "Enter"),
-        ("tab", "Tab"),
-        ("backspace", "⌫"),
-        ("escape", "Esc"),
-        ("up", "↑"),
-        ("down", "↓"),
-    ]
-    .iter()
-    .map(|(key, label)| json!({ "key": key, "label": label }))
-    .collect();
+    // 결정 0080 C4: 목록은 넘겨받기 한도와 같은 곳(`browser::handover::KEYS`)에서 온다(←, →, Home, End를 더했다).
+    let keys: Vec<Value> = crate::browser::handover::KEYS
+        .iter()
+        .map(|(key, label)| json!({ "key": key, "label": label }))
+        .collect();
     json!({
         "handover_max_secs": crate::browser::tools::HANDOVER_MAX.as_secs(),
         "handover_keys": keys,

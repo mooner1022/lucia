@@ -118,6 +118,11 @@ pub struct ToolDecl {
     pub timeout: Option<u64>,
     #[serde(default)]
     pub approval_ttl: Option<u64>,
+    /// 쓰기·돈 도구가 스스로 한도를 지킨다고 선언한다(예: 토스 애드온의 루시아 몫 원금 상한). 이 선언이 있는 도구만
+    /// 사용자가 관리 화면에서 "자율"(카드 없이 실행)로 둘 수 있다(결정 0075). 한도를 넘거나 한도 밖의 동작은 애드온이
+    /// 준비 단계에서 거절하거나 `proposal.confirm`으로 카드를 청한다.
+    #[serde(default)]
+    pub self_limited: bool,
 }
 
 fn empty_object() -> Value {
@@ -148,12 +153,16 @@ impl ToolDecl {
 
     /// 선언의 지문: 사용자가 등급을 확정한 뒤 이것이 바뀌면(효과·인자·설명·비공개) 다시 확인한다.
     pub fn decl_hash(&self) -> String {
-        let canon = json!({
+        let mut canon = json!({
             "description": self.description,
             "params": self.params,
             "effect": self.effect,
             "private": self.private,
         });
+        // 한도 선언은 있을 때만 지문에 넣는다(없는 도구의 지문이 판마다 바뀌지 않게).
+        if self.self_limited {
+            canon["self_limited"] = json!(true);
+        }
         hex(&Sha256::digest(canon.to_string().as_bytes()))
     }
 }
@@ -405,6 +414,12 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
             && !(1..=TIMEOUT_MAX).contains(&sec)
         {
             return Err(format!("tool {}: timeout은 1~{TIMEOUT_MAX}초", t.name));
+        }
+        if t.self_limited && t.effect == Effect::Read {
+            return Err(format!(
+                "tool {}: self_limited는 쓰기·돈 도구에만 쓴다",
+                t.name
+            ));
         }
         if let Some(ttl) = t.approval_ttl {
             let max = match t.effect {

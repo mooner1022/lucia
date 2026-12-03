@@ -2,7 +2,7 @@
 # 자료 사용 조건(본인 매매 목적, 제3자 배포 금지) 때문에 모든 도구는 private(여러 사람이 보는 대화에서 부르지 않는다)이다.
 id = "toss"
 name = "토스증권"
-version = "0.2.0"
+version = "0.3.1"
 about = "토스증권 Open API: 계좌·보유·시세·주문 내역 조회와, 승인 카드를 거치는 주문·정정·취소·조건 주문"
 python = ">=3.12"
 entry = "main.py"
@@ -426,9 +426,10 @@ params = '''
 
 [[tool]]
 name = "toss.order_place"
-description = "[돈] 주식 주문(매수·매도)을 승인 카드로 올린다. 매수는 루시아 가용 원금 안에서만, 매도는 루시아 몫 수량 안에서만(내 주식은 from_owner=true). 한도 안, 지정가 기본, 5분 안에 승인한다."
+description = "[돈] 주식 주문(매수·매도). 매수는 루시아 가용 원금 안에서만, 매도는 루시아 몫 수량 안에서만 한다(내 주식은 from_owner=true이고 늘 승인 카드). 사용자가 자율로 두면 몫 안의 주문은 카드 없이 나간다."
 effect = "money"
 private = true
+self_limited = true
 approval_ttl = 300
 timeout = 90
 params = '''
@@ -498,9 +499,10 @@ params = '''
 
 [[tool]]
 name = "toss.order_modify"
-description = "[돈] 미체결 주문의 가격(국내는 수량도)을 정정하는 승인 카드를 올린다. 루시아가 낸 매수의 금액을 늘리면 가용 원금 안에서만 된다. 새 주문 번호가 나온다. order_id는 toss.orders에서."
+description = "[돈] 미체결 주문의 가격(국내는 수량도)을 정정한다. 루시아가 낸 주문은 가용 원금 안에서(자율이면 카드 없이), 그 밖의 주문은 늘 승인 카드. 새 주문 번호가 나온다. order_id는 toss.orders에서."
 effect = "money"
 private = true
+self_limited = true
 approval_ttl = 300
 timeout = 90
 params = '''
@@ -542,9 +544,10 @@ params = '''
 
 [[tool]]
 name = "toss.order_cancel"
-description = "[돈] 미체결 주문을 취소하는 승인 카드를 올린다. order_id는 toss.orders에서 받은 값 그대로."
+description = "[돈] 미체결 주문을 취소한다. 루시아가 낸 주문은 자율이면 카드 없이, 그 밖의 주문은 늘 승인 카드. order_id는 toss.orders에서 받은 값 그대로."
 effect = "money"
 private = true
+self_limited = true
 approval_ttl = 300
 timeout = 90
 params = '''
@@ -564,9 +567,10 @@ params = '''
 
 [[tool]]
 name = "toss.conditional_order_place"
-description = "[돈] 조건 주문(SINGLE·OCO·OTO)을 승인 카드로 올린다. 감시가에 닿으면 자동으로 주문이 나간다. 매수는 루시아 가용 원금을 발동 때까지 묶고 매도는 루시아 몫 수량 안에서만(내 주식은 from_owner). 만료일 필수."
+description = "[돈] 조건 주문(SINGLE·OCO·OTO): 감시가에 닿으면 자동으로 주문이 나간다. 매수는 루시아 가용 원금을 발동 때까지 묶고 매도는 루시아 몫 수량 안에서만(내 주식은 from_owner, 늘 카드). 자율이면 몫 안은 카드 없이. 만료일 필수."
 effect = "money"
 private = true
+self_limited = true
 approval_ttl = 300
 timeout = 90
 params = '''
@@ -683,9 +687,10 @@ params = '''
 
 [[tool]]
 name = "toss.conditional_order_cancel"
-description = "[돈] 조건 주문을 취소하는 승인 카드를 올린다. conditional_order_id는 toss.conditional_orders에서 받은 값 그대로."
+description = "[돈] 조건 주문을 취소한다. 루시아가 건 것은 자율이면 카드 없이, 그 밖의 것은 늘 승인 카드. conditional_order_id는 toss.conditional_orders에서."
 effect = "money"
 private = true
+self_limited = true
 approval_ttl = 300
 timeout = 90
 params = '''

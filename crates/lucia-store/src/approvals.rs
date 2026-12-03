@@ -278,6 +278,15 @@ impl Store {
         Ok(out)
     }
 
+    /// `since` 뒤(포함하지 않음)에 닫힌(답·만료) 요청, 닫힌 때 순서로. 숙고의 카드 답 깨움(결정 0078 A2-라)이 본다.
+    pub fn approvals_decided_since(&self, since: DateTime<Utc>) -> Result<Vec<Approval>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM approvals WHERE decided_at > ?1 ORDER BY decided_at, rowid"
+        ))?;
+        let rows = stmt.query_map([ts(since)], approval_row)?;
+        rows.map(|r| approval_from(r?)).collect()
+    }
+
     /// 최근 요청(관리 페이지용).
     pub fn recent_approvals(&self, limit: usize) -> Result<Vec<Approval>> {
         let mut stmt = self.conn.prepare(&format!(

@@ -127,6 +127,14 @@ pub enum RunProfile {
     /// 목표 점검(결정 0032, 사람 없음): 브리핑 등급(읽기, 로컬 쓰기, 위임 사이트 읽기)에 목표 도구와 자기 목표의
     /// 하위 루틴·후속 조치 관리, 감시 제안(카드)을 더한다. 사이트 위임은 만들거나 넓히지 못한다.
     GoalReview,
+    /// 숙고(결정 0078 A2-라, 사람 없음): Lucia가 스스로 깨어 생각하는 한 턴. 브리핑 등급(읽기, 로컬 쓰기)에서 브라우저와
+    /// 코드 실행을 빼고(긴 일은 조용한 작업으로 넘긴다) 목표 읽기·스킬 읽기·숙고 도구를 더한다. 쓰기는 틀이 정한다.
+    Ponder,
+    /// 꿈의 기억 통합(결정 0079 B2-나, 사람 없음): 기억 읽기·찾기와 `memory_consolidate`, 보고만. 찾기·부르기도
+    /// 없다(기억 쓰기를 다른 도구로 돌아가 검증을 건너뛰지 못하게).
+    Dream,
+    /// 꿈의 자기 평가(결정 0079 B3-가, 사람 없음): `lessons_submit`과 보고만. 기억·찾기·부르기도 없다.
+    DreamEval,
 }
 
 impl RunProfile {
@@ -194,27 +202,43 @@ impl RunProfile {
                 ],
                 ExternalWrite,
                 false,
-            ),
+            )
+            // 밖으로 나가는 일은 카드로(결정 0078 A3-나 1절).
+            .with_outward_cards(),
             // 브리핑: 읽기와 기억 쓰기, 후속 조치 등록. 외부 쓰기 없음(명세: 백그라운드는 쓰기 도구를 뺀다).
             // 브라우저는 읽기만이고, 사용자가 위임한 사이트로만 나간다(결정 0028·0029, 브라우저 도구가 본다).
             // 목표 도구는 맡은 목표의 진행 기록만 남긴다(목표의 하위 후속 조치, 서버가 본다).
+            // 작업 갈래(결정 0078 A2-다): 조용한 작업 만들기(`task_start`, 틀이 정한다)와 목록 보기. 말 더하기·취소는
+            // 사람만 한다.
             Self::Background | Self::FollowupLimited => Policy::new(
                 &[
-                    Report, Memory, Google, Files, Followups, Browser, Code, Goals, App,
+                    Report, Memory, Google, Files, Followups, Browser, Code, Goals, App, Tasks,
                     // 애드온은 사용자가 "사람 없이도"를 켠 읽기 도구만.
                     AddonReads,
                 ],
                 LocalWrite,
                 false,
-            ),
-            Self::GoalReview => Policy::new(
+            )
+            .with_outward_cards(),
+            // 숙고: 브라우저·코드·그림·패키지·안드로이드는 없다(긴 일은 조용한 작업, task_start).
+            Self::Ponder => Policy::new(
                 &[
-                    Report, Memory, Google, Files, Followups, Browser, Code, Routines, Watches,
-                    Goals, AddonReads,
+                    Report, Memory, Google, Files, Followups, Goals, Tasks, Skills, AddonReads,
+                    Ponder,
                 ],
                 LocalWrite,
                 false,
-            ),
+            )
+            .with_outward_cards(),
+            Self::GoalReview => Policy::new(
+                &[
+                    Report, Memory, Google, Files, Followups, Browser, Code, Routines, Watches,
+                    Goals, Tasks, AddonReads,
+                ],
+                LocalWrite,
+                false,
+            )
+            .with_outward_cards(),
             Self::ReportOnly => Policy::new(&[Report], Read, false),
             // 관리 페이지 "기억해 줘": 사람이 시작했으므로 지우기도 된다.
             Self::Remember => Policy::new(&[Report, Memory], LocalWrite, true),
@@ -224,15 +248,23 @@ impl RunProfile {
             Self::Followup => Policy::new(
                 &[
                     Report, Memory, Google, Files, Followups, Browser, Skills, Discord, Code,
-                    Routines, Goals,
+                    Routines, Goals, Tasks,
                     // 대화에서 건 후속 조치·루틴 깨우기는 맡긴 일이다: 애드온 읽기와 쓰기 카드(돈은 없다).
                     Addons, AddonReads,
                 ],
                 ExternalWrite,
                 false,
-            ),
+            )
+            .with_outward_cards(),
             Self::PromiseCheck => Policy::new(&[Followups], LocalWrite, false),
             Self::Wrapup => Policy::new(&[Report, Memory], LocalWrite, false),
+            // 꿈의 통합: 기억 갈래를 열되 이름으로 좁힌다(읽기·찾기만, 쓰기는 통합 도구로만).
+            Self::Dream => Policy::new(&[Report, Memory, Dream], LocalWrite, false)
+                .only(crate::tools::DREAM_TOOLS),
+            // 꿈의 자기 평가: 꿈 갈래에서 교훈 도구만(통합 도구는 통합 실행에만).
+            Self::DreamEval => {
+                Policy::new(&[Report, Dream], LocalWrite, false).only(crate::lessons::EVAL_TOOLS)
+            }
             Self::Retro => Policy::new(&[Skills, SkillWrite], LocalWrite, false),
             Self::Dev => Policy::new(&[Report, TaskRun, Skills, DevPush], ExternalWrite, false),
             Self::TaskLimited => Policy::new(
@@ -242,7 +274,8 @@ impl RunProfile {
                 ],
                 LocalWrite,
                 false,
-            ),
+            )
+            .with_outward_cards(),
         }
     }
 }

@@ -31,7 +31,7 @@ body {
   margin: 0;
   font-family: var(--font);
   font-size: var(--fs-body);
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--text);
   background: var(--bg);
   word-break: keep-all;
@@ -162,6 +162,16 @@ textarea {
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
+}
+
+/* 터치 화면: 본문 글자와 줄 높이를 넉넉히 둔다(문장 속 링크 한 줄이 24px 누를 자리가 된다). 촘촘한 값은 마우스 화면의 것이다. */
+@media (pointer: coarse) {
+  :root {
+    --fs-body: 0.9375rem;
+  }
+  body {
+    line-height: 1.6;
+  }
 }
 
 /* 터치 화면: 입력 글자가 16px보다 작으면 iOS가 화면을 확대한다. */

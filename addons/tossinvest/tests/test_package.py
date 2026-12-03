@@ -34,7 +34,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_header(self):
         m = self.m
-        self.assertEqual((m["id"], m["name"], m["version"]), ("toss", "토스증권", "0.2.0"))
+        self.assertEqual((m["id"], m["name"], m["version"]), ("toss", "토스증권", "0.3.1"))
         self.assertTrue(re.fullmatch(r"[a-z][a-z0-9_]{1,23}", m["id"]))
         self.assertLessEqual(len(m["about"]), 200)
         self.assertNotIn("\n", m["about"])
@@ -64,8 +64,10 @@ class ManifestTest(unittest.TestCase):
                 self.assertTrue(1 <= t["timeout"] <= 120, name)
             if t["effect"] == "money":
                 self.assertEqual(t["approval_ttl"], 300, name)
+                self.assertIs(t.get("self_limited"), True, name)  # 애드온이 스스로 한도를 지킨다고 선언해야 사용자가 자율로 둘 수 있다
             else:
                 self.assertNotIn("approval_ttl", t, name)
+                self.assertNotIn("self_limited", t, name)
 
     def test_settings_and_secrets(self):
         names = set()
@@ -202,6 +204,7 @@ class WiringTest(unittest.TestCase):
                          phase="prepare")
         self.assertTrue(prep["ok"], prep)
         proposal = prep["proposal"]
+        self.assertIs(proposal["confirm"], False)  # 루시아 몫 안의 동작: 자율이면 카드 없이
         self.assertTrue(proposal["title"].startswith("삼성전자(005930) 매수 10주"))
         self.assertLessEqual(len(proposal["lines"]), 12)
         done = self.call(addon, "toss.order_place", phase="commit", action="c" * 32, payload=proposal["payload"])
@@ -210,6 +213,32 @@ class WiringTest(unittest.TestCase):
         sent = [c for c in self.fake.calls if c["method"] == "POST" and c["path"] == "/api/v1/orders"]
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["body"]["clientOrderId"], "c" * 32)
+
+    def test_confirm_and_autonomous_travel_through_the_sdk_frames(self):
+        addon, _ = self.build()
+        owner = {"symbol": "005930", "side": "SELL", "quantity": "1", "price": "70000", "from_owner": True}
+        prep = self.call(addon, "toss.order_place", owner, phase="prepare")
+        self.assertTrue(prep["ok"], prep)
+        self.assertIs(prep["proposal"]["confirm"], True)  # 내 주식 매도는 자율이어도 카드
+        self.assertEqual(prep["proposal"]["payload"]["book"], "owner")
+        big = {"symbol": "005930", "side": "BUY", "quantity": "1429", "price": "70000"}
+        auto = {"initiator": "autonomous", "autonomous": True}
+        self.fake.buying_power["KRW"] = "100000000000"
+        addon.settings = dict(addon.settings, max_order_krw="5000000000", daily_max_krw="9000000000",
+                              lucia_principal_krw="100000000000", allow_high_value=True)
+        res = self.call(addon, "toss.order_place", big, phase="prepare", context=auto)
+        self.assertTrue(res["ok"], res)
+        self.assertIs(res["proposal"]["payload"]["body"]["confirmHighValueOrder"], True)
+        self.assertIs(res["proposal"]["confirm"], True)  # 고액 확인 플래그가 들면 자율이어도 카드로
+        payload = res["proposal"]["payload"]
+        done = self.call(addon, "toss.order_place", phase="commit", action="d" * 32, payload=payload, context=auto)
+        self.assertFalse(done["ok"])
+        self.assertEqual(done["error"]["code"], "high_value_refused")  # 실행 프레임의 autonomous가 닿았다: 카드 없이는 하지 않는다
+        sent = [c for c in self.fake.calls if c["method"] == "POST" and c["path"] == "/api/v1/orders"]
+        self.assertEqual(sent, [])
+        done = self.call(addon, "toss.order_place", phase="commit", action="e" * 32, payload=payload,
+                         context={"initiator": "approved", "autonomous": False})
+        self.assertTrue(done["ok"], done)  # 카드로 승인된 실행이면 된다
 
     def test_errors_become_error_frames(self):
         addon, _ = self.build()

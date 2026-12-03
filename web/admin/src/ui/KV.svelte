@@ -12,6 +12,6 @@
     container: kv / inline-size;
     display: flex;
     flex-direction: column;
-    gap: var(--s2);
+    gap: var(--s1);
   }
 </style>

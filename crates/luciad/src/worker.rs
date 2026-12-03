@@ -23,6 +23,8 @@ use crate::scheduler::{self, Clock, DueJob};
 const IDLE_CHECK: Duration = Duration::from_secs(300);
 /// 감시 타이머 주기(결정 0036). 감시마다 간격은 따로 본다.
 const WATCH_TICK: Duration = Duration::from_secs(60);
+/// 숙고 확인 주기(결정 0078 A2-라). 꺼져 있으면 설정 하나만 읽는다.
+const PONDER_TICK: Duration = Duration::from_secs(60);
 
 // 채팅이 커도(답장 원문·장소, 결정 0024) 큐에 64개까지라 상자에 넣지 않는다.
 #[allow(clippy::large_enum_variant)]
@@ -106,6 +108,8 @@ pub mod actions {
     pub const DAILY_WRAPUP: &str = "daily_wrapup";
     /// 주기 점검(결정 0015, 모델 없음): 진행 상태를 훑어 소식을 쌓는다.
     pub const PERIODIC_CHECK: &str = "periodic_check";
+    /// 꿈(결정 0079): 밤의 정리. 페이로드 `{"manual": true}`면 관리 화면의 "지금".
+    pub const DREAM: &str = crate::dream::ACTION;
 }
 
 /// 동작별 마지막 실행 결과(관리 화면의 "지금 실행" 옆에 보인다). 설정 `last_run.<동작>`에 JSON으로 둔다.
@@ -204,6 +208,9 @@ pub async fn run_worker<R, C, S, F>(
     if cut > 0 {
         tracing::warn!(cut, "다시 떠서 끊긴 생각 전달을 닫았다");
     }
+    // 숙고(결정 0078 A2-라): 끊긴 턴을 닫고(쥔 깨움은 한 번 다시 기다린다) 큐 밖 전용 타이머를 띄운다.
+    engine.close_ponder_turns(crate::engine::ponder::RESTART_REASON);
+    let ponderer = spawn_ponderer(&engine, &signal_tx);
     let mut retry_routine = recovered.routine.is_some();
     // 복구가 도는 동안 도착한 메시지는 받은 편지함과 큐 양쪽에 있다: 복구로 처리한 것은 큐에서 왔을 때 넘긴다.
     let mut recovered_keys: std::collections::HashSet<String> = recovered
@@ -239,6 +246,7 @@ pub async fn run_worker<R, C, S, F>(
                 engine.rearm_routines();
                 engine.rearm_goals();
                 engine.expire_stale_tasks();
+                engine.resume_card_waits();
                 if let Err(err) = engine.flush_notices().await {
                     tracing::warn!(%err, "소식 묶음을 보내지 못했다");
                 }
@@ -356,7 +364,16 @@ pub async fn run_worker<R, C, S, F>(
                 if let Err(err) = engine.idle_prep_if_due().await {
                     tracing::warn!(%err, "유휴 시간 준비 실패");
                 }
+                // 미룬 꿈의 모델 단계(결정 0079 B2): 조용해지면 잇고, 그 밤 18시가 지나면 건너뛰고 닫는다(큐 안).
+                if let Some(out) = engine.dream_resume_if_due().await {
+                    engine.record_last_run(actions::DREAM, out.ok, &out.text);
+                    if !out.ok {
+                        engine.alert(format!("꿈(이어서): {}", out.text)).await;
+                    }
+                }
                 deliver_thoughts(&engine).await;
+                // 밤사이 확인이 필요한 것의 묶음 카드(결정 0079 B3-나): 브리핑이 없는 날의 08:00 뒤 첫 유휴.
+                engine.dream_bundle_if_due();
                 if let Err(err) = engine.escalate_nudges().await {
                     tracing::warn!(%err, "마감 독촉 실패");
                 }
@@ -391,6 +408,52 @@ pub async fn run_worker<R, C, S, F>(
     if let Some(w) = watcher {
         w.abort();
     }
+    ponderer.abort();
+}
+
+/// 숙고의 타이머(결정 0078 A2-라): 60초마다 큐 밖에서 [`Engine::ponder_if_due`]. 턴은 이 타이머 안에서 돌고(한 번에 하나,
+/// `pondering`), 그동안에도 대화는 큐에서 바로 답한다. 한 바퀴가 패닉해도 타이머는 살아 다음 바퀴를 돈다.
+fn spawn_ponderer<R, C>(
+    engine: &Arc<Engine<R, C>>,
+    done: &mpsc::UnboundedSender<()>,
+) -> tokio::task::JoinHandle<()>
+where
+    R: AgentRunner + 'static,
+    C: ChannelAdapter + 'static,
+{
+    let engine = engine.clone();
+    let done = done.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(PONDER_TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut alerted = false;
+        loop {
+            tick.tick().await;
+            let round = std::panic::AssertUnwindSafe(engine.ponder_if_due());
+            match futures_util::FutureExt::catch_unwind(round).await {
+                Ok(Ok(Some(run))) => {
+                    tracing::info!(turn = run.turn.id, outcome = %run.turn.outcome, "숙고 턴");
+                    // 말을 걸었으면 큐로 알려 바로 전달하게 한다(말 보내기는 큐 안에서).
+                    if run.turn.outcome == "spoke" {
+                        let _ = done.send(());
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(err)) => tracing::warn!(%err, "숙고 턴 실패"),
+                Err(_) => {
+                    tracing::error!("숙고 중 패닉");
+                    engine.close_ponder_turns("숙고 중 오류로 끊겼다");
+                    engine.end_ponder();
+                    if !alerted {
+                        alerted = true;
+                        engine
+                            .alert("숙고 중 오류가 났습니다(다음 확인부터 다시 봅니다). 로그를 확인해 주세요.".into())
+                            .await;
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// 작업 큐에서 꺼낸 것. 큐(64개)와 같은 까닭으로 상자에 넣지 않는다.
@@ -703,35 +766,18 @@ where
             }
             outcome.map(|_| ())
         }
-        actions::DAILY_WRAPUP => {
-            use crate::engine::wrapup::WrapupOutcome;
-            let result = engine.daily_wrapup().await;
-            let pruned = |n: usize| {
-                if n > 0 {
-                    format!(", 원본 {n}건 지움")
-                } else {
-                    String::new()
-                }
-            };
-            match &result {
-                Ok(WrapupOutcome::Nothing { deleted }) => engine.record_last_run(
-                    actions::DAILY_WRAPUP,
-                    true,
-                    &format!("새 대화가 없어 모델을 부르지 않음{}", pruned(*deleted)),
-                ),
-                Ok(WrapupOutcome::Skipped(why)) => {
-                    engine.record_last_run(actions::DAILY_WRAPUP, true, &format!("건너뜀: {why}"))
-                }
-                Ok(WrapupOutcome::Done { summary, deleted }) => engine.record_last_run(
-                    actions::DAILY_WRAPUP,
-                    true,
-                    &format!("{summary}{}", pruned(*deleted)),
-                ),
-                Err(err) => {
-                    engine.record_last_run(actions::DAILY_WRAPUP, false, &format!("{err:#}"))
-                }
+        // 꿈과 되새김이 켜져 있으면 꿈(04:30)에 맡기고 비킨다(결정 0079 B2).
+        actions::DAILY_WRAPUP => engine.daily_wrapup_routine().await,
+        actions::DREAM => {
+            let out = engine
+                .dream(payload["manual"].as_bool().unwrap_or(false))
+                .await;
+            engine.record_last_run(actions::DREAM, out.ok, &out.text);
+            if out.ok {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!("꿈: {}", out.text))
             }
-            result.map(|_| ())
         }
         actions::PERIODIC_CHECK => {
             let result = engine.periodic_check();

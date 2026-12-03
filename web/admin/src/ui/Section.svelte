@@ -51,11 +51,11 @@
   /* 구역 카드: 흰 옷감 한 폭. 제목은 카드 왼쪽 가장자리에서 나온 쪽빛 띠다(허리띠).
      띠와 오른쪽 것(배지, 링크, 단추)이 한 줄에 놓인다: 제목과 그 구역의 동작이 같은 높이에서 읽힌다. */
   section {
-    --pad: var(--s5);
+    --pad: var(--s4);
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--s4);
+    gap: var(--s3);
     padding: var(--pad);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
@@ -90,8 +90,8 @@
     align-items: center;
     gap: var(--s2);
     max-width: 100%;
-    min-height: 2rem;
-    padding: 0.3rem 1.1rem 0.3rem var(--pad);
+    min-height: 1.75rem;
+    padding: 0.2rem 1rem 0.2rem var(--pad);
     border-radius: 0 1.05rem 1.05rem 0;
     background: linear-gradient(120deg, var(--band), var(--band-2));
     color: var(--on-band);
@@ -173,12 +173,12 @@
   .body {
     display: flex;
     flex-direction: column;
-    gap: var(--s4);
+    gap: var(--s3);
   }
   /* 소제목은 새 묶음의 시작이다: 위쪽을 더 띄우고 선을 그어, 앞 묶음이 아니라 뒤따르는 것과 붙어 보이게 한다. */
   .body > :global(h3:not(:first-child)) {
-    margin-top: var(--s2);
-    padding-top: var(--s4);
+    margin-top: var(--s1);
+    padding-top: var(--s3);
     border-top: 1px solid var(--border);
   }
   /* 접힌 펼침이 잇달아 놓이면 한 묶음으로 붙인다(목록 줄 안의 펼침과 같은 간격). */
@@ -202,7 +202,7 @@
   }
   @media (max-width: 40rem) {
     section {
-      --pad: var(--s4);
+      --pad: var(--s3);
       border-radius: var(--r-md);
     }
     footer {

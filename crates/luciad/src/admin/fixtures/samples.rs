@@ -75,7 +75,7 @@ fn act(id: i64, kind: &str, summary: &str, m: u32) -> Activity {
 }
 
 /// 모두 연결되고 정상인 상태.
-pub(super) fn healthy() -> Snapshot {
+pub(in crate::admin) fn healthy() -> Snapshot {
     let now = kst(16, 19, 30);
     Snapshot {
         browser: Some(crate::admin::snapshot::BrowserView {
@@ -89,13 +89,132 @@ pub(super) fn healthy() -> Snapshot {
                     origin: "https://quasarzone.com".into(),
                     saved: true,
                     username: Some("me".into()),
+                    label: String::new(),
+                    builtin: true,
+                    login_host: "quasarzone.com".into(),
+                    realm: Vec::new(),
+                    realm_domain: None,
+                    state: lucia_store::SessionState::Ok,
+                    state_note: String::new(),
+                    state_at: Some(now - chrono::Duration::hours(2)),
+                    last_login_at: Some(now - chrono::Duration::hours(2)),
+                    marked: true,
+                    factors: Default::default(),
+                    recipe: Some(crate::browser::logins::recipes::RecipeInfo {
+                        state: lucia_store::RecipeState::Approved,
+                        source: lucia_store::RecipeSource::Builtin,
+                        lines: vec![
+                            "① https://quasarzone.com/login 을(를) 연다".into(),
+                            "② 아이디를 넣는다(이름 없는 입력칸)".into(),
+                            "③ 비밀번호를 넣는다(이름 없는 비밀번호 칸)".into(),
+                            "④ ‘로그인’을(를) 누른다".into(),
+                            "⑤ 보이는 비밀번호 칸이 사라지면 로그인된 것으로 본다".into(),
+                        ],
+                        approved_at: now - chrono::Duration::days(3),
+                        fail_count: 0,
+                        last_ok_at: Some(now - chrono::Duration::hours(2)),
+                        last_fail_at: None,
+                        last_fail_note: String::new(),
+                    }),
+                    via: None,
+                    approval_left: None,
                 },
                 crate::browser::logins::SiteStatus {
                     id: "www.example.com".into(),
-                    name: "www.example.com".into(),
+                    name: "학교".into(),
                     origin: "https://www.example.com".into(),
                     saved: false,
                     username: Some("me2".into()),
+                    label: "학교".into(),
+                    builtin: false,
+                    login_host: "www.example.com".into(),
+                    realm: vec!["lms.example.org".into()],
+                    realm_domain: Some("example.com".into()),
+                    state: lucia_store::SessionState::NeedsHuman,
+                    state_note: "추가 보안 확인".into(),
+                    state_at: Some(now - chrono::Duration::minutes(30)),
+                    last_login_at: None,
+                    marked: false,
+                    factors: crate::browser::logins::factors::FactorStatus {
+                        factors: vec!["totp".into(), "mail".into()],
+                        mail_sender: "@mail.example.com".into(),
+                        totp: true,
+                    },
+                    recipe: Some(crate::browser::logins::recipes::RecipeInfo {
+                        state: lucia_store::RecipeState::NeedsCheck,
+                        source: lucia_store::RecipeSource::Lucia,
+                        lines: vec![
+                            "① https://www.example.com/login 을(를) 연다".into(),
+                            "② ‘학교 선택’을(를) 누른다".into(),
+                            "③ 비밀번호를 넣는다(로그인 폼)".into(),
+                            "④ 쿠키 ‘SESSION’이(가) 있으면 로그인된 것이다".into(),
+                        ],
+                        approved_at: now - chrono::Duration::days(1),
+                        fail_count: 2,
+                        last_ok_at: None,
+                        last_fail_at: Some(now - chrono::Duration::minutes(30)),
+                        last_fail_note: "로그인 레시피의 2번째 단계가 맞지 않았다: ‘학교 선택’: 요소가 보이지 않는다".into(),
+                    }),
+                    via: None,
+                    // 다른 기기의 승인을 기다리는 중(결정 0080 C4).
+                    approval_left: Some(160),
+                },
+                // 다른 계정으로 로그인(결정 0080 C4): 그 회사 계정과 그 계정으로 들어가는 서비스.
+                crate::browser::logins::SiteStatus {
+                    id: "accounts.kakao.com".into(),
+                    name: "카카오".into(),
+                    origin: "https://accounts.kakao.com".into(),
+                    saved: true,
+                    username: Some("me@example.com".into()),
+                    label: "카카오".into(),
+                    builtin: false,
+                    login_host: "accounts.kakao.com".into(),
+                    realm: Vec::new(),
+                    realm_domain: Some("kakao.com".into()),
+                    state: lucia_store::SessionState::Ok,
+                    state_note: String::new(),
+                    state_at: Some(now - chrono::Duration::hours(5)),
+                    last_login_at: Some(now - chrono::Duration::hours(5)),
+                    marked: true,
+                    factors: Default::default(),
+                    recipe: None,
+                    via: None,
+                    approval_left: None,
+                },
+                crate::browser::logins::SiteStatus {
+                    id: "shop.example.net".into(),
+                    name: "쇼핑".into(),
+                    origin: "https://shop.example.net".into(),
+                    saved: true,
+                    username: None,
+                    label: "쇼핑".into(),
+                    builtin: false,
+                    login_host: "shop.example.net".into(),
+                    realm: vec!["kauth.kakao.com".into()],
+                    realm_domain: Some("example.net".into()),
+                    state: lucia_store::SessionState::Ok,
+                    state_note: String::new(),
+                    state_at: Some(now - chrono::Duration::hours(1)),
+                    last_login_at: Some(now - chrono::Duration::hours(1)),
+                    marked: true,
+                    factors: Default::default(),
+                    recipe: Some(crate::browser::logins::recipes::RecipeInfo {
+                        state: lucia_store::RecipeState::Approved,
+                        source: lucia_store::RecipeSource::Lucia,
+                        lines: vec![
+                            "① https://shop.example.net/login 을(를) 연다".into(),
+                            "② ‘카카오로 로그인’을(를) 누른다".into(),
+                            "③ ‘동의하고 계속하기’을(를) 누른다(처음에만 나오는 화면: 5초 안에 보이지 않으면 건너뛴다)".into(),
+                            "④ 쿠키 ‘SHOP_SESSION’이(가) 있으면 로그인된 것이다".into(),
+                        ],
+                        approved_at: now - chrono::Duration::days(2),
+                        fail_count: 0,
+                        last_ok_at: Some(now - chrono::Duration::hours(1)),
+                        last_fail_at: None,
+                        last_fail_note: String::new(),
+                    }),
+                    via: Some("accounts.kakao.com".into()),
+                    approval_left: None,
                 },
             ],
             blocked: vec!["ads.example.com".into(), "<b>x.example</b>".into()],
@@ -236,6 +355,7 @@ pub(super) fn healthy() -> Snapshot {
                 revision: 7,
                 created_at: kst(16, 9, 0),
                 updated_at: kst(16, 19, 10),
+                archived_at: None,
             },
             lucia_store::MemoryEntry {
                 slug: "devices".into(),
@@ -246,8 +366,20 @@ pub(super) fn healthy() -> Snapshot {
                 revision: 9,
                 created_at: kst(16, 9, 0),
                 updated_at: kst(16, 18, 0),
+                archived_at: None,
             },
         ],
+        archived_memories: vec![lucia_store::MemoryEntry {
+            slug: "old-trip".into(),
+            section: lucia_store::MemorySection::Topic,
+            title: "지난 여행 준비".into(),
+            summary: "10월 부산 여행의 숙소와 기차표".into(),
+            body: "- 숙소: 해운대\n- 기차: KTX 오전".into(),
+            revision: 12,
+            created_at: kst(16, 9, 0),
+            updated_at: kst(16, 9, 30),
+            archived_at: Some(kst(16, 18, 30)),
+        }],
         last_remember: None,
         compact_at_tokens: Some(100_000),
         rotate_tokens: 150_000,
@@ -424,6 +556,7 @@ pub(super) fn fresh() -> Snapshot {
     };
     s.session = None;
     s.memories.clear();
+    s.archived_memories.clear();
     s.approvals.clear();
     s.activity.clear();
     s.last_precheck = None;
@@ -639,6 +772,7 @@ pub(super) fn full() -> Snapshot {
             revision: 3,
             created_at: h(5),
             updated_at: h(1),
+            archived_at: None,
         },
         lucia_store::MemoryEntry {
             slug: q("mem-topic"),
@@ -649,6 +783,7 @@ pub(super) fn full() -> Snapshot {
             revision: 2,
             created_at: h(5),
             updated_at: h(2),
+            archived_at: None,
         },
         lucia_store::MemoryEntry {
             slug: q("mem-area"),
@@ -659,6 +794,7 @@ pub(super) fn full() -> Snapshot {
             revision: 1,
             created_at: h(5),
             updated_at: h(3),
+            archived_at: None,
         },
     ];
 
@@ -678,6 +814,8 @@ pub(super) fn full() -> Snapshot {
                 created_at: h(30),
                 updated_at: h(2),
                 closed_at: None,
+                kind: lucia_store::GoalKind::Goal,
+                overrides: "{}".into(),
             },
             log: vec![lucia_store::GoalLog {
                 at: h(2),
@@ -714,8 +852,37 @@ pub(super) fn full() -> Snapshot {
                 created_at: h(30),
                 updated_at: h(2),
                 closed_at: None,
+                kind: lucia_store::GoalKind::Goal,
+                overrides: "{}".into(),
             },
             log: Vec::new(),
+            children: Vec::new(),
+        },
+        // 맡은 구역(결정 0078 A4): 끝 조건이 없고 덮어쓰기가 있다.
+        GoalView {
+            goal: lucia_store::Goal {
+                id: q("goal-z"),
+                title: q("goal-z-title"),
+                purpose: q("goal-z-purpose"),
+                success: String::new(),
+                deadline: None,
+                status: lucia_store::GoalStatus::Active,
+                interests: String::new(),
+                review_every_hours: 24,
+                // 홈 "곧 올 일"(여섯 줄)의 있던 줄을 밀어내지 않게 뒤에 둔다.
+                next_review_at: Some(now + Duration::days(3)),
+                conversation: None,
+                created_at: h(30),
+                updated_at: h(2),
+                closed_at: None,
+                kind: lucia_store::GoalKind::Zone,
+                overrides: r#"{"goal_create":"quiet"}"#.into(),
+            },
+            log: vec![lucia_store::GoalLog {
+                at: h(4),
+                kind: "review".into(),
+                text: q("goal-z-log"),
+            }],
             children: Vec::new(),
         },
         GoalView {
@@ -733,6 +900,8 @@ pub(super) fn full() -> Snapshot {
                 created_at: h(30),
                 updated_at: h(2),
                 closed_at: Some(h(1)),
+                kind: lucia_store::GoalKind::Goal,
+                overrides: "{}".into(),
             },
             log: Vec::new(),
             children: Vec::new(),
@@ -796,6 +965,8 @@ pub(super) fn full() -> Snapshot {
             repo: None,
             sandbox: None,
             base: None,
+            cause: String::new(),
+            tainted: false,
         };
     s.tasks_open = vec![
         task("task-run", lucia_core::TaskStatus::Running, true, false),
@@ -1225,6 +1396,9 @@ pub(super) fn full() -> Snapshot {
         b.sites[1].name = q("site-b-name");
         b.sites[1].origin = format!("https://{}.example.test", q("site-b"));
         b.sites[1].username = Some(q("site-b-user"));
+        b.sites[1].label = q("site-b-label");
+        b.sites[1].state_note = q("site-b-state-note");
+        b.sites[1].realm = vec![format!("{}.example.test", q("site-b-realm"))];
         b.blocked = vec![q("blocked-a"), q("blocked-b")];
         b.recent_blocks[0].host = q("recent-block-host");
         b.recent_blocks[0].blocked = Some(q("recent-block-why"));
@@ -1511,6 +1685,10 @@ fn tool(name: &str, description: String, effect: Effect, grade: Grade) -> ToolVi
         grade: grade.as_str().into(),
         grade_label: grade.label().into(),
         unattended: false,
+        autonomous: false,
+        can_autonomous: false,
+        autonomy_paused: false,
+        autonomy_held: false,
         changed: false,
         grades: grade_options(effect),
         served: true,
@@ -1543,6 +1721,7 @@ fn addon(id: &str, state: &str, state_label: &str) -> AddonView {
         review: None,
         previous: None,
         running_version: None,
+        money_daily_max: crate::addons::MONEY_DAILY_MAX,
         state: state.into(),
         state_label: state_label.into(),
         state_detail: None,
@@ -1684,6 +1863,31 @@ fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
                 &["symbol", "text"],
             ),
         ),
+        decl(
+            "toss.watchlist",
+            t(
+                "관심 종목 목록에 종목을 더하거나 뺀다(바깥에 남는다).",
+                "addon-toss-watchlist",
+            ),
+            Effect::Write,
+            schema(
+                &[("symbol", "종목 코드"), ("action", "add 또는 remove")],
+                &["symbol", "action"],
+            ),
+        ),
+        decl(
+            "toss.order_modify",
+            t("접수한 주문의 가격이나 수량을 바꾼다.", "addon-toss-modify"),
+            Effect::Money,
+            schema(
+                &[
+                    ("order_id", "주문 번호"),
+                    ("price", "새 가격"),
+                    ("quantity", "새 수량"),
+                ],
+                &["order_id"],
+            ),
+        ),
     ];
     let mut tool_views = vec![
         tool(
@@ -1717,15 +1921,21 @@ fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
             Effect::Read,
             Grade::Pending,
         ),
-        tool(
-            "toss.order_place",
-            tools[4].description.clone(),
-            Effect::Money,
-            Grade::Money,
-        ),
+        // 한도 안에서 카드 없이 실행하도록 둔 돈 도구다.
+        ToolView {
+            autonomous: true,
+            can_autonomous: true,
+            ..tool(
+                "toss.order_place",
+                tools[4].description.clone(),
+                Effect::Money,
+                Grade::Money,
+            )
+        },
         // 확정한 뒤 선언이 바뀌어 다시 확인해야 하는 도구다.
         ToolView {
             changed: true,
+            can_autonomous: true,
             ..tool(
                 "toss.order_cancel",
                 tools[5].description.clone(),
@@ -1733,7 +1943,7 @@ fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
                 Grade::Pending,
             )
         },
-        // 쓰기 선언을 읽기로 내려 둔 도구다(비공개가 아니다).
+        // 쓰기 선언을 읽기로 내려 둔 도구다(비공개가 아니다). 애드온이 한도를 선언하지 않아 자율로 둘 수 없다.
         ToolView {
             private: false,
             ..tool(
@@ -1741,6 +1951,31 @@ fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
                 tools[6].description.clone(),
                 Effect::Write,
                 Grade::Read,
+            )
+        },
+        // 자율로 둔 쓰기 도구이고 사람 없는 실행에서도 부른다. 자율 멈춤(`full`의 표본)이면 카드로 돈다.
+        ToolView {
+            autonomous: true,
+            can_autonomous: true,
+            unattended: true,
+            autonomy_held: marked,
+            ..tool(
+                "toss.watchlist",
+                tools[7].description.clone(),
+                Effect::Write,
+                Grade::Write,
+            )
+        },
+        // 자율로 두었지만 엄격 모드라 지금은 카드로 도는 돈 도구다(`full`의 표본. 엄격 모드인 `alt`는 자율인 도구가 모두 이렇다).
+        ToolView {
+            autonomous: true,
+            can_autonomous: true,
+            autonomy_paused: marked,
+            ..tool(
+                "toss.order_modify",
+                tools[8].description.clone(),
+                Effect::Money,
+                Grade::Money,
             )
         },
     ];
@@ -1921,6 +2156,7 @@ fn addon_toss(now: DateTime<Utc>, marked: bool) -> AddonView {
                 "토큰을 새로 받았다".into(),
             ]
         },
+        money_daily_max: if marked { 5 } else { 10 },
         tools: tool_views,
         settings,
         secrets,
@@ -2186,6 +2422,10 @@ fn addons_alt(now: DateTime<Utc>) -> AddonsView {
     toss.hardening_ok = false;
     for t in &mut toss.tools {
         t.served = false;
+        // 엄격 모드(`alt`의 보안 모드)라 자율인 도구는 모두 카드로 돈다.
+        t.autonomy_paused = t.autonomous;
+        // 자율 멈춤도 걸려 있다(`alt`의 자율 화면과 같다): 자율인 도구는 두 까닭이 겹친다.
+        t.autonomy_held = t.autonomous;
     }
     toss.secrets[0].present = false;
     addons_view(
@@ -2525,6 +2765,7 @@ pub(super) fn skill_samples() -> Vec<lucia_store::Skill> {
         footprint: serde_json::json!({ "tools": ["mail_search"], "hosts": ["a.example.test"] }),
         uses: 5,
         successes: 3,
+        failures: if status == S::Trial { 2 } else { 0 },
         last_used_at: None,
         created_at: kst(10, 9, 0),
         updated_at: kst(15, 9, 0),
@@ -2914,6 +3155,9 @@ pub(super) fn thinking(s: &Snapshot, shape: ThinkingShape) -> crate::admin::thin
             delivery: None,
             delivered_at: None,
             delivery_note: None,
+            speech: None,
+            turn: None,
+            lift: 0.0,
         }
     };
     let cand = |key: &str, text: &str, stim: &[&str]| Candidate {
@@ -3124,6 +3368,24 @@ pub(super) fn thinking(s: &Snapshot, shape: ThinkingShape) -> crate::admin::thin
     thoughts[0].delivery = Some("sent".into());
     thoughts[0].delivered_at = Some(ago(8));
     thoughts[0].delivery_note = Some(t("think-5-note", "스터디 자료를 챙겼는지 물었다"));
+    // 숙고의 문지기 줄(결정 0079 B4): 빈손으로 문턱이 0.25 올라 있었고 [깨웠어야 했다]가 달렸다.
+    let gate_row = Thought {
+        id: 6,
+        at: ago(60),
+        mode: th::GATE_MODE.into(),
+        decision: "silent".into(),
+        decision_reason: "점수 3.45 < 깨움 3.75".into(),
+        level: None,
+        deliver: None,
+        delivery: None,
+        delivered_at: None,
+        delivery_note: None,
+        label: Some("should_say".into()),
+        labeled_at: Some(ago(50)),
+        lift: 0.25,
+        ..thoughts[1].clone()
+    };
+    thoughts.insert(1, gate_row);
     let replayed = (shape == ThinkingShape::Replay).then(|| {
         let wanted: BTreeMap<String, String> = THINKING_REPLAY_QUERY
             .split('&')

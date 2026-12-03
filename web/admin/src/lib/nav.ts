@@ -26,6 +26,8 @@ export const NAV: { title: string; pages: NavPage[] }[] = [
       { key: 'memory', path: '/memory', label: '기억', icon: 'memory' },
       { key: 'skills', path: '/skills', label: '스킬', icon: 'spark' },
       { key: 'thinking', path: '/thinking', label: '생각', icon: 'bulb' },
+      { key: 'autonomy', path: '/autonomy', label: '자율', icon: 'shield' },
+      { key: 'dreams', path: '/dreams', label: '꿈', icon: 'moon' },
       { key: 'character', path: '/character', label: '캐릭터', icon: 'chat' },
       { key: 'expressions', path: '/expressions', label: '이모지·스티커', icon: 'smile' },
     ],
@@ -36,6 +38,7 @@ export const NAV: { title: string; pages: NavPage[] }[] = [
       { key: 'connections', path: '/connections', label: '연결', icon: 'link' },
       { key: 'addons', path: '/addons', label: '애드온', icon: 'archive' },
       { key: 'browser', path: '/browser', label: '브라우저', icon: 'globe' },
+      { key: 'logins', path: '/logins', label: '로그인', icon: 'lock' },
     ],
   },
   {

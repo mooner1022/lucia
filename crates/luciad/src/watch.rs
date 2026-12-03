@@ -724,6 +724,39 @@ pub fn host_of(url: &str) -> String {
         .unwrap_or_default()
 }
 
+/// 제안된 감시를 켠다: 감시 카드의 승인과 틀이 연 감시(결정 0078 A2)가 같이 쓴다. 로그인 세션·브라우저로 읽는
+/// 감시(결정 0036)는 그 사이트의 읽기 위임이 없으면 함께 만든다(카드에 적었다). 켤 감시가 없으면 `Ok(false)`.
+pub fn start(
+    store: &lucia_store::Store,
+    id: &str,
+    url: &str,
+    fetcher: &str,
+    what: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, String> {
+    if fetcher != lucia_store::watch_fetcher::PLAIN {
+        let host = host_of(url);
+        if !host.is_empty() && crate::delegation::grant_for(store, &host, now).is_none() {
+            let gid = format!("grant-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
+            let _ = store.grant_site(
+                &lucia_store::NewSiteGrant {
+                    id: &gid,
+                    host: &host,
+                    login: false,
+                    actions: false,
+                    purpose: what,
+                    origin: "watch",
+                    expires_at: None,
+                },
+                now,
+            );
+        }
+    }
+    store
+        .set_watch_status(id, lucia_store::WatchStatus::Active, now)
+        .map_err(|e| e.to_string())
+}
+
 /// 감시 방식 바꾸기 카드(결정 0036): HTTP가 막힌 감시를 브라우저로. 승인 = 바꿈, 거절·만료 = 그대로.
 pub struct WatchSwitchKind;
 

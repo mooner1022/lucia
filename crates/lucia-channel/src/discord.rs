@@ -1216,7 +1216,8 @@ pub struct PressSink<A> {
     pub commands: Option<mpsc::Sender<crate::SlashCommand>>,
 }
 
-/// 등록하는 슬래시 명령: `/권한 [모드]`(결정 0040), `/모델 [모델]`(결정 0055). 옵션은 하나이고 비워도 된다.
+/// 등록하는 슬래시 명령: `/권한 [모드]`(결정 0040), `/모델 [모델]`(결정 0055), `/자율 [동작]`(결정 0078 A2). 옵션은
+/// 하나이고 비워도 된다.
 pub fn slash_commands() -> Vec<twilight_model::application::command::Command> {
     use twilight_model::application::command::{
         Command, CommandOption, CommandOptionChoice, CommandOptionChoiceValue, CommandOptionType,
@@ -1283,6 +1284,16 @@ pub fn slash_commands() -> Vec<twilight_model::application::command::Command> {
             "모델",
             "바꿀 모델(비우면 지금 모델을 보인다)",
             crate::MODEL_CHOICES
+                .iter()
+                .map(|(name, value)| choice(name, value))
+                .collect(),
+        ),
+        command(
+            crate::COMMAND_AUTONOMY,
+            "Lucia가 스스로 시작하는 일을 보거나 멈추거나 다시 켭니다(소유자만)",
+            "동작",
+            "멈춤 또는 재개(비우면 지금 상태를 보인다)",
+            crate::AUTONOMY_CHOICES
                 .iter()
                 .map(|(name, value)| choice(name, value))
                 .collect(),

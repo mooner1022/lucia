@@ -96,6 +96,13 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             if n > 0 {
                 tracing::info!(n, "계기가 닫힌 걸리는 것을 내려놓았다");
             }
+            // 숙고가 켜져 있으면 생각 틱이 걸어 둔 걸리는 것을 의제로 옮긴다(결정 0078 A2-라 라-2). 없으면 아무것도 않는다.
+            if p.mode == Mode::Live && crate::ponder::on(&store) {
+                let moved = crate::agenda::adopt_concerns(&store, now);
+                if moved > 0 {
+                    tracing::info!(moved, "걸리는 것을 의제로 옮겼다");
+                }
+            }
         }
         let (state, awake, transition) = self.refresh_user_state(now);
 
@@ -201,6 +208,11 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             concerns = recalled.len(),
             "생각 틱: 기억 꺼내기"
         );
+        // 꺼내 쓴 기억을 적는다(결정 0079 B2): 꿈의 통합이 "안 쓰는 항목"을 가릴 때 읽기와 함께 본다.
+        {
+            let slugs: Vec<&str> = picked.iter().map(|(m, _)| m.slug.as_str()).collect();
+            crate::dream::record_recall(&self.store(), &slugs, now);
+        }
 
         // 입력(외부 데이터): 지금, 사용자 상태, 바뀐 것, 시간 조건, 기억, 걸려 있던 것.
         let mut known: HashSet<String> = HashSet::new();
@@ -422,7 +434,37 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 })
             })
             .collect();
-        let d = th::decide(&p, &judged, bonus, state);
+        let mut d = th::decide(&p, &judged, bonus, state);
+
+        // 숙고(결정 0078 A2-라): 켜져 있고 live면 문지기가 숙고를 깨울지만 정한다. 숙고가 막혔으면(자율 멈춤, 예산,
+        // 비용 상한) 지금의 결정으로 정하되 말하기만 남긴다(멈춰도 알림과 말하기는 남는다, 계획서 4.11).
+        let ponder_on = p.mode == Mode::Live && crate::ponder::on(&self.store());
+        if ponder_on {
+            match self.ponder_blocked(now) {
+                Some(why) => th::keep_speaking(&mut d, &why),
+                None => {
+                    let has_time = reasons.iter().any(|r| r.kind == "time");
+                    let (id, decision) = self.gate_tick(GateTick {
+                        p: &p,
+                        cands: &cands,
+                        evals: &evals,
+                        judged: &judged,
+                        said_before: &said_before,
+                        bonus,
+                        has_time,
+                        reasons: reasons_json,
+                        diff: &diff_summary,
+                        user_state: state.as_str(),
+                        items: base_items,
+                        calls,
+                        cost,
+                        today: &today,
+                        now,
+                    });
+                    return Ok(ThinkOutcome::Thought { id, decision });
+                }
+            }
+        }
 
         // 결과: 보류는 실제로 concern에, 말하기·하기는 그림자라 기록만.
         let mut touched: Vec<String> = base_items;
@@ -840,7 +882,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         today: &str,
         now: DateTime<Utc>,
     ) -> i64 {
-        t.mode = p.mode.as_str();
+        // 문지기 줄(결정 0078 A2-라)은 부르는 쪽이 정한 mode를 쓴다.
+        if t.mode.is_empty() {
+            t.mode = p.mode.as_str();
+        }
         let store = self.store();
         th::bump_day(&store, today, now, |d| {
             d.calls += t.calls;
@@ -860,6 +905,137 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             0
         })
     }
+
+    /// 문지기(결정 0078 A2-라): 깨울지만 정해 생각 로그에 한 줄(`mode` gate)을 남기고, 깨우면 깨움을 넣는다.
+    /// 보류(concern)·말하기·하기는 하지 않는다. (생각 로그 ID, 결정).
+    fn gate_tick(&self, g: GateTick<'_>) -> (i64, String) {
+        let now = g.now;
+        let p = g.p;
+        let gp = Params {
+            theta_wake: crate::ponder::wake_theta(
+                p.theta_wake,
+                crate::ponder::streak(&self.store()),
+            ),
+            ..p.clone()
+        };
+        // 같은 자극으로 24시간 안에 깨운 후보. 시간 조건이 낀 틱은 거르지 않는다(마감의 하루 전과 3시간 전은 같은
+        // 자극으로 21시간쯤 떨어져 온다). 자극이 없는 후보는 글의 낱말로 본다.
+        let woke = th::stamps(&self.store(), crate::ponder::keys::WOKE);
+        let woke_before: Vec<bool> = g
+            .cands
+            .iter()
+            .map(|c| {
+                let keys = said_keys(c);
+                !g.has_time
+                    && !keys.is_empty()
+                    && keys.iter().all(|k| {
+                        woke.get(k)
+                            .is_some_and(|t| now - *t < Duration::hours(crate::ponder::WOKE_HOURS))
+                    })
+            })
+            .collect();
+        let d = th::gate(&gp, g.judged, g.bonus, &woke_before);
+        let mut candidates =
+            th::candidates_json(&gp, g.cands, g.evals, g.said_before, g.bonus, d.top);
+        if let Some(list) = candidates.as_array_mut() {
+            for (c, w) in list.iter_mut().zip(&woke_before) {
+                c["woke_before"] = json!(w);
+            }
+        }
+        let mut touched = g.items;
+        for c in g.cands {
+            touched.extend(c.stimulus.iter().filter(|s| s.starts_with("sit-")).cloned());
+        }
+        touched.sort();
+        touched.dedup();
+        let stimulus = d
+            .top
+            .map(|i| json!(g.cands[i].stimulus))
+            .unwrap_or_else(|| json!([]));
+        let id = self.log_thought(
+            p,
+            NewThought {
+                mode: th::GATE_MODE,
+                reasons: g.reasons,
+                diff: g.diff,
+                user_state: g.user_state,
+                candidates,
+                decision: d.decision,
+                decision_reason: &d.reason,
+                level: d.level,
+                score: d.score,
+                bonus: g.bonus,
+                stimulus,
+                items: json!(touched),
+                calls: g.calls,
+                cost_usd: g.cost,
+                // 빈손으로 올라간 만큼(결정 0079 B4). 다시 계산이 이것을 쓴다.
+                lift: (gp.theta_wake - p.theta_wake).max(0.0),
+                ..NewThought::default()
+            },
+            g.today,
+            now,
+        );
+        if d.decision == "wake" {
+            // 깨울 글: 점수 높은 후보 셋(점수와 함께). 문턱을 넘은 후보의 자극을 깨운 것으로 찍는다(3일 보관).
+            let mut ranked: Vec<(usize, f64)> = (0..g.cands.len())
+                .filter_map(|i| {
+                    g.evals
+                        .get(&(i + 1))
+                        .map(|e| (i, th::weighted(&gp, &e.scores) + g.bonus))
+                })
+                .collect();
+            ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            ranked.truncate(3);
+            let text = ranked
+                .iter()
+                .map(|(i, s)| format!("{} ({s:.1})", g.cands[*i].text))
+                .collect::<Vec<_>>()
+                .join(" / ");
+            self.ponder_wake(
+                "gate",
+                &format!("gate:{id}"),
+                &text,
+                d.level == Some("urgent"),
+                true,
+            );
+            let mut woke = woke;
+            for (i, s) in &ranked {
+                if Some(*i) == d.top || *s >= gp.theta_wake {
+                    for k in said_keys(&g.cands[*i]) {
+                        woke.insert(k, now);
+                    }
+                }
+            }
+            th::save_stamps(
+                &self.store(),
+                crate::ponder::keys::WOKE,
+                woke,
+                Duration::days(3),
+                now,
+            );
+        }
+        (id, d.decision.to_owned())
+    }
+}
+
+/// 문지기 한 번의 입력(생각 틱의 ④까지 만든 것).
+struct GateTick<'a> {
+    p: &'a Params,
+    cands: &'a [th::Candidate],
+    evals: &'a BTreeMap<usize, th::Evaluation>,
+    judged: &'a [Option<th::Judged<'a>>],
+    said_before: &'a [bool],
+    bonus: f64,
+    has_time: bool,
+    reasons: serde_json::Value,
+    diff: &'a str,
+    user_state: &'a str,
+    items: Vec<String>,
+    calls: i64,
+    cost: f64,
+    today: &'a str,
+    now: DateTime<Utc>,
 }
 
 /// 같은 말을 가리는 열쇠: 계기마다 하나, 계기가 없으면 글.

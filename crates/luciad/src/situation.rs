@@ -230,6 +230,17 @@ pub fn is_tainted(run: &str) -> bool {
     tainted_runs().lock().expect("taint lock").0.contains(run)
 }
 
+/// 실행이나 그 자식 실행(코드 다리, 다시 청하기)이 외부 글을 읽었다.
+pub fn is_tainted_tree(root: &str) -> bool {
+    !root.is_empty()
+        && tainted_runs()
+            .lock()
+            .expect("taint lock")
+            .0
+            .iter()
+            .any(|r| r == root || crate::runctx::parent(r) == root)
+}
+
 // ---- 모델의 도구 ----
 
 /// `situation_add`.
@@ -1018,6 +1029,7 @@ mod tests {
                 review_every_hours: 24,
                 next_review_at: now,
                 conversation: None,
+                kind: lucia_store::GoalKind::Goal,
             },
             now,
         )

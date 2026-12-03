@@ -87,6 +87,12 @@ pub const COMMAND_SECURITY: &str = "권한";
 /// 주 모델 슬래시 명령의 이름(결정 0055).
 pub const COMMAND_MODEL: &str = "모델";
 
+/// 자율 멈춤 슬래시 명령의 이름(결정 0078 A2).
+pub const COMMAND_AUTONOMY: &str = "자율";
+
+/// `/자율`이 받는 값(보이는 이름, 값). 받는 쪽(데몬)은 보이는 이름도 받는다.
+pub const AUTONOMY_CHOICES: [(&str, &str); 2] = [("멈춤", "pause"), ("재개", "resume")];
+
 /// `/모델`이 받는 값(보이는 이름, 값). 받는 쪽(데몬)이 아는 모델과 같아야 한다(데몬의 테스트가 맞춰 본다).
 pub const MODEL_CHOICES: [(&str, &str); 5] = [
     ("Fable", "fable"),

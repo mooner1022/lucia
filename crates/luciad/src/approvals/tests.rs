@@ -537,6 +537,19 @@ impl SiteLoginExec for FakeLogin {
     fn cancel_input(&self, token: &str) {
         self.sites.lock().unwrap().push(format!("cancel:{token}"));
     }
+
+    fn confirm_realm<'a>(
+        &'a self,
+        account: &'a str,
+        host: &'a str,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        self.sites
+            .lock()
+            .unwrap()
+            .push(format!("realm:{account}:{host}"));
+        let r = self.result.clone();
+        Box::pin(async move { r })
+    }
 }
 
 fn login_request(s: &Setup) -> String {
@@ -627,6 +640,91 @@ async fn site_login_approvals_use_their_own_card_and_executor() {
     assert_eq!(
         s.handle.cards()[2].closed.clone().unwrap().tone,
         CardTone::Danger
+    );
+}
+
+/// 로그인 영역 확인(결정 0080): 카드에 호스트가 그대로 보이고, 승인하면 한 번 영역에 넣는다. 거절하면 넣지 않는다.
+#[tokio::test]
+async fn login_realm_cards_show_the_host_and_add_it_once() {
+    let mut s = setup(None, Some(CONV));
+    let exec = Arc::new(FakeLogin {
+        sites: Mutex::default(),
+        result: Ok("auth.idp-example.net을(를) 로그인 영역에 넣고 로그인했습니다.".into()),
+    });
+    s.desk.set_kind(crate::approvals::kinds::LoginRealmKind {
+        exec: Some(exec.clone()),
+    });
+    let request = |s: &Setup| {
+        let id = Uuid::new_v4().simple().to_string();
+        s.desk
+            .store
+            .lock()
+            .unwrap()
+            .create_approval(
+                &NewApproval {
+                    id: id.clone(),
+                    kind: crate::approvals::KIND_LOGIN_REALM.into(),
+                    payload: serde_json::json!({
+                        "site": "sso.school.ac.kr",
+                        "site_name": "학교",
+                        "origin": "https://sso.school.ac.kr",
+                        "host": "auth.idp-example.net",
+                        "host_domain": "idp-example.net",
+                        "defer_quiet": false,
+                    }),
+                    summary: "로그인 영역 → 학교: auth.idp-example.net".into(),
+                    run_id: None,
+                    expires_at: Utc::now() + chrono::Duration::hours(12),
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        id
+    };
+    let id = request(&s);
+    s.desk.post_card(&id).await;
+    let card = s.handle.cards()[0].clone();
+    assert_eq!(card.card.title, "로그인 영역 확인");
+    assert!(
+        shown(&card.card.headline).contains("auth.idp-example.net"),
+        "{}",
+        card.card.headline
+    );
+    assert_eq!(card.card.buttons[0].label, "넣어도 됨");
+    let field = |name: &str| {
+        card.card
+            .fields
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| shown(&f.value))
+    };
+    assert_eq!(
+        field("로그인이 이어지는 곳").as_deref(),
+        Some("auth.idp-example.net")
+    );
+    assert_eq!(field("그 도메인").as_deref(), Some("idp-example.net"));
+    assert!(card.card.body.contains("비밀번호를 그곳의 로그인 칸에도"));
+
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    s.press("42", &card.message_ref, &action(&id, true)).await;
+    assert_eq!(
+        *exec.sites.lock().unwrap(),
+        ["realm:sso.school.ac.kr:auth.idp-example.net"],
+        "한 번만"
+    );
+    let closed = s.handle.cards()[0].closed.clone().unwrap();
+    assert_eq!(closed.tone, CardTone::Success);
+
+    let other = request(&s);
+    s.desk.post_card(&other).await;
+    let card = s.handle.cards()[1].message_ref.clone();
+    s.press("42", &card, &action(&other, false)).await;
+    assert_eq!(exec.sites.lock().unwrap().len(), 1, "거절하면 넣지 않는다");
+    let closed = s.handle.cards()[1].closed.clone().unwrap();
+    assert!(
+        closed.headline.contains("로그인 영역에 넣지 않았습니다"),
+        "{}",
+        closed.headline
     );
 }
 
@@ -1168,6 +1266,8 @@ async fn task_done_card_confirms_or_reopens() {
                     initiator: lucia_core::Initiator::Human,
                     source: "chat",
                     run_id: None,
+                    cause: "",
+                    tainted: false,
                 },
                 Utc::now(),
             )
@@ -1298,6 +1398,8 @@ async fn old_task_card_does_not_touch_a_running_task() {
                     initiator: lucia_core::Initiator::Human,
                     source: "chat",
                     run_id: None,
+                    cause: "",
+                    tainted: false,
                 },
                 Utc::now(),
             )
@@ -1418,6 +1520,8 @@ async fn skill_cards_and_success_counting() {
                         initiator: lucia_core::Initiator::Human,
                         source: "chat",
                         run_id: None,
+                        cause: "",
+                        tainted: false,
                     },
                     Utc::now(),
                 )
@@ -1616,6 +1720,8 @@ async fn app_cards_are_pressed_in_the_app_or_on_discord_when_offline() {
                 initiator: lucia_core::Initiator::Human,
                 source: "chat",
                 run_id: None,
+                cause: "",
+                tainted: false,
             },
             Utc::now(),
         )
@@ -1724,6 +1830,8 @@ async fn approval_cards_follow_the_app_notify_target() {
                 initiator: lucia_core::Initiator::Human,
                 source: "chat",
                 run_id: None,
+                cause: "",
+                tainted: false,
             },
             Utc::now(),
         )
@@ -1908,6 +2016,46 @@ fn routine_cards_fit_and_keep_code_fenced() {
         shapes.push(shown_sections(&messages));
     }
     assert_eq!(shapes[0], shapes[1]);
+}
+
+/// 틀(결정 0078 A2): 위임하지 않은 사이트 읽기를 막음으로 두면 사람 없는 실행이 위임 밖으로 가려 할 때 묻는 카드를
+/// 올리지 않고 거절한다.
+#[test]
+fn egress_refuses_without_a_card_when_the_bounds_block_other_sites() {
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    {
+        let s = store.lock().unwrap();
+        let mut b = crate::bounds::load(&s);
+        b.set(
+            crate::bounds::Item::BrowseOther,
+            crate::bounds::Level::Block,
+        )
+        .unwrap();
+        crate::bounds::save(&s, &b, "시험", Utc::now()).unwrap();
+    }
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let note = crate::delegation::request_egress(
+        &store,
+        Some(&tx),
+        chrono_tz::Asia::Seoul,
+        "other.example.com",
+        "https://other.example.com/",
+        "Lucia가 열려던 주소",
+        "briefing-egress-block",
+    );
+    assert!(
+        note.contains("열지 않았다") && note.contains("막음"),
+        "{note}"
+    );
+    assert!(rx.try_recv().is_err(), "카드를 올리지 않는다");
+    assert!(
+        store
+            .lock()
+            .unwrap()
+            .recent_approvals(5)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// 사이트 위임(결정 0028·0030): 사람 없는 실행이 위임 밖 사이트로 가려 하면 카드에 단추가 셋이다.
@@ -2270,6 +2418,67 @@ async fn security_command_is_owner_only_and_changes_the_mode() {
         crate::security::mode(&s.desk.store.lock().unwrap()),
         crate::security::Mode::Open,
         "늦은 명령은 모드를 바꾸지 않는다"
+    );
+}
+
+/// `/자율`(결정 0078 A2): 소유자만. 옵션이 없으면 지금 상태, 멈춤·재개는 자율 멈춤을 걸고 풀며 활동 기록을 남긴다.
+/// 늦은 명령은 적용하지 않는다.
+#[tokio::test]
+async fn autonomy_command_is_owner_only_and_pauses_and_resumes() {
+    let s = setup(None, Some(CONV));
+    let run = |sender: &str, option: Option<&str>| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        (
+            lucia_channel::SlashCommand {
+                platform: "memory".into(),
+                sender: sender.into(),
+                in_dm: true,
+                name: lucia_channel::COMMAND_AUTONOMY.into(),
+                option: option.map(str::to_owned),
+                reply: tx,
+            },
+            rx,
+        )
+    };
+    let paused = || crate::bounds::paused(&s.desk.store.lock().unwrap());
+    let (cmd, rx) = run("99", Some("pause"));
+    s.desk.handle_command(cmd).await;
+    let r = rx.await.unwrap();
+    assert!(r.private && r.text.contains("소유자만"), "{r:?}");
+    assert!(!paused(), "남은 멈추지 못한다");
+    let (cmd, rx) = run("42", None);
+    s.desk.handle_command(cmd).await;
+    assert!(rx.await.unwrap().text.contains("**켜짐**"));
+    let (cmd, rx) = run("42", Some("멈춤"));
+    s.desk.handle_command(cmd).await;
+    let r = rx.await.unwrap();
+    assert!(
+        r.text.contains("멈췄습니다") && r.text.contains("**멈춤**"),
+        "{r:?}"
+    );
+    assert!(paused());
+    let (cmd, rx) = run("42", Some("pause"));
+    s.desk.handle_command(cmd).await;
+    assert!(rx.await.unwrap().text.contains("이미 멈춰"));
+    let (cmd, rx) = run("42", Some("이상한값"));
+    s.desk.handle_command(cmd).await;
+    assert!(rx.await.unwrap().private);
+    assert!(paused());
+    // 답 받는 쪽이 먼저 떠난(시간 초과로 답한) 명령은 적용하지 않는다.
+    let (cmd, rx) = run("42", Some("resume"));
+    drop(rx);
+    s.desk.handle_command(cmd).await;
+    assert!(paused(), "늦은 명령은 멈춤을 풀지 않는다");
+    let (cmd, rx) = run("42", Some("재개"));
+    s.desk.handle_command(cmd).await;
+    assert!(rx.await.unwrap().text.contains("다시 켰습니다"));
+    assert!(!paused());
+    let logged = s.desk.store.lock().unwrap().recent_activity(10).unwrap();
+    assert!(
+        logged
+            .iter()
+            .any(|a| a.kind == "bounds" && a.summary.contains("Discord /자율")),
+        "{logged:?}"
     );
 }
 
@@ -2894,6 +3103,10 @@ impl AddonActionExec for FakeAddonExec {
 }
 
 fn addon_request(s: &Setup, ttl: chrono::Duration) -> String {
+    addon_request_with(s, ttl, false)
+}
+
+fn addon_request_with(s: &Setup, ttl: chrono::Duration, autonomous: bool) -> String {
     let id = Uuid::new_v4().simple().to_string();
     s.desk
         .store
@@ -2916,7 +3129,8 @@ fn addon_request(s: &Setup, ttl: chrono::Duration) -> String {
                     "payload": {"method": "POST", "path": "/api/v1/orders", "body": {"symbol": "005930", "quantity": "1"}},
                     "payload_text": "{\n  \"method\": \"POST\",\n  \"path\": \"/api/v1/orders\"\n}",
                     "defer_quiet": false,
-                    "resume": {"task": "사용자가 대화에서 맡긴 애드온 동작의 결과를 알린다", "origin": "chat", "conversation": "discord:dm:1", "depth": 0},
+                    "resume": if autonomous { serde_json::Value::Null } else { serde_json::json!({"task": "사용자가 대화에서 맡긴 애드온 동작의 결과를 알린다", "origin": "chat", "conversation": "discord:dm:1", "depth": 0}) },
+                    "autonomous": autonomous,
                 }),
                 summary: "애드온 toss의 toss.order_place 동작".into(),
                 run_id: None,
@@ -3009,3 +3223,84 @@ async fn addon_action_runs_once_resumes_in_the_chat_and_never_after_expiry() {
     );
     assert_eq!(exec.ran.lock().unwrap().len(), 1);
 }
+
+/// 애드온 자율 실행(결정 0075): 카드 없이 한 번 실행하고, 버튼 없는 기록을 자율 문구로 남긴다. 방해 금지 시간이면 기록을
+/// 모아 뒀다가 끝난 뒤 한 메시지로 보낸다.
+#[tokio::test]
+async fn addon_autonomous_runs_once_without_buttons_and_batches_quiet_hours() {
+    let mut s = setup(None, Some(CONV));
+    let exec = Arc::new(FakeAddonExec::default());
+    s.desk = s.desk.with_addons(Some(exec.clone()));
+    let auto = |s: &Setup| {
+        let id = addon_request_with(s, chrono::Duration::minutes(5), true);
+        s.desk
+            .store
+            .lock()
+            .unwrap()
+            .set_approval_auto(&id, crate::addons::AUTO_REASON)
+            .unwrap();
+        id
+    };
+    let id = auto(&s);
+    s.desk.post_card(&id).await;
+    s.desk.post_card(&id).await;
+    assert_eq!(
+        *exec.ran.lock().unwrap(),
+        std::slice::from_ref(&id),
+        "한 번만"
+    );
+    let card = s.handle.cards()[0].clone();
+    assert!(card.card.buttons.is_empty(), "묻지 않는다: 버튼이 없다");
+    let shown = format!("{} {}", card.card.headline, card.card.body);
+    assert!(shown.contains("정해 두신 한도 안의 자율 동작"), "{shown}");
+    assert!(!shown.contains("권한 모드가 해제"), "{shown}");
+
+    // 방해 금지 시간: 실행은 하고, 기록 카드는 보내지 않고 모아 둔다.
+    let now = Utc::now();
+    let tz = chrono_tz::Asia::Seoul;
+    let local = now.with_timezone(&tz);
+    let start = (local - chrono::Duration::minutes(1))
+        .format("%H:%M")
+        .to_string();
+    let end = (local + chrono::Duration::minutes(60))
+        .format("%H:%M")
+        .to_string();
+    s.desk
+        .store
+        .lock()
+        .unwrap()
+        .set_setting(
+            crate::autonomy::keys::QUIET_HOURS,
+            &format!("{start}-{end}"),
+            now,
+        )
+        .unwrap();
+    let night = auto(&s);
+    s.desk.post_card(&night).await;
+    assert_eq!(
+        exec.ran.lock().unwrap().len(),
+        2,
+        "방해 금지 시간에도 실행은 한다"
+    );
+    assert_eq!(s.handle.cards().len(), 1, "기록 카드는 미룬다");
+    s.desk.sweep().await;
+    assert!(s.handle.take_sent().is_empty(), "아직 방해 금지 시간이다");
+    // 방해 금지 시간이 끝나면 한 메시지로.
+    s.desk
+        .store
+        .lock()
+        .unwrap()
+        .set_setting(crate::autonomy::keys::QUIET_HOURS, "", now)
+        .unwrap();
+    s.desk.sweep().await;
+    let sent = s.handle.take_sent();
+    assert!(
+        sent.iter().any(|(_, b)| b.contains("방해 금지 시간 동안")
+            && b.contains("toss\\.order\\_place")
+            && b.contains("\\*\\*굵게")
+            && !b.contains("\\\\")),
+        "{sent:?}"
+    );
+}
+
+mod recipe;

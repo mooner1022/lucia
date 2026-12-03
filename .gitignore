@@ -24,6 +24,9 @@ token*.json
 # PoC 원시 기록: 정리한 결과만 poc/RESULTS.md와 fixtures에 남긴다
 /poc/raw/
 
+# 애드온 시험이 남기는 Python 캐시
+__pycache__/
+
 # 편집기
 .idea/
 .vscode/

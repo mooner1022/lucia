@@ -473,6 +473,22 @@ pub fn create_followup(
             enabled: true,
         })
         .map_err(|e| format!("스케줄을 걸지 못했다: {e}"))?;
+    crate::bounds::note(
+        store,
+        crate::bounds::Did {
+            tool: "followup_create",
+            item: crate::bounds::Item::Upkeep,
+            summary: &format!(
+                "후속 조치 등록({}): {}",
+                due.with_timezone(&tz).format("%m-%d %H:%M"),
+                req.task.trim().chars().take(120).collect::<String>()
+            ),
+            undo: Some(serde_json::json!({"kind": "followup", "op": "create", "id": id})),
+            level: None,
+            builtin: false,
+        },
+        now,
+    );
     let _ = store.add_activity(
         "followup_create",
         &crate::mask::global().mask(&format!(

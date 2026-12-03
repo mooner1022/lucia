@@ -83,6 +83,8 @@ pub struct Skill {
     pub updated_at: DateTime<Utc>,
     /// 지금 개정에 스크립트가 있으면 그것이 쓸 도구(결정 0025).
     pub script_tools: Option<Vec<String>>,
+    /// 스킬을 읽은 작업이 [아직]이나 실패로 끝난 횟수(결정 0079 B3-나).
+    pub failures: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -127,7 +129,7 @@ pub enum SkillError {
     Full,
 }
 
-const COLUMNS: &str = "slug, title, description, status, pinned, revision, source, task_id, footprint, uses, successes, last_used_at, created_at, updated_at, script_tools";
+const COLUMNS: &str = "slug, title, description, status, pinned, revision, source, task_id, footprint, uses, successes, last_used_at, created_at, updated_at, script_tools, failures";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Skill>> {
     let status: String = r.get(3)?;
@@ -136,6 +138,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Skill>> {
     let created: String = r.get(12)?;
     let updated: String = r.get(13)?;
     let script_tools: Option<String> = r.get(14)?;
+    let failures: i64 = r.get(15)?;
     let base = (
         r.get::<_, String>(0)?,
         r.get::<_, String>(1)?,
@@ -166,6 +169,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Skill>> {
             task_id,
             uses,
             successes,
+            failures,
         })
     })())
 }

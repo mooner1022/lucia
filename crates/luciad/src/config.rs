@@ -390,6 +390,12 @@ pub struct SandboxConfig {
     /// 작업 세션 실행 한 번의 시간 제한(결정 0014).
     #[serde(default = "default_task_timeout")]
     pub task_timeout_secs: u64,
+    /// 스스로 만든 작업(조용한 작업, 결정 0078 A2-다)의 실행 한 번의 시간 제한. 사람이 맡긴 작업보다 짧게 둔다.
+    #[serde(default = "default_self_task_timeout")]
+    pub self_task_timeout_secs: u64,
+    /// 숙고 턴(결정 0078 A2-라)의 실행 한 번의 시간 제한. 긴 일은 조용한 작업으로 넘기므로 짧게 둔다.
+    #[serde(default = "default_ponder_timeout")]
+    pub ponder_timeout_secs: u64,
     /// 사람이 대화 중인 실행 한 번의 시간 제한(결정 0059). 쉘로 하는 긴 일을 끊지 않게 길게 둔다. 멈추려면
     /// 대화에서 "그만"을 보낸다. 브리핑·루틴 같은 정기 실행은 `timeout_secs` 그대로다.
     #[serde(default = "default_chat_timeout")]
@@ -552,6 +558,12 @@ fn default_timeout() -> u64 {
 }
 fn default_task_timeout() -> u64 {
     1800
+}
+fn default_self_task_timeout() -> u64 {
+    crate::tasks::SELF_TASK_SECS
+}
+fn default_ponder_timeout() -> u64 {
+    120
 }
 fn default_chat_timeout() -> u64 {
     3600
@@ -823,6 +835,16 @@ impl Config {
                 cron: "30 20 * * *".into(),
                 timezone: self.timezone.clone(),
                 action: crate::worker::actions::DAILY_WRAPUP.into(),
+                max_delay_secs: 6 * 3600,
+            });
+        }
+        // 꿈(결정 0079): 밤의 정리. 관리 페이지 "꿈"에서 끈다.
+        if !list.iter().any(|r| r.id == crate::dream::ROUTINE_ID) {
+            list.push(Routine {
+                id: crate::dream::ROUTINE_ID.into(),
+                cron: crate::dream::CRON.into(),
+                timezone: self.timezone.clone(),
+                action: crate::dream::ACTION.into(),
                 max_delay_secs: 6 * 3600,
             });
         }

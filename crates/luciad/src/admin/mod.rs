@@ -9,16 +9,24 @@
 //! - 비밀 값은 입력만 받는다. 화면에는 "설정됨"만 보이고, 로그에도 남기지 않는다.
 
 mod addons;
+mod asks;
+mod bounds;
 mod derive;
+mod dreams;
 mod extra;
 #[cfg(test)]
 mod fixtures;
+mod logins;
+mod logins_keep;
+mod ponder;
 mod setup;
 mod snapshot;
 mod spa;
 #[cfg(test)]
 mod tests;
 mod thinking;
+// 맡은 구역과 자동 좁히기(결정 0078 A4).
+mod zones;
 
 pub use spa::{built as ui_built, missing_assets as ui_missing_assets};
 
@@ -139,6 +147,12 @@ pub struct AdminState {
     repl: std::sync::OnceLock<Arc<crate::repl::Repl>>,
     /// 애드온(제안 addons.md).
     addons: std::sync::OnceLock<Arc<crate::addons::Addons>>,
+    /// 자율 장부 되돌리기의 손잡이(결정 0078 A2). 데몬이 "하고 알림" 카드와 같은 것을 붙인다.
+    undo: std::sync::OnceLock<crate::undo::Handles>,
+    /// 도는 작업 실행을 멈추라고 엔진에 알리는 통로(결정 0078 A2-다). 없으면(시험) 상태만 바꾼다.
+    task_stops: std::sync::OnceLock<crate::tasks::TaskStops>,
+    /// 기다리는 묻기에 답하는 길(결정 0078 A3). 승인 데스크가 붙인다. 없으면 "묻기"에서 답하지 못한다.
+    asks: std::sync::OnceLock<Arc<dyn crate::asks::Decider>>,
     /// 시험: 화면이 물을 때 시험 데이터로 답한다(없으면 처리기로 넘어간다). 화면 검사(브라우저)가 쓴다.
     #[cfg(test)]
     fixture: std::sync::OnceLock<FixturePages>,
@@ -189,6 +203,9 @@ impl AdminState {
             profile: std::sync::OnceLock::new(),
             repl: std::sync::OnceLock::new(),
             addons: std::sync::OnceLock::new(),
+            undo: std::sync::OnceLock::new(),
+            task_stops: std::sync::OnceLock::new(),
+            asks: std::sync::OnceLock::new(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
             config,
@@ -224,6 +241,26 @@ impl AdminState {
 
     pub fn set_addons(&self, addons: Arc<crate::addons::Addons>) {
         let _ = self.addons.set(addons);
+    }
+
+    /// 자율 장부 되돌리기의 손잡이를 붙인다(캘린더, 앱에 알리는 책상 메모).
+    pub fn set_undo(&self, handles: crate::undo::Handles) {
+        let _ = self.undo.set(handles);
+    }
+
+    /// 도는 작업 실행을 멈추라고 엔진에 알리는 통로를 붙인다(결정 0078 A2-다).
+    pub fn set_task_stops(&self, stops: crate::tasks::TaskStops) {
+        let _ = self.task_stops.set(stops);
+    }
+
+    /// 기다리는 묻기에 답하는 길을 붙인다(결정 0078 A3).
+    pub fn set_asks(&self, desk: Arc<dyn crate::asks::Decider>) {
+        let _ = self.asks.set(desk);
+    }
+
+    /// 작업 멈추기 통로(붙지 않았으면 `None`: 상태만 바꾼다).
+    pub(crate) fn task_stops(&self) -> Option<&crate::tasks::TaskStops> {
+        self.task_stops.get()
     }
 
     /// Code mode 판단. 데몬이 붙인 것이 없으면(시험) 설정과 저장소만으로.
@@ -1079,6 +1116,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             .ok()
             .flatten(),
         memories: store.memories().unwrap_or_default(),
+        archived_memories: store.archived_memories().unwrap_or_default(),
         last_remember: last_run(&store, crate::worker::actions::REMEMBER),
         compact_at_tokens: state
             .config
@@ -2737,6 +2775,99 @@ async fn memory_delete(
     Redirect::to(Page::Memory.path()).into_response()
 }
 
+/// 기억 항목을 보관함으로 옮기거나 되살린다(결정 0079). 내용은 그대로이고 변경 기록에 남는다.
+async fn memory_set_archived(
+    state: &Arc<AdminState>,
+    headers: &HeaderMap,
+    slug: &str,
+    form: &CsrfForm,
+    archive: bool,
+) -> Response {
+    let id = match authorize(state, headers, &form.csrf) {
+        Ok(id) => id,
+        Err(r) => return r.into_response(),
+    };
+    let verb = if archive { "보관" } else { "되살림" };
+    let result = if valid_memory_slug(slug) {
+        let store = state.store();
+        let title = store
+            .memory(slug)
+            .ok()
+            .flatten()
+            .map(|e| e.title)
+            .unwrap_or_default();
+        let now = Utc::now();
+        let reason = if archive {
+            "관리 페이지에서 보관함으로 옮김"
+        } else {
+            "관리 페이지에서 되살림"
+        };
+        let changed = store.set_memory_archived(
+            slug,
+            archive,
+            lucia_store::MemoryAuthor::User,
+            None,
+            reason,
+            now,
+        );
+        if let Ok(Some(_)) = changed {
+            let _ = store.add_activity(
+                "memory_archive",
+                &format!("기억 {verb}: {title}([[{slug}]]) — {reason}"),
+                None,
+                now,
+            );
+        }
+        changed.map(|c| c.is_some()).map_err(|e| e.to_string())
+    } else {
+        Err("항목 이름이 잘못됐다".to_owned())
+    };
+    let (tone, text) = match (&result, archive) {
+        (Ok(true), true) => (
+            Tone::Ok,
+            "보관함으로 옮겼습니다. Lucia의 색인에서 빠지고, 찾기와 읽기로는 볼 수 있습니다."
+                .to_owned(),
+        ),
+        (Ok(true), false) => (
+            Tone::Ok,
+            "되살렸습니다. Lucia의 색인에 다시 실립니다.".to_owned(),
+        ),
+        (Ok(false), true) => (
+            Tone::Info,
+            "없는 항목이거나 이미 보관함에 있습니다.".to_owned(),
+        ),
+        (Ok(false), false) => (
+            Tone::Info,
+            "없는 항목이거나 보관함에 있지 않습니다.".to_owned(),
+        ),
+        (Err(why), _) => (Tone::Bad, format!("하지 못했습니다: {why}")),
+    };
+    flash(state, &id, tone, text);
+    if valid_memory_slug(slug) {
+        Redirect::to(&format!("/memory/{slug}")).into_response()
+    } else {
+        Redirect::to(Page::Memory.path()).into_response()
+    }
+}
+
+async fn memory_archive(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Form(f): Form<CsrfForm>,
+) -> Response {
+    memory_set_archived(&state, &headers, &slug, &f, true).await
+}
+
+async fn memory_unarchive(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    Form(f): Form<CsrfForm>,
+) -> Response {
+    memory_set_archived(&state, &headers, &slug, &f, false).await
+}
+
 /// 기억 항목을 예전 개정으로 되돌린다(결정 0027: 하루 기억 변경 확인 카드 대신). 사용자 변경으로 남긴다.
 async fn memory_restore(
     State(state): State<Arc<AdminState>>,
@@ -3163,6 +3294,19 @@ async fn goal_action(
     let now = Utc::now();
     let store = state.store();
     let (tone, text) = match verb.as_str() {
+        // 맡은 구역은 끝나지 않는다(결정 0078 A4): 완료로 닫지 않고 그만 맡기기(포기)만 한다.
+        "done"
+            if store
+                .goal(&gid)
+                .ok()
+                .flatten()
+                .is_some_and(|g| g.kind == lucia_store::GoalKind::Zone) =>
+        {
+            (
+                Tone::Warn,
+                "맡은 구역은 완료로 닫지 않습니다. 그만 맡기려면 ‘포기’(자율 화면의 ‘그만 맡기기’)를 씁니다.".to_owned(),
+            )
+        }
         "done" | "abandon" => {
             let status = if verb == "done" {
                 lucia_store::GoalStatus::Done
@@ -3205,9 +3349,11 @@ async fn task_cancel(
     };
     let result = {
         let store = state.store();
-        let moved = store.move_task(
+        // 도는 실행도 멈춘다(결정 0078 A2-다): 엔진이 알림을 받아 그 작업의 실행을 끝낸다.
+        let moved = crate::tasks::cancel(
+            &store,
+            state.task_stops(),
             &tid,
-            lucia_core::TaskStatus::Cancelled,
             "관리 페이지에서 사용자가 취소",
             Utc::now(),
         );
@@ -5013,6 +5159,9 @@ struct HandoverQuery {
     tab: Option<String>,
     #[serde(default)]
     auto: Option<String>,
+    /// 고른 누르기 방식(결정 0080 C4).
+    #[serde(default)]
+    mode: Option<String>,
 }
 
 async fn handover_page(
@@ -5042,13 +5191,39 @@ async fn handover_page(
     let available = tools.is_some();
     // 하는 중이고 자동 새로 고침을 켰으면 화면이 3초마다 다시 묻는다(`refresh`).
     let refresh = (auto && left.is_some()).then_some(3);
+    let more = match (&tools, left, tab.as_deref()) {
+        (Some(t), Some(_), Some(tab)) => handover_more(t, tab, q.mode.as_deref()).await,
+        _ => extra::HandoverMore {
+            mode: q.mode.clone().unwrap_or_default(),
+            ..extra::HandoverMore::default()
+        },
+    };
     show(
         &state,
         &headers,
         Page::Browser,
-        extra::handover(available, left, &tabs, tab.as_deref(), auto, refresh),
+        extra::handover(available, left, &tabs, tab.as_deref(), auto, refresh, &more),
     )
     .await
+}
+
+/// 넘겨받는 중인 탭에 덧붙일 것(결정 0080 C4): 끌기 시작점, 넣기 단추, 연장, 녹화.
+async fn handover_more(
+    tools: &crate::browser::tools::BrowserTools,
+    tab: &str,
+    mode: Option<&str>,
+) -> extra::HandoverMore {
+    extra::HandoverMore {
+        mode: mode.unwrap_or_default().to_owned(),
+        drag: tools
+            .drag_pending()
+            .filter(|(t, _, _)| t == tab)
+            .map(|(_, x, y)| (x, y)),
+        fill: tools.handover_fill_options(tab).await,
+        extends_left: tools.handover_extends_left(),
+        record: tools.handover_recording(),
+        record_choices: tools.handover_record_choices(),
+    }
 }
 
 async fn handover_start(
@@ -5138,6 +5313,15 @@ struct HandoverAct {
     key: String,
     #[serde(default)]
     dy: i32,
+    /// 길게 누르기의 길이(결정 0080 C4, 없으면 1초).
+    #[serde(default)]
+    ms: Option<u64>,
+    /// 저장된 값 넣기의 종류(username, password, code).
+    #[serde(default)]
+    fill: String,
+    /// 돌아갈 화면의 누르기 방식.
+    #[serde(default)]
+    mode: String,
 }
 
 /// 넘겨받은 화면에 입력을 보낸다. 넣은 글과 누른 자리는 기록하지 않는다.
@@ -5146,37 +5330,124 @@ async fn handover_act(
     headers: HeaderMap,
     Form(f): Form<HandoverAct>,
 ) -> Response {
-    use crate::browser::HandInput;
     let id = match authorize(&state, &headers, &f.csrf) {
         Ok(id) => id,
         Err(r) => return r.into_response(),
     };
-    let back = format!(
+    let mut back = format!(
         "/browser/handover?tab={}",
         url::form_urlencoded::byte_serialize(f.tab.as_bytes()).collect::<String>()
     );
+    if crate::browser::handover::MODES
+        .iter()
+        .any(|(k, _)| *k == f.mode && *k != "click")
+    {
+        back.push_str(&format!("&mode={}", f.mode));
+    }
     let Some(tools) = state.browser_tools.get() else {
         return Redirect::to(&back).into_response();
     };
-    let input = match f.kind.as_str() {
-        "click" => match (f.x, f.y) {
-            (Some(x), Some(y)) => Some(HandInput::Click { x, y }),
-            _ => None,
-        },
-        "text" if !f.text.is_empty() && f.text.chars().count() <= 2000 => {
-            Some(HandInput::Text(f.text.clone()))
+    // 끌기는 두 번 누른다(시작점 → 끝점, 결정 0080 C4). 그 밖의 종류와 한도는 접속 API와 같은 함수가 읽는다.
+    let sent: Result<(), String> = match (f.kind.as_str(), f.x, f.y) {
+        ("drag", Some(x), Some(y)) => tools.drag_point(&f.tab, x, y).await.map(|_| ()),
+        ("drag_cancel", _, _) => {
+            tools.drag_cancel();
+            Ok(())
         }
-        "key" => Some(HandInput::Key(f.key.clone())),
-        "scroll" => Some(HandInput::Scroll(f.dy.clamp(-3000, 3000))),
-        _ => None,
+        _ => {
+            let fields = crate::browser::handover::Fields {
+                kind: f.kind.as_str(),
+                x: f.x.map(u64::from),
+                y: f.y.map(u64::from),
+                text: Some(f.text.as_str()),
+                key: Some(f.key.as_str()),
+                dy: Some(i64::from(f.dy)),
+                ms: f.ms,
+                fill: Some(f.fill.as_str()),
+                ..Default::default()
+            };
+            match crate::browser::handover::parse(&fields) {
+                Ok(input) => tools.handover_input(&f.tab, &input).await,
+                Err(e) => Err(e),
+            }
+        }
     };
-    if let Some(input) = input
-        && let Err(e) = tools.handover_input(&f.tab, &input).await
-    {
+    if let Err(e) = sent {
         flash(&state, &id, Tone::Bad, format!("보내지 못했습니다: {e}"));
     }
     // 화면이 바뀔 시간을 조금 준다.
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    Redirect::to(&back).into_response()
+}
+
+/// [연장](결정 0080 C4): 넘겨받기 시간을 지금부터 다시 15분으로(세 번까지).
+async fn handover_extend(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Form(f): Form<CsrfForm>,
+) -> Response {
+    let id = match authorize(&state, &headers, &f.csrf) {
+        Ok(id) => id,
+        Err(r) => return r.into_response(),
+    };
+    if let Some(tools) = state.browser_tools.get() {
+        let (tone, text) = match tools.extend_handover() {
+            Ok(left) => (
+                Tone::Ok,
+                format!("넘겨받기를 지금부터 15분으로 늘렸습니다(남은 연장 {left}번)."),
+            ),
+            Err(e) => (Tone::Bad, format!("늘리지 못했습니다: {e}")),
+        };
+        flash(&state, &id, tone, text);
+    }
+    Redirect::to("/browser/handover").into_response()
+}
+
+#[derive(Deserialize)]
+struct HandoverRecordForm {
+    csrf: String,
+    #[serde(default)]
+    account: String,
+    /// 켜기(`1`)·끄기(비움).
+    #[serde(default)]
+    on: Option<String>,
+    #[serde(default)]
+    tab: String,
+}
+
+/// 넘겨받기 순서를 레시피 초안으로 남기기(결정 0080 C4, 사용자가 켰을 때만).
+async fn handover_record(
+    State(state): State<Arc<AdminState>>,
+    headers: HeaderMap,
+    Form(f): Form<HandoverRecordForm>,
+) -> Response {
+    let id = match authorize(&state, &headers, &f.csrf) {
+        Ok(id) => id,
+        Err(r) => return r.into_response(),
+    };
+    let back = if f.tab.is_empty() {
+        "/browser/handover".to_owned()
+    } else {
+        format!(
+            "/browser/handover?tab={}",
+            url::form_urlencoded::byte_serialize(f.tab.as_bytes()).collect::<String>()
+        )
+    };
+    let on = f.on.as_deref().is_some_and(|v| !v.is_empty() && v != "0");
+    if let Some(tools) = state.browser_tools.get() {
+        let (tone, text) = match tools.handover_record(&f.account, on) {
+            Ok(()) if on => (
+                Tone::Ok,
+                "이 뒤의 순서를 레시피 초안으로 적습니다.".to_owned(),
+            ),
+            Ok(()) => (
+                Tone::Ok,
+                "순서 적기를 껐습니다(적은 초안은 버렸습니다).".to_owned(),
+            ),
+            Err(e) => (Tone::Bad, format!("바꾸지 못했습니다: {e}")),
+        };
+        flash(&state, &id, tone, text);
+    }
     Redirect::to(&back).into_response()
 }
 
@@ -5675,6 +5946,27 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/run/backup", post(run_backup))
         .route("/run/compact", post(run_compact))
         .route("/browser/forget", post(browser_forget))
+        .route("/logins", get(logins::page))
+        .route("/logins/{account}/label", post(logins::label))
+        .route("/logins/{account}/realm", post(logins::realm_add))
+        .route("/logins/{account}/realm/remove", post(logins::realm_remove))
+        .route("/logins/{account}/confirm", post(logins::confirm))
+        .route("/logins/{account}/forget", post(logins::forget))
+        .route("/logins/{account}/factors", post(logins::factors_set))
+        .route("/logins/{account}/totp", post(logins::totp_set))
+        .route("/logins/{account}/totp/remove", post(logins::totp_remove))
+        .route(
+            "/logins/{account}/recipe/delete",
+            post(logins::recipe_delete),
+        )
+        .route("/logins/{account}/recipe/retry", post(logins::recipe_retry))
+        .route("/logins/{account}/via", post(logins::via_set))
+        .route("/logins/keeping", post(logins_keep::keeping))
+        .route("/logins/{account}/keep", post(logins_keep::keep))
+        .route(
+            "/logins/{account}/stash/forget",
+            post(logins_keep::stash_forget),
+        )
         .route("/browser/blocked", post(browser_blocked))
         .route("/character", get(character_page).post(character_save))
         .route("/character/pace", post(character_pace))
@@ -5693,6 +5985,64 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/watch-settings", post(watch_settings))
         .route("/security/mode", post(security_mode))
         .route("/code-mode", post(code_mode))
+        .route("/autonomy", get(bounds::page))
+        .route("/autonomy/bounds", post(bounds::set_level))
+        .route("/autonomy/preset", post(bounds::set_preset))
+        .route("/autonomy/pause", post(bounds::pause))
+        .route("/autonomy/budget", post(bounds::budget))
+        .route("/autonomy/ledger/{row}/undo", post(bounds::undo))
+        .route("/autonomy/tasks/{task}/stop", post(bounds::task_stop))
+        .route("/autonomy/ponder/settings", post(ponder::settings))
+        .route("/autonomy/ponder/{turn}/label", post(ponder::label))
+        .route("/autonomy/ponder/wake", post(ponder::wake))
+        .route("/autonomy/agenda", post(bounds::agenda_add))
+        .route("/autonomy/agenda/{item}/done", post(bounds::agenda_done))
+        .route("/autonomy/agenda/{item}/drop", post(bounds::agenda_drop))
+        .route("/autonomy/agenda/{item}/move", post(bounds::agenda_move))
+        .route(
+            "/autonomy/agenda/{item}/delete",
+            post(bounds::agenda_delete),
+        )
+        .route("/autonomy/asks/budget", post(asks::budget))
+        .route("/autonomy/asks/{id}/once", post(asks::once))
+        .route("/autonomy/asks/{id}/always", post(asks::always_answer))
+        .route("/autonomy/asks/{id}/deny", post(asks::deny))
+        .route(
+            "/autonomy/asks/refusals/{row}/clear",
+            post(asks::clear_refusal),
+        )
+        .route("/autonomy/zones", post(zones::create))
+        .route("/autonomy/zones/{id}/overrides", post(zones::overrides))
+        .route("/autonomy/zones/{id}/close", post(zones::close))
+        .route("/autonomy/zones/{id}/review", post(zones::review))
+        .route("/autonomy/narrow", post(zones::narrow_settings))
+        .route("/dreams", get(dreams::page))
+        .route("/dreams/settings", post(dreams::settings))
+        .route("/dreams/run", post(dreams::run))
+        .route("/dreams/ops/{op}/undo", post(dreams::op_undo))
+        .route("/dreams/ops/{op}/apply", post(dreams::op_apply))
+        .route("/dreams/ops/{op}/dismiss", post(dreams::op_dismiss))
+        .route("/dreams/{night}/undo", post(dreams::night_undo))
+        .route("/dreams/lessons/add", post(dreams::lesson_add))
+        .route("/dreams/lessons/{lesson}/edit", post(dreams::lesson_edit))
+        .route("/dreams/lessons/{lesson}/pin", post(dreams::lesson_pin))
+        .route("/dreams/lessons/{lesson}/unpin", post(dreams::lesson_unpin))
+        .route(
+            "/dreams/lessons/{lesson}/retire",
+            post(dreams::lesson_retire),
+        )
+        .route(
+            "/dreams/lessons/{lesson}/restore",
+            post(dreams::lesson_restore),
+        )
+        .route(
+            "/dreams/suggestions/{sid}/apply",
+            post(dreams::suggestion_apply),
+        )
+        .route(
+            "/dreams/suggestions/{sid}/skip",
+            post(dreams::suggestion_skip),
+        )
         .route("/thinking", get(thinking::page))
         .route("/thinking/settings", post(thinking::settings))
         .route("/thinking/{tid}/label", post(thinking::label))
@@ -5744,6 +6094,8 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/browser/handover/start", post(handover_start))
         .route("/browser/handover/end", post(handover_end))
         .route("/browser/handover/act", post(handover_act))
+        .route("/browser/handover/extend", post(handover_extend))
+        .route("/browser/handover/record", post(handover_record))
         .route("/browser/handover/frame/{tab}", get(handover_frame))
         .route("/wrapup/settings", post(wrapup_settings))
         .route("/character/rev/{rev}", get(character_revision_page))
@@ -5752,6 +6104,8 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/memory/tell", post(memory_tell))
         .route("/memory/{slug}", get(memory_entry_page))
         .route("/memory/{slug}/delete", post(memory_delete))
+        .route("/memory/{slug}/archive", post(memory_archive))
+        .route("/memory/{slug}/unarchive", post(memory_unarchive))
         .route("/memory/{slug}/rev/{rev}/restore", post(memory_restore))
         // 로그인 세션 없이 여는 일회용 입력 링크(Discord에서 넘어오면 SameSite=Strict 쿠키가 실리지 않는다).
         // 토큰이 곧 권한이다: 10분, 한 사이트, 성공하면 닫히고 실패하면 3번까지(결정 0006·0038 [제안]).

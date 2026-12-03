@@ -67,7 +67,7 @@ class ModifyTest(Base):
         p = self.act.prepare_modify({"order_id": oid, "price": "71000"}, Ctx())
         self.assertEqual(p.payload, {
             "method": "POST", "path": "/api/v1/orders/%s/modify" % oid, "account": "1", "est_krw": "10000",
-            "book": "lucia", "book_krw": "710000", "body": {"orderType": "LIMIT", "quantity": "10", "price": "71000"}})
+            "book": "lucia", "book_krw": "710107", "body": {"orderType": "LIMIT", "quantity": "10", "price": "71000"}})
         text = "\n".join(p.lines)
         self.assertIn("원 주문: 매수 지정가 10주 × 70,000원", text)
         self.assertIn("정정: 지정가 가격 71,000원 수량 10주", text)
@@ -237,7 +237,7 @@ class ConditionalTest(Base):
         p = self.prepare()
         self.assertEqual(p.payload, {
             "method": "POST", "path": "/api/v1/conditional-orders", "account": "1", "est_krw": "681000",
-            "book": "lucia", "book_krw": "681000", "body": {"symbol": "005930", "type": "SINGLE", "quantity": "10", "orderType": "LIMIT", "expireDate": "2026-12-31",
+            "book": "lucia", "book_krw": "681103", "body": {"symbol": "005930", "type": "SINGLE", "quantity": "10", "orderType": "LIMIT", "expireDate": "2026-12-31",
                      "first": {"orderSide": "BUY", "triggerPrice": "68000", "orderPrice": "68100"}}})
         text = "\n".join(p.lines)
         self.assertIn("SINGLE 조건 주문: 10주 · 지정가 · 만료 2026-12-31", text)

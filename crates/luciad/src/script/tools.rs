@@ -145,6 +145,18 @@ pub struct RoutineDelete {
     pub reason: String,
 }
 
+/// 사람 없는 실행이 루틴을 만드는 방식(결정 0078 A2). 판정은 MCP 처리기가 한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutineMode {
+    /// 사람이 대화 중이다(지금 규칙대로).
+    Human,
+    /// 정해진 일(목표 점검이 자기 목표의 루틴을 만들고 고치는 것, 루틴이 깨운 실행이 자기 루틴을 줄이는 것): 지금처럼 하고
+    /// 장부에 정해진 일로 적는다.
+    Builtin,
+    /// 틀이 열었지만 정해진 일은 아니다: 만들되 켜지 않고 사람 검토 카드를 올린다(스크립트를 사람 검토 없이 켜지 않는다).
+    Review,
+}
+
 const OFF: &str = "스크립트 샌드박스가 꺼져 있다(관리자가 설정 [scripts]를 켜야 한다). 지금은 도구를 직접 불러서 한다.";
 
 impl ScriptAccess {
@@ -314,6 +326,11 @@ impl ScriptAccess {
             };
             match store.skill(name) {
                 Ok(Some(s)) if s.status.usable() => {}
+                // 오래된 스킬을 쓰려다 막힘(결정 0079 B3-나): 꿈의 스킬 돌보기가 센다.
+                Ok(Some(s)) if s.status == lucia_store::SkillStatus::Stale => {
+                    crate::skill_care::note_blocked(&store, &s.slug);
+                    return format!("그 스킬은 지금 쓸 수 없다({}).", s.status.label());
+                }
                 Ok(Some(s)) => return format!("그 스킬은 지금 쓸 수 없다({}).", s.status.label()),
                 Ok(None) => return "그런 스킬이 없다.".into(),
                 Err(e) => return format!("읽지 못했다: {e}"),
@@ -369,8 +386,20 @@ impl ScriptAccess {
         text
     }
 
-    /// `routine_create`: 검사하고, 스크립트가 있으면 한 번 시험해 기준 상태를 잡은 뒤 건다.
+    /// `routine_create`: 검사하고, 스크립트가 있으면 한 번 시험해 기준 상태를 잡은 뒤 건다(시험용, 도구는
+    /// [`Self::routine_create_as`]를 쓴다).
+    #[cfg(test)]
     pub async fn routine_create(&self, run: &str, args: RoutineCreate) -> String {
+        self.routine_create_as(run, args, RoutineMode::Human).await
+    }
+
+    /// `routine_create`(사람 없는 실행의 방식을 함께).
+    pub async fn routine_create_as(
+        &self,
+        run: &str,
+        args: RoutineCreate,
+        mode: RoutineMode,
+    ) -> String {
         let now = Utc::now();
         let trigger = match crate::routines::parse_trigger(
             args.cron.as_deref(),
@@ -433,8 +462,9 @@ impl ScriptAccess {
         }
         // 권한 모드 엄격(결정 0040): 새 루틴은 모두 승인 카드를 거친다.
         let strict = self.store.lock().is_ok_and(|s| crate::security::strict(&s));
-        let review =
-            strict || (script.is_some() && crate::routines::needs_review(&tools, &trigger));
+        let review = strict
+            || mode == RoutineMode::Review
+            || (script.is_some() && crate::routines::needs_review(&tools, &trigger));
         let id = format!(
             "routine-{}",
             &uuid::Uuid::new_v4().simple().to_string()[..8]
@@ -477,6 +507,21 @@ impl ScriptAccess {
             let _ = store.link_goal_child(&goal, "routine", &id, true, now);
             let _ = store.add_goal_log(&goal, "child", &format!("점검이 루틴 {id} 만듦"), now);
         }
+        // 장부: 검토를 기다리는 루틴은 아직 아무것도 하지 않았으므로 적지 않는다(카드가 묻는다).
+        if mode != RoutineMode::Review {
+            crate::bounds::note(
+                &store,
+                crate::bounds::Did {
+                    tool: "routine_create",
+                    item: crate::bounds::Item::Routines,
+                    summary: &format!("루틴 만듦 {id} \"{}\"", args.name.trim()),
+                    undo: Some(serde_json::json!({"kind": "routine", "op": "create", "id": id})),
+                    level: None,
+                    builtin: mode == RoutineMode::Builtin,
+                },
+                now,
+            );
+        }
         let _ = store.add_activity(
             "routine_create",
             &crate::mask::global().mask(&format!(
@@ -497,6 +542,16 @@ impl ScriptAccess {
         };
         if review {
             let posted = self.request_review(&store, &r);
+            if mode == RoutineMode::Review {
+                return format!(
+                    "루틴 {id}을(를) 만들었다. 사람 없는 실행이 만든 루틴이라 사용자가 Discord 카드에서 켜야 돈다{}.\n{trial}",
+                    if posted {
+                        ""
+                    } else {
+                        "(카드를 올리지 못했다: 관리 페이지에서 켤 수 있다)"
+                    }
+                );
+            }
             return format!(
                 "루틴 {id}을(를) 만들었다. 사용자 자료를 읽으면서 바깥 페이지도 가져오는 스크립트라 사용자가 Discord 카드에서 켜야 돈다{}.\n{trial}",
                 if posted {
@@ -585,8 +640,14 @@ impl ScriptAccess {
             .join("\n")
     }
 
-    /// `routine_update`.
+    /// `routine_update`(시험용, 도구는 [`Self::routine_update_as`]를 쓴다).
+    #[cfg(test)]
     pub async fn routine_update(&self, run: &str, args: RoutineUpdate) -> String {
+        self.routine_update_as(run, args, false).await
+    }
+
+    /// `routine_update`. `builtin`: 사람 없는 실행의 정해진 일(장부에 정해진 일로 적는다).
+    pub async fn routine_update_as(&self, run: &str, args: RoutineUpdate, builtin: bool) -> String {
         let now = Utc::now();
         let Some(mut r) = self
             .store
@@ -596,6 +657,8 @@ impl ScriptAccess {
         else {
             return "그런 루틴이 없다.".into();
         };
+        // 되돌릴 자료: 고치기 전의 칸과 상태.
+        let before = crate::undo::routine_before(&r);
         if r.status == RoutineStatus::Done {
             return "끝난 루틴은 고치지 않는다. 새로 만든다.".into();
         }
@@ -726,6 +789,29 @@ impl ScriptAccess {
         };
         let _ = store.set_routine_status(&r.id, status, now);
         r.status = status;
+        let updated_at = store
+            .routine(&r.id)
+            .ok()
+            .flatten()
+            .map(|after| after.updated_at);
+        crate::bounds::note(
+            &store,
+            crate::bounds::Did {
+                tool: "routine_update",
+                item: crate::bounds::Item::Routines,
+                summary: &format!("루틴 고침 {} \"{}\"", r.id, r.name),
+                undo: Some(serde_json::json!({
+                    "kind": "routine",
+                    "op": "update",
+                    "id": r.id,
+                    "before": before,
+                    "updated_at": updated_at,
+                })),
+                level: None,
+                builtin,
+            },
+            now,
+        );
         let _ = store.add_activity(
             "routine_update",
             &crate::mask::global().mask(&format!(
@@ -766,8 +852,14 @@ impl ScriptAccess {
         )
     }
 
-    /// `routine_delete`.
+    /// `routine_delete`(시험용, 도구는 [`Self::routine_delete_as`]를 쓴다).
+    #[cfg(test)]
     pub fn routine_delete(&self, run: &str, args: RoutineDelete) -> String {
+        self.routine_delete_as(run, args, false)
+    }
+
+    /// `routine_delete`. `builtin`: 사람 없는 실행의 정해진 일(장부에 정해진 일로 적는다).
+    pub fn routine_delete_as(&self, run: &str, args: RoutineDelete, builtin: bool) -> String {
         let Ok(mut store) = self.store.lock() else {
             return "저장소를 쓸 수 없다.".into();
         };
@@ -777,6 +869,23 @@ impl ScriptAccess {
         let _ = crate::routines::disarm(&store, &r.id);
         match store.delete_routine(&r.id) {
             Ok(true) => {
+                crate::bounds::note(
+                    &store,
+                    crate::bounds::Did {
+                        tool: "routine_delete",
+                        item: crate::bounds::Item::Routines,
+                        summary: &format!("루틴 지움 {} \"{}\"", r.id, r.name),
+                        undo: Some(serde_json::json!({
+                            "kind": "routine",
+                            "op": "delete",
+                            "id": r.id,
+                            "before": crate::undo::routine_before(&r),
+                        })),
+                        level: None,
+                        builtin,
+                    },
+                    Utc::now(),
+                );
                 let _ = store.add_activity(
                     "routine_delete",
                     &crate::mask::global().mask(&format!(

@@ -91,12 +91,18 @@
               {#snippet heading()}
                 {g.title}
                 <Badge tone={open ? 'info' : 'muted'}>{v.ui.status_label}</Badge>
+                {#if v.ui.zone}<Badge tone="muted" plain>{v.ui.kind_label}</Badge>{/if}
               {/snippet}
-              <p>
-                끝 조건: {g.success}
-                {#if g.deadline !== null}{' · 마감 '}<Time at={g.deadline} />{/if}
-                {#if open && g.next_review_at !== null}{' · 다음 점검 '}<Time at={g.next_review_at} />{/if}
-              </p>
+              <!-- 맡은 구역(결정 0078 A4)은 끝 조건이 없다: 다음 점검만 적고 [완료]를 두지 않는다. -->
+              {#if v.ui.zone}
+                {#if open && g.next_review_at !== null}<p>{'다음 점검 '}<Time at={g.next_review_at} /></p>{/if}
+              {:else}
+                <p>
+                  끝 조건: {g.success}
+                  {#if g.deadline !== null}{' · 마감 '}<Time at={g.deadline} />{/if}
+                  {#if open && g.next_review_at !== null}{' · 다음 점검 '}<Time at={g.next_review_at} />{/if}
+                </p>
+              {/if}
               {#snippet end()}
                 {#if open}
                   <Confirm
@@ -105,12 +111,14 @@
                     question="이 목표를 곧(1분 안) 점검합니다. 오늘 점검 상한에 닿았으면 내일로 미뤄집니다."
                     confirmLabel="점검하기"
                   />
-                  <Confirm
-                    action={`/goals/${g.id}/done`}
-                    label="완료"
-                    question="목표를 완료로 닫고 하위 후속 조치·루틴·감시를 끝냅니다. 사이트 위임은 그대로 둡니다."
-                    confirmLabel="완료하기"
-                  />
+                  {#if !v.ui.zone}
+                    <Confirm
+                      action={`/goals/${g.id}/done`}
+                      label="완료"
+                      question="목표를 완료로 닫고 하위 후속 조치·루틴·감시를 끝냅니다. 사이트 위임은 그대로 둡니다."
+                      confirmLabel="완료하기"
+                    />
+                  {/if}
                   <Confirm
                     action={`/goals/${g.id}/abandon`}
                     label="포기"

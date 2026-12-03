@@ -55,6 +55,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "healthy",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "healthy",
       "status": 200,
@@ -71,6 +83,12 @@
       "set": "healthy",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "healthy",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -157,6 +175,12 @@
       "url": "/memory/preferences"
     },
     {
+      "name": "memory/archived",
+      "set": "healthy",
+      "status": 200,
+      "url": "/memory/old-trip"
+    },
+    {
       "name": "memory/missing",
       "set": "healthy",
       "status": 404,
@@ -283,6 +307,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "fresh",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "fresh",
       "status": 200,
@@ -299,6 +335,12 @@
       "set": "fresh",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "fresh",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -385,6 +427,12 @@
       "url": "/memory/qz-mem-me"
     },
     {
+      "name": "memory/archived",
+      "set": "fresh",
+      "status": 200,
+      "url": "/memory/old-trip"
+    },
+    {
       "name": "memory/missing",
       "set": "fresh",
       "status": 404,
@@ -511,6 +559,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "troubled",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "troubled",
       "status": 200,
@@ -527,6 +587,12 @@
       "set": "troubled",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "troubled",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -613,6 +679,12 @@
       "url": "/memory/preferences"
     },
     {
+      "name": "memory/archived",
+      "set": "troubled",
+      "status": 200,
+      "url": "/memory/old-trip"
+    },
+    {
       "name": "memory/missing",
       "set": "troubled",
       "status": 404,
@@ -739,6 +811,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "full",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "full",
       "status": 200,
@@ -755,6 +839,12 @@
       "set": "full",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "full",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -839,6 +929,12 @@
       "set": "full",
       "status": 200,
       "url": "/memory/qz-mem-me"
+    },
+    {
+      "name": "memory/archived",
+      "set": "full",
+      "status": 200,
+      "url": "/memory/old-trip"
     },
     {
       "name": "memory/missing",
@@ -967,6 +1063,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "alt",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "alt",
       "status": 200,
@@ -983,6 +1091,12 @@
       "set": "alt",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "alt",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -1067,6 +1181,12 @@
       "set": "alt",
       "status": 200,
       "url": "/memory/qz-mem-me"
+    },
+    {
+      "name": "memory/archived",
+      "set": "alt",
+      "status": 200,
+      "url": "/memory/old-trip"
     },
     {
       "name": "memory/missing",
@@ -1195,6 +1315,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "open",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "open",
       "status": 200,
@@ -1211,6 +1343,12 @@
       "set": "open",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "open",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -1295,6 +1433,12 @@
       "set": "open",
       "status": 200,
       "url": "/memory/qz-mem-me"
+    },
+    {
+      "name": "memory/archived",
+      "set": "open",
+      "status": 200,
+      "url": "/memory/old-trip"
     },
     {
       "name": "memory/missing",
@@ -1423,6 +1567,18 @@
       "url": "/thinking"
     },
     {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/autonomy"
+    },
+    {
+      "name": "/dreams",
+      "set": "stress",
+      "status": 200,
+      "url": "/dreams"
+    },
+    {
       "name": "/connections",
       "set": "stress",
       "status": 200,
@@ -1439,6 +1595,12 @@
       "set": "stress",
       "status": 200,
       "url": "/browser"
+    },
+    {
+      "name": "/logins",
+      "set": "stress",
+      "status": 200,
+      "url": "/logins"
     },
     {
       "name": "/settings",
@@ -1523,6 +1685,12 @@
       "set": "stress",
       "status": 200,
       "url": "/memory/qz-mem-me"
+    },
+    {
+      "name": "memory/archived",
+      "set": "stress",
+      "status": 200,
+      "url": "/memory/old-trip"
     },
     {
       "name": "memory/missing",

@@ -353,8 +353,13 @@ class Service:
         cur = o.get("currency", "KRW")
         ex = o.get("execution") or {}
         what = "%s %s" % (util.SIDE_KO.get(o.get("side"), o.get("side")), util.TYPE_KO.get(o.get("orderType"), o.get("orderType")))
-        if o.get("orderAmount"):
-            size = "%s어치" % fmt_usd(o["orderAmount"])
+        # orderAmount: 사양은 "금액 기반 US 시장가 매수에만(USD), 그 외 null"이지만 실제 토스는 국내 지정가 수량 주문에도 수량 × 가격
+        # (원화)을 채운다(2026-11-27 운영). 그래서 수량이 있으면 수량으로 보이고, 금액은 수량이 없을 때만 주문 통화로 보인다.
+        qty = to_dec(o.get("quantity"))
+        if qty is not None and qty > 0:
+            size = "%s주" % fmt_qty(qty)
+        elif o.get("orderAmount"):
+            size = "%s어치" % fmt_money(o["orderAmount"], cur)
         else:
             size = "%s주" % fmt_qty(o.get("quantity"))
         if o.get("price"):
@@ -555,12 +560,23 @@ class Service:
             lines.append(text)
             pending.append({k: e.get(k) for k in ("kind", "key", "order_id", "cond_id", "side", "ctype", "symbol", "qty", "price",
                                                     "reserved_krw", "acct_qty", "unknown", "parent")})
+        unresolved = B.unresolved(st)
+        unresolved_data = []
+        if unresolved:
+            lines.append("확인되지 않은 주문 %d건(결과를 몰라 예약을 계속 잡아 둔다. 카드 없는 매수는 이것이 풀릴 때까지 막힌다):" % len(unresolved))
+            for e in unresolved:
+                what = ("조건 주문 %s" % e["ctype"]) if e["kind"] == "cond" else util.SIDE_KO.get(e["side"])
+                lines.append("- %s %s %s주 · 예약 %s · 접수 %s — 닮은 주문이 하나로 정해지거나 목록에 없음이 확인되면 풀린다" % (
+                    what, self.label(e["symbol"]), fmt_qty(e.get("qty")), fmt_krw(e["reserved_krw"]), kst_text(e["placed_at"])))
+                unresolved_data.append({k: e.get(k) for k in ("kind", "key", "side", "ctype", "symbol", "qty", "price",
+                                                              "reserved_krw", "placed_at")})
+            lines.append("  직접 풀려면 토스 앱에서 주문을 확인한 뒤 lucia_book.json의 해당 항목(pending)을 지운다(사용자만).")
         recent = st["history"][-10:]
         if recent:
             lines.append("최근 내역(오래된 것부터):")
             lines += ["- %s %s" % (kst_text(h["at"]), h["text"]) for h in recent]
         data = {"principal_krw": B.money(sm["principal"]), "realized_krw": B.money(sm["realized"]),
                 "open_cost_krw": B.money(sm["open_cost"]), "reserved_krw": B.money(sm["reserved"]),
-                "available_krw": B.money(sm["available"]), "positions": positions, "pending": pending,
+                "available_krw": B.money(sm["available"]), "positions": positions, "pending": pending, "unresolved": unresolved_data,
                 "history": st["history"][-20:]}
         return Result(text=clip_lines(lines), data=data)

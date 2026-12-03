@@ -36,6 +36,12 @@ use super::{
     PageView, SEEN_DOWNLOADS_MAX, Scroll, SeenDownload, Shot, SiteProfile,
 };
 
+/// 기다리는 로그인의 알아보기(결정 0080 C4).
+mod approval;
+/// 넘겨받기 고치기(결정 0080 C4, PoC PR6): 끌기·오른쪽·길게 누르기, 저장된 값 넣기, 좌표·초점을 레시피 이름으로.
+mod handover;
+mod recipe;
+
 #[derive(Debug, Clone)]
 pub struct SbxConfig {
     pub sbx: PathBuf,
@@ -141,6 +147,8 @@ struct Live {
     kept_popups: Arc<Mutex<Vec<String>>>,
     /// 따라가는 로그인 창(타깃, 세션). 그 창의 대화상자도 처리하고, 사람이 풀 단계가 남으면 넘겨받기의 첫 탭이다.
     login_popup: Arc<Mutex<Option<(String, String)>>>,
+    /// 세션 지키기(결정 0080 C3): 닫을 때 세션 쿠키의 기한을 계정별로 묻는다.
+    keeper: Option<Arc<dyn super::stash::Keeper>>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -167,6 +175,40 @@ enum PopupEnd {
     /// 창이 스스로 닫혔거나 원래 페이지가 다른 곳으로 넘어갔다: 원래 페이지로 판단한다.
     Gone,
 }
+
+/// 로그인 칸이 있는 곳(결정 0080).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// 페이지의 최상위 문서.
+    Main,
+    /// 최상위 문서 바로 아래의 프레임(주소가 로그인 영역 안인 것).
+    Frame,
+    /// 로그인 단추가 연 새 창.
+    Popup,
+}
+
+/// 로그인 스크립트를 돌릴 문서: CDP 세션과 프레임 ID.
+#[derive(Debug, Clone)]
+struct Surface {
+    session: String,
+    frame: String,
+    place: Place,
+}
+
+/// 로그인 단추를 눌러 열린 것(결정 0080).
+enum Opened {
+    /// 로그인 칸이 나오지 않았다.
+    Nothing,
+    /// 최상위 문서에 로그인 칸이 나왔다(가려 둔 폼, 같은 영역의 로그인 페이지로 이동).
+    Main,
+    /// 프레임이나 새 창에 로그인 칸이 나왔다.
+    At(Surface),
+    /// 영역 밖의 호스트로 넘어갔다(사용자가 영역에 넣을 수 있는 곳).
+    Elsewhere(String),
+}
+
+/// 로그인 단추를 누른 뒤 폼이 나오기를 기다리는 시간 [제안].
+const OPENER_WAIT: Duration = Duration::from_secs(8);
 
 /// 로그인 창이 자리 잡기를 기다리는 상한, 살피는 간격, 같은 주소로 그대로 있어야 하는 시간 [제안].
 const POPUP_WAIT: Duration = Duration::from_secs(20);
@@ -239,6 +281,19 @@ pub struct SbxBrowser {
     session_epoch: std::sync::atomic::AtomicU64,
     /// 조작 차례(결정 0069, [`Browser::activity`]). 쓸 때마다(`touch`) 오른다.
     activity: std::sync::atomic::AtomicU64,
+    /// 마지막 로그인의 쿠키 이름(결정 0080, [`Browser::login_marks`]).
+    login_marks: Mutex<LoginMarks>,
+    /// 세션 지키기(결정 0080 C3): 뜬 직후의 쿠키 되살리기와, 닫을 때 계정별 세션 쿠키 수명.
+    keeper: std::sync::OnceLock<Arc<dyn super::stash::Keeper>>,
+}
+
+/// 로그인 한 번의 쿠키 이름(결정 0080): 로그인 페이지를 연 직후의 것과, 로그인된 뒤 새로 생긴 것.
+/// 값은 담지 않는다.
+#[derive(Default)]
+struct LoginMarks {
+    url: String,
+    before: Vec<String>,
+    fresh: Vec<String>,
 }
 
 impl SbxBrowser {
@@ -253,14 +308,36 @@ impl SbxBrowser {
             downloads: Arc::default(),
             session_epoch: std::sync::atomic::AtomicU64::new(0),
             activity: std::sync::atomic::AtomicU64::new(0),
+            login_marks: Mutex::default(),
+            keeper: std::sync::OnceLock::new(),
         })
     }
 
     /// 로그인 결과가 쿠키를 바꿨을 수 있으면 차례를 올린다(로그인됨). 사람 단계는 넘겨받기가 끝날 때 올린다.
-    fn note_login(&self, got: &Result<LoginResult, BrowserError>) {
-        if matches!(got, Ok(LoginResult::LoggedIn)) {
-            self.session_epoch.fetch_add(1, Ordering::SeqCst);
+    /// 로그인됐으면 로그인 페이지를 연 뒤 새로 생긴 쿠키의 이름도 적어 둔다("로그인됨" 표지의 후보, 결정 0080).
+    async fn note_login(&self, got: &Result<LoginResult, BrowserError>) {
+        if !matches!(got, Ok(LoginResult::LoggedIn)) {
+            return;
         }
+        self.session_epoch.fetch_add(1, Ordering::SeqCst);
+        let (url, before) = {
+            let m = self.login_marks.lock().expect("login marks lock");
+            (m.url.clone(), m.before.clone())
+        };
+        if url.is_empty() {
+            return;
+        }
+        let slot = self.live.lock().await;
+        let Ok(live) = Self::current(&slot) else {
+            return;
+        };
+        let fresh: Vec<String> = live
+            .cookie_names(&url)
+            .await
+            .into_iter()
+            .filter(|n| !before.contains(n))
+            .collect();
+        self.login_marks.lock().expect("login marks lock").fresh = fresh;
     }
 
     /// 쓰지 않으면 닫는 작업. 데몬이 멈출 때도 정상 종료한다(쿠키를 디스크에 쓰게).
@@ -314,6 +391,15 @@ impl SbxBrowser {
             }
             self.running.store(false, Ordering::SeqCst);
             let live = self.start().await?;
+            // 세션 지키기(결정 0080 C3): 죽으면서 잃은 쿠키를 첫 이동 전에 되살린다. 되살렸으면 로그인 차례를
+            // 올려 세션을 빌려 읽는 쪽이 쿠키를 다시 꺼내게 한다(결정 0069).
+            if let Some(keeper) = &live.keeper
+                && tokio::time::timeout(RESTORE_WAIT, keeper.restore(&live))
+                    .await
+                    .is_ok_and(|n| n > 0)
+            {
+                self.session_epoch.fetch_add(1, Ordering::SeqCst);
+            }
             *slot = Some(live);
             self.running.store(true, Ordering::SeqCst);
         }
@@ -699,6 +785,7 @@ impl SbxBrowser {
             keep_popups,
             kept_popups,
             login_popup,
+            keeper: self.keeper.get().cloned(),
             tasks: vec![watch_task],
         })
     }
@@ -711,6 +798,8 @@ fn auto_attach() -> Value {
 
 /// 브라우저를 닫을 때 세션 쿠키(기한 없는 쿠키)에 붙이는 기한 [제안] (결정 0069).
 const KEEP_SESSION_COOKIES: Duration = Duration::from_secs(24 * 3600);
+/// 뜬 직후 쿠키 되살리기를 기다리는 시간(결정 0080 C3). 넘으면 되살리지 않은 채 쓴다.
+const RESTORE_WAIT: Duration = Duration::from_secs(15);
 
 /// 세션 쿠키를 기한 있는 쿠키로 다시 쓸 값(`Storage.setCookies`의 `CookieParam`). 기한 있는 쿠키는 건드리지 않는다.
 /// 호스트에만 가는 쿠키(도메인이 점으로 시작하지 않는다)는 `url`로 써서 도메인 쿠키로 바뀌지 않게 한다
@@ -777,10 +866,20 @@ async fn keep_session_cookies(live: &Live) {
             return;
         }
     };
-    let params = session_cookie_params(
-        got["cookies"].as_array().map(Vec::as_slice).unwrap_or(&[]),
-        until,
-    );
+    let all = got["cookies"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    // 계정 영역의 세션 쿠키는 그 계정이 고른 수명으로 남긴다(결정 0080 C3). 나머지는 24시간 그대로다.
+    let params = match &live.keeper {
+        Some(keeper) => keeper
+            .keep_plan(
+                all,
+                until - KEEP_SESSION_COOKIES.as_secs_f64(),
+                KEEP_SESSION_COOKIES.as_secs(),
+            )
+            .iter()
+            .flat_map(|(cookies, until)| session_cookie_params(cookies, *until))
+            .collect(),
+        None => session_cookie_params(all, until),
+    };
     if params.is_empty() {
         return;
     }
@@ -885,6 +984,20 @@ const P = {
 };
 // 폼의 조작 요소. `form.elements`에는 이미지 제출 단추(input type=image)가 빠지므로 더한다.
 const formPool = form => [...P.formEls.call(form), ...P.qsa.call(form, 'input[type=image]')];
+// 열린 섀도 DOM까지 문서 순서로 훑는다(결정 0080). 이름이 덮인 요소(폼 안의 name=children 등)에도 되게 원래 접근자를 쓴다.
+const D = {
+  kids: Object.getOwnPropertyDescriptor(Element.prototype, 'children').get,
+  shadow: Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot').get,
+  matches: Element.prototype.matches,
+};
+const deepAll = (sel, root) => {
+  const out = [];
+  const walk = kids => { for (const e of kids) { if (D.matches.call(e, sel)) out.push(e); const s = D.shadow.call(e); if (s) walk(s.children); walk(D.kids.call(e)); } };
+  walk(root ? D.kids.call(root) : (document.documentElement ? [document.documentElement] : []));
+  return out;
+};
+const deepOne = sel => document.querySelector(sel) || deepAll(sel)[0] || null;
+const deepActive = () => { let a = document.activeElement; for (;;) { const s = a ? D.shadow.call(a) : null; if (!s || !s.activeElement) return a; a = s.activeElement; } };
 const attr = (el, n) => P.getAttr.call(el, n);
 const tagOf = el => P.tag.call(el);
 const one = s => String(s || '').replace(/\s+/g, ' ').trim();
@@ -1271,21 +1384,37 @@ fn scroll_js(to: Scroll) -> String {
 }
 
 /// 일반 프로필의 로그인 칸 찾기: 보이는 비밀번호 칸 하나, 그 앞의 아이디 칸, 로그인 유지 체크, 로그인 버튼.
+///
+/// 결정 0080에서 넓힌 것: 열린 섀도 DOM 안의 칸도 찾는다. 비밀번호 칸이 여럿이면 폼 단위로 나눠 비밀번호 칸이
+/// 하나뿐인 폼을 고른다(로그인 폼 옆의 가입 폼). 그런 폼이 하나로 정해지지 않으면 하지 않는다. 아이디 칸이 같은
+/// 폼에 없으면 페이지에서 아이디·이메일로 표시된 칸이 하나뿐일 때 그것을 쓴다.
 fn detect_login_js() -> String {
     format!(
         r#"(() => {{
 {PRELUDE}
 const A = '{AUTO_ATTR}';
-for (const e of document.querySelectorAll('[' + A + ']')) P.remAttr.call(e, A);
-const pws = [...document.querySelectorAll('input[type=password]')].filter(e => vis(e) && !e.disabled && !e.readOnly);
+for (const e of deepAll('[' + A + ']')) P.remAttr.call(e, A);
+const pws = deepAll('input[type=password]').filter(e => vis(e) && !e.disabled && !e.readOnly);
 if (pws.length === 0) return JSON.stringify({{ ok: false, pw: false, why: '비밀번호 칸이 없다' }});
-if (pws.length > 1) return JSON.stringify({{ ok: false, pw: true, why: '비밀번호 칸이 여러 개다(가입이나 비밀번호 바꾸기 화면일 수 있다)' }});
-const pw = pws[0];
+let pw = pws[0];
+if (pws.length > 1) {{
+  const forms = new Map();
+  for (const e of pws) {{ const f = e.form; if (f) forms.set(f, (forms.get(f) || 0) + 1); }}
+  const single = [...forms.entries()].filter(([, n]) => n === 1).map(([f]) => f);
+  if (single.length !== 1) return JSON.stringify({{ ok: false, pw: true, why: '비밀번호 칸이 여러 개다(가입이나 비밀번호 바꾸기 화면일 수 있다)' }});
+  pw = pws.find(e => e.form === single[0]);
+}}
 const form = pw.form;
-const pool = form ? formPool(form) : [...document.querySelectorAll('input, button')];
-const before = pool.filter(e => tagOf(e) === 'INPUT' && ['text', 'email', 'tel', ''].includes((attr(e, 'type') || '').toLowerCase())
-  && vis(e) && !e.disabled && (e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
-const user = before.find(e => /username|email/.test(attr(e, 'autocomplete') || '')) || before[before.length - 1];
+const pool = form ? formPool(form) : deepAll('input, button');
+const texty = e => tagOf(e) === 'INPUT' && ['text', 'email', 'tel', ''].includes((attr(e, 'type') || '').toLowerCase()) && vis(e) && !e.disabled;
+const named = e => /username|email/.test(attr(e, 'autocomplete') || '');
+const at = pool.indexOf(pw);
+const before = pool.filter((e, i) => i < at && texty(e));
+let user = before.find(named) || before[before.length - 1];
+if (!user) {{
+  const outside = deepAll('input').filter(e => texty(e) && named(e));
+  if (outside.length === 1) user = outside[0];
+}}
 if (!user) return JSON.stringify({{ ok: false, pw: true, why: '아이디 칸을 찾지 못했다' }});
 P.setAttr.call(user, A, 'user');
 P.setAttr.call(pw, A, 'pw');
@@ -1295,10 +1424,65 @@ const remember = pool.find(e => tagOf(e) === 'INPUT' && (attr(e, 'type') || '').
 if (remember) P.setAttr.call(remember, A, 'remember');
 const word = /log ?in|sign ?in|로그인|확인/i;
 let submit = pool.find(e => vis(e) && !e.disabled && ((tagOf(e) === 'BUTTON' && typeOf(e) === 'submit') || (tagOf(e) === 'INPUT' && ['submit', 'image'].includes(typeOf(e)))));
-if (!submit) submit = [...(form || document).querySelectorAll('button, input[type=button], a[role=button], [role=button]')].find(e => vis(e) && word.test(labelOf(e)));
+if (!submit) submit = deepAll('button, input[type=button], a[role=button], [role=button]', form || null).find(e => vis(e) && word.test(labelOf(e)));
 if (submit) P.setAttr.call(submit, A, 'submit');
 return JSON.stringify({{ ok: true, pw: true, submit: !!submit }});
 }})()"#
+    )
+}
+
+/// 로그인 폼을 여는 단추(결정 0080): 이름이 "로그인"뿐인 보이는 단추·링크 가운데 첫째. 폼을 제출하는 단추는
+/// 아니다(무엇을 보낼지 모른다).
+fn detect_opener_js() -> String {
+    format!(
+        r#"(() => {{
+{PRELUDE}
+const A = '{AUTO_ATTR}';
+for (const e of deepAll('[' + A + ']')) P.remAttr.call(e, A);
+if (window.top !== window) return JSON.stringify({{ ok: false }});
+const word = /^(로그인|로그인하기|log ?in|sign ?in)$/i;
+const el = deepAll('a, button, input[type=button], [role=button], [role=link]')
+  .find(e => vis(e) && !e.disabled && word.test(one(labelOf(e))) && !['submit', 'reset'].includes(kindOf(e)));
+if (!el) return JSON.stringify({{ ok: false }});
+P.setAttr.call(el, A, 'opener');
+return JSON.stringify({{ ok: true }});
+}})()"#
+    )
+}
+
+/// 선택자의 칸 글자 수(값은 꺼내지 않는다). 없으면 -1.
+fn value_len_js(selector: &str) -> String {
+    format!(
+        "(() => {{ {PRELUDE}\nconst el = deepOne({}); return el ? [...el.value].length : -1; }})()",
+        js_str(selector)
+    )
+}
+
+/// 선택자의 요소를 누른다(있었는가).
+fn click_js(selector: &str) -> String {
+    format!(
+        "(() => {{ {PRELUDE}\nconst el = deepOne({}); if (!el) return false; el.click(); return true; }})()",
+        js_str(selector)
+    )
+}
+
+/// 선택자의 체크 상자를 켠다.
+fn check_js(selector: &str) -> String {
+    format!(
+        "(() => {{ {PRELUDE}\nconst el = deepOne({}); if (!el) return false; if (!el.checked) el.click(); return el.checked; }})()",
+        js_str(selector)
+    )
+}
+
+/// 선택자들의 칸을 비운다.
+fn clear_js(selectors: &[&str]) -> String {
+    let list = selectors
+        .iter()
+        .map(|s| js_str(s))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "(() => {{ {PRELUDE}\n[{list}].forEach(s => {{ const el = deepOne(s); if (el) Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ''); }}); return true; }})()"
     )
 }
 
@@ -1463,17 +1647,31 @@ fn key_of(c: char) -> Option<(String, String, i64, bool)> {
     Some((c.to_string(), code, vk, shift))
 }
 
+/// 로그인 흐름이 영역 밖으로 나간 주소가, 사용자가 영역에 넣을 수 있는 곳인가(결정 0080): 호스트만 다른
+/// https 주소(포트·사용자 정보 없음)면 그 호스트. 그 밖의 것(http, 다른 포트)은 넣어도 쓸 수 없어 그냥 막는다.
+fn elsewhere(site: &SiteProfile, url: &Url) -> Option<String> {
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    (url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && site.origin.starts_with("https://")
+        && !site.in_realm(&host)
+        && lucia_store::registrable_domain(&host).is_some())
+    .then_some(host)
+}
+
 /// `clear`: 넣기 전에 칸을 비운다(넣을 때). 제출하려고 초점만 줄 때는 비우지 않는다(넣은 값을 지우지 않게).
 fn login_focus_js(selector: &str, password: bool, clear: bool) -> String {
     format!(
         r#"(() => {{
 {PRELUDE}
-const el = document.querySelector({sel});
+const el = deepOne({sel});
 if (!el || tagOf(el) !== 'INPUT') return JSON.stringify({{ ok: false, why: '칸이 없다', origin: location.origin }});
 if ((typeOf(el) === 'password') !== {password}) return JSON.stringify({{ ok: false, why: '칸 종류가 다르다', origin: location.origin }});
 if ({clear}) Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '');
 el.focus();
-return JSON.stringify({{ ok: document.activeElement === el && window.top === window, origin: location.origin }});
+return JSON.stringify({{ ok: deepActive() === el, top: window.top === window, origin: location.origin }});
 }})()"#,
         sel = js_str(selector),
     )
@@ -1501,16 +1699,20 @@ fn login_state_js(password_selector: &str) -> String {
 {PRELUDE}
 return JSON.stringify({{
   url: location.href,
-  pw: !!document.querySelector({pw}),
-  pw_any: [...document.querySelectorAll('input[type=password]')].some(vis),
+  pw: !!deepOne({pw}),
+  pw_any: deepAll('input[type=password]').some(vis),
   err: [...document.querySelectorAll({errs})]
     .map(e => one(e.innerText)).filter(Boolean).join(' / ').slice(0, 300),
   body: (document.body ? document.body.innerText : '').slice(0, 200000),
   challenge: {CHALLENGE_JS},
+  approval: {approval},
+  qr: {qr},
 }});
 }})()"#,
         pw = js_str(password_selector),
         errs = js_str(ERROR_SELECTORS),
+        approval = approval::APPROVAL_JS,
+        qr = approval::QR_JS,
     )
 }
 
@@ -1523,14 +1725,18 @@ return JSON.stringify({{
   url: location.href,
   title: one(document.title).slice(0, 60),
   pw: false,
-  pw_any: [...document.querySelectorAll('input[type=password]')].some(vis),
+  pw_any: deepAll('input[type=password]').some(vis),
   err: [...document.querySelectorAll({errs})]
     .map(e => one(e.innerText)).filter(Boolean).join(' / ').slice(0, 300),
   body: (document.body ? document.body.innerText : '').slice(0, 200000),
   challenge: {CHALLENGE_JS},
+  approval: {approval},
+  qr: {qr},
 }});
 }})()"#,
         errs = js_str(ERROR_SELECTORS),
+        approval = approval::APPROVAL_JS,
+        qr = approval::QR_JS,
     )
 }
 
@@ -1552,6 +1758,12 @@ struct StateJs {
     /// 사람 확인 화면(캡차·추가 보안 확인·새 기기 확인 등)으로 보이면 그 문구(아니면 빈 글).
     #[serde(default)]
     challenge: String,
+    /// 다른 기기의 승인을 기다리는 화면으로 보이면 그 문구(결정 0080 C4, 아니면 빈 글).
+    #[serde(default)]
+    approval: String,
+    /// 화면에 QR로 보이는 큰 정사각 그림이 있다(어림).
+    #[serde(default)]
+    qr: bool,
 }
 
 /// 사이트가 보인 문구에서 비밀번호를 가린다.
@@ -2292,6 +2504,10 @@ impl Live {
     }
 
     async fn press_enter(&self) -> Result<(), String> {
+        self.press_enter_in(&self.session).await
+    }
+
+    async fn press_enter_in(&self, session: &str) -> Result<(), String> {
         for kind in ["keyDown", "keyUp"] {
             let mut p = json!({
                 "type": kind, "key": "Enter", "code": "Enter",
@@ -2300,13 +2516,17 @@ impl Live {
             if kind == "keyDown" {
                 p["text"] = json!("\r");
             }
-            self.call("Input.dispatchKeyEvent", p).await?;
+            self.call_in(session, "Input.dispatchKeyEvent", p).await?;
         }
         Ok(())
     }
 
     async fn insert(&self, text: &str) -> Result<(), String> {
-        self.call("Input.insertText", json!({"text": text}))
+        self.insert_in(&self.session, text).await
+    }
+
+    async fn insert_in(&self, session: &str, text: &str) -> Result<(), String> {
+        self.call_in(session, "Input.insertText", json!({"text": text}))
             .await
             .map(|_| ())
     }
@@ -2314,12 +2534,18 @@ impl Live {
     /// 로그인 칸에 사람처럼 한 글자씩 친다(키 누름·뗌, 글자 사이 짧은 간격). 키 입력 기록으로 자동 입력을 가려내는
     /// 사이트(네이버 등)가 한 번에 넣은 글에 보안 확인을 띄우므로. 자판에 없는 글자는 그 글자만 그대로 넣는다.
     async fn type_text(&self, text: &str) -> Result<(), String> {
+        self.type_text_in(&self.session, text).await
+    }
+
+    /// 그 세션의 페이지에 친다(키 입력은 그 페이지에서 초점이 있는 프레임의 칸으로 간다).
+    async fn type_text_in(&self, session: &str, text: &str) -> Result<(), String> {
         for (i, c) in text.chars().enumerate() {
             match key_of(c) {
                 Some((key, code, vk, shift)) => {
                     let modifiers = if shift { 8 } else { 0 };
                     let s = c.to_string();
-                    self.call(
+                    self.call_in(
+                        session,
                         "Input.dispatchKeyEvent",
                         json!({
                             "type": "keyDown", "key": key, "code": code, "text": s, "unmodifiedText": s,
@@ -2327,7 +2553,8 @@ impl Live {
                         }),
                     )
                     .await?;
-                    self.call(
+                    self.call_in(
+                        session,
                         "Input.dispatchKeyEvent",
                         json!({
                             "type": "keyUp", "key": key, "code": code,
@@ -2336,7 +2563,7 @@ impl Live {
                     )
                     .await?;
                 }
-                None => self.insert(&c.to_string()).await?,
+                None => self.insert_in(session, &c.to_string()).await?,
             }
             // 40~110ms(글자마다 다르게).
             let gap = 40 + (i as u64 * 37 + c as u64 * 13) % 70;
@@ -2345,14 +2572,92 @@ impl Live {
         Ok(())
     }
 
+    fn main_surface(&self) -> Surface {
+        Surface {
+            session: self.session.clone(),
+            frame: self.target.clone(),
+            place: Place::Main,
+        }
+    }
+
+    /// 키 입력을 보낼 세션: 새 창은 그 창이고, 프레임은 그 페이지다(브라우저가 초점이 있는 프레임으로 넘긴다).
+    fn input_session<'a>(&'a self, at: &'a Surface) -> &'a str {
+        if at.place == Place::Popup {
+            &at.session
+        } else {
+            &self.session
+        }
+    }
+
+    /// 로그인 칸이 있는 문서의 격리된 실행 공간에서 평가한다(결정 0080). 공간이 사라졌으면 한 번 다시 만든다.
+    async fn eval_at(
+        &self,
+        at: &Surface,
+        expression: &str,
+        gesture: bool,
+    ) -> Result<Value, String> {
+        if at.place == Place::Main {
+            return self.eval_with(expression, gesture).await;
+        }
+        let mut last = String::new();
+        for _ in 0..2 {
+            let ctx = self.world_in(&at.session, &at.frame).await?;
+            let r = self
+                .call_in(
+                    &at.session,
+                    "Runtime.evaluate",
+                    json!({"expression": expression, "returnByValue": true, "contextId": ctx,
+                           "userGesture": gesture}),
+                )
+                .await;
+            match r {
+                Ok(r) => {
+                    if let Some(ex) = r.get("exceptionDetails") {
+                        return Err(format!(
+                            "페이지 스크립트 오류: {}",
+                            ex["exception"]["description"]
+                                .as_str()
+                                .or(ex["text"].as_str())
+                                .unwrap_or("?")
+                                .chars()
+                                .take(200)
+                                .collect::<String>()
+                        ));
+                    }
+                    return Ok(r["result"]["value"].clone());
+                }
+                Err(e) => {
+                    last = e;
+                    self.frame_worlds
+                        .lock()
+                        .expect("frame worlds lock")
+                        .remove(&(at.session.clone(), at.frame.clone()));
+                }
+            }
+        }
+        Err(last)
+    }
+
+    async fn eval_json_at<T: for<'de> Deserialize<'de>>(
+        &self,
+        at: &Surface,
+        expression: &str,
+        gesture: bool,
+    ) -> Result<T, String> {
+        let v = self.eval_at(at, expression, gesture).await?;
+        let text = v
+            .as_str()
+            .ok_or("페이지 스크립트가 문자열을 돌려주지 않았다")?;
+        serde_json::from_str(text).map_err(|e| format!("페이지 스크립트 결과: {e}"))
+    }
+
     /// 칸 글자 수(값은 꺼내지 않는다).
     async fn value_len(&self, selector: &str) -> Result<usize, String> {
-        let v = self
-            .eval(&format!(
-                "(el => el ? [...el.value].length : -1)(document.querySelector({}))",
-                js_str(selector)
-            ))
-            .await?;
+        self.value_len_at(&self.main_surface(), selector).await
+    }
+
+    async fn value_len_at(&self, at: &Surface, selector: &str) -> Result<usize, String> {
+        let v = self.eval_at(at, &value_len_js(selector), false).await?;
         v.as_i64()
             .and_then(|n| usize::try_from(n).ok())
             .ok_or_else(|| "칸이 사라졌다".into())
@@ -2366,27 +2671,326 @@ impl Live {
         password: bool,
         clear: bool,
     ) -> Result<(), String> {
+        self.login_focus_at(site, &self.main_surface(), selector, password, clear)
+            .await
+    }
+
+    /// 로그인 칸에 초점을 주고, 그 문서가 로그인 영역 안이며 그 칸에 초점이 있는지 확인한다. 최상위 문서와 새 창은
+    /// 최상위여야 하고(다른 문서 안에 든 채로 뜬 로그인 페이지에는 넣지 않는다), 프레임은 페이지의 초점이 그 프레임
+    /// 안에 있어야 한다(키 입력은 초점이 있는 프레임으로 간다. 아니면 다른 칸에 들어간다).
+    async fn login_focus_at(
+        &self,
+        site: &SiteProfile,
+        at: &Surface,
+        selector: &str,
+        password: bool,
+        clear: bool,
+    ) -> Result<(), String> {
         #[derive(Deserialize)]
         struct Focus {
             ok: bool,
             why: Option<String>,
             origin: String,
+            #[serde(default)]
+            top: bool,
         }
+        // 프레임에서는 사용자 동작으로 초점을 준다(다른 사이트의 프레임은 그래야 페이지의 초점을 받는다).
         let f: Focus = self
-            .eval_json(&login_focus_js(selector, password, clear))
+            .eval_json_at(
+                at,
+                &login_focus_js(selector, password, clear),
+                at.place == Place::Frame,
+            )
             .await?;
-        if f.origin.trim_end_matches('/') != site.origin.trim_end_matches('/') {
+        // 비밀은 로그인 영역 안의 호스트에만 넣는다(결정 0080).
+        if !Url::parse(&f.origin).is_ok_and(|u| site.allows(&u)) {
             return Err(format!("다른 출처에 있다: {}", f.origin));
         }
         if !f.ok {
             return Err(f.why.unwrap_or_else(|| "칸에 초점을 줄 수 없다".into()));
         }
-        Ok(())
+        match at.place {
+            Place::Main | Place::Popup if !f.top => Err("최상위 창이 아니다".into()),
+            Place::Frame if !self.frame_focused(at).await => {
+                Err("프레임이 초점을 받지 못했다".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 페이지의 초점이 그 프레임 안에 있는가: 최상위 문서에서 초점이 있는 요소가 그 프레임을 품은 요소여야 한다.
+    /// 브라우저가 알려 주는 값으로 본다(프레임의 스크립트가 꾸밀 수 없다). 다른 사이트의 프레임은 초점이 건너오는 데
+    /// 잠깐 걸려 몇 번 본다.
+    async fn frame_focused(&self, at: &Surface) -> bool {
+        for _ in 0..6 {
+            if let Ok(ctx) = self.world().await
+                && let Ok(r) = self
+                    .call(
+                        "Runtime.evaluate",
+                        json!({"expression": "document.activeElement", "contextId": ctx}),
+                    )
+                    .await
+                && let Some(object) = r["result"]["objectId"].as_str()
+                && let Ok(n) = self
+                    .call("DOM.describeNode", json!({"objectId": object}))
+                    .await
+                && n["node"]["frameId"].as_str() == Some(at.frame.as_str())
+            {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        false
+    }
+
+    /// 로그인 칸이 든 프레임(결정 0080): 최상위 문서 바로 아래에 있고, 브라우저가 알려 준 그 주소가 로그인 영역
+    /// 안이며, 화면에 자리를 차지하고, 보이는 비밀번호 칸이 있는 것. 하나로 정해질 때만.
+    async fn login_frame(&self, site: &SiteProfile) -> Option<Surface> {
+        let allowed = |url: Option<&str>| {
+            url.and_then(|u| Url::parse(u).ok())
+                .is_some_and(|u| site.allows(&u))
+        };
+        let mut candidates = Vec::new();
+        // 같은 프로세스의 프레임(최상위 문서의 자식).
+        if let Ok(tree) = self.call("Page.getFrameTree", json!({})).await {
+            for c in tree["frameTree"]["childFrames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = c["frame"]["id"].as_str()
+                    && allowed(c["frame"]["url"].as_str())
+                {
+                    candidates.push(Surface {
+                        session: self.session.clone(),
+                        frame: id.to_owned(),
+                        place: Place::Frame,
+                    });
+                }
+            }
+        }
+        // 다른 사이트의 프레임(별도 프로세스): 이 페이지의 세션에 붙은 것.
+        let children = self.children.lock().expect("children lock").clone();
+        for c in children.iter().filter(|c| c.parent_session == self.session) {
+            if let Ok(tree) = self
+                .call_in(&c.session, "Page.getFrameTree", json!({}))
+                .await
+                && allowed(tree["frameTree"]["frame"]["url"].as_str())
+            {
+                candidates.push(Surface {
+                    session: c.session.clone(),
+                    frame: c.frame.clone(),
+                    place: Place::Frame,
+                });
+            }
+        }
+        let mut found = Vec::new();
+        for at in candidates.into_iter().take(FRAMES_SCAN) {
+            // 숨긴 프레임의 칸에는 넣지 않는다.
+            if !self
+                .owner_box(&self.session, &at.frame)
+                .await
+                .is_some_and(|(_, _, w, h)| w >= 1.0 && h >= 1.0)
+            {
+                continue;
+            }
+            if self
+                .eval_json_at::<DetectJs>(&at, &detect_login_js(), false)
+                .await
+                .is_ok_and(|d| d.pw)
+            {
+                found.push(at);
+            }
+        }
+        if found.len() == 1 { found.pop() } else { None }
+    }
+
+    /// 로그인 단추가 폼을 여는 사이트(결정 0080): 최상위 문서에 로그인 칸이 없을 때 "로그인" 단추·링크 하나를
+    /// 사용자 동작으로 누르고, 새 창·가려 둔 폼·프레임 가운데 무엇이 열리는지 본다. 영역 밖으로 넘어가면 그
+    /// 페이지를 닫는다.
+    async fn open_login_form(&self, site: &SiteProfile) -> Result<Opened, BrowserError> {
+        #[derive(Deserialize)]
+        struct Found {
+            ok: bool,
+        }
+        let fail = BrowserError::Failed;
+        let found: Found = self.eval_json(&detect_opener_js()).await.map_err(fail)?;
+        if !found.ok {
+            return Ok(Opened::Nothing);
+        }
+        self.kept_popups.lock().expect("kept lock").clear();
+        // 이 단추가 여는 새 창은 닫지 않고 둔다(로그인 창일 수 있다).
+        let keep = KeepPopups::on(&self.keep_popups);
+        let clicked = self
+            .eval_gesture(&click_js(&format!("[{AUTO_ATTR}=\"opener\"]")))
+            .await
+            .map_err(fail)?;
+        if clicked != Value::Bool(true) {
+            return Ok(Opened::Nothing);
+        }
+        tracing::debug!("로그인 칸이 없어 로그인 단추를 눌렀다");
+        let opened = self.watch_opened(site).await;
+        drop(keep);
+        match opened {
+            Ok(Err(popup)) => {
+                self.close_kept(Some(&popup)).await;
+                self.popup_surface(site, &popup).await
+            }
+            Ok(Ok(opened)) => {
+                self.close_kept(None).await;
+                Ok(opened)
+            }
+            Err(e) => {
+                self.close_kept(None).await;
+                Err(e)
+            }
+        }
+    }
+
+    /// 로그인 단추를 누른 뒤 무엇이 열리는지 본다. `Ok(Err(창))`은 새 창이 열린 것이다(붙는 것은 부른 쪽이 한다).
+    async fn watch_opened(
+        &self,
+        site: &SiteProfile,
+    ) -> Result<Result<Opened, String>, BrowserError> {
+        let started = Instant::now();
+        loop {
+            tokio::time::sleep(STEP_POLL).await;
+            let popup = self.kept_popups.lock().expect("kept lock").first().cloned();
+            if let Some(popup) = popup {
+                return Ok(Err(popup));
+            }
+            // 주소는 페이지 스크립트 없이 먼저 본다(넘어가는 도중에도 된다).
+            if let Ok(url) = self.nav_url().await
+                && url != "about:blank"
+                && let Ok(now_at) = Url::parse(&url)
+                && !site.allows(&now_at)
+            {
+                let _ = self.navigate("about:blank").await;
+                return match elsewhere(site, &now_at) {
+                    Some(host) => Ok(Ok(Opened::Elsewhere(host))),
+                    None => Err(BrowserError::NotAllowed(format!(
+                        "로그인 단추가 다른 곳으로 넘어가 비밀번호를 넣지 않았다: {}",
+                        now_at.origin().ascii_serialization()
+                    ))),
+                };
+            }
+            let read = tokio::time::timeout(
+                Duration::from_secs(3),
+                self.eval_json::<StateJs>(&login_state_js("input[type=password]")),
+            )
+            .await;
+            if let Ok(Ok(state)) = read
+                && state.pw_any
+            {
+                return Ok(Ok(Opened::Main));
+            }
+            if let Some(frame) = self.login_frame(site).await {
+                return Ok(Ok(Opened::At(frame)));
+            }
+            if started.elapsed() >= OPENER_WAIT {
+                return Ok(Ok(Opened::Nothing));
+            }
+        }
+    }
+
+    /// 로그인 단추가 연 새 창(결정 0080): 붙어서 다 뜨기를 기다리고, 그 주소가 로그인 영역 안일 때만 로그인 칸이
+    /// 있는 곳으로 쓴다. 따라가는 로그인 창으로 적어 두므로 그 창의 대화상자도 처리된다.
+    async fn popup_surface(&self, site: &SiteProfile, popup: &str) -> Result<Opened, BrowserError> {
+        let attached = self
+            .cdp
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({"targetId": popup, "flatten": true}),
+                CALL,
+            )
+            .await;
+        let Some(session) = attached
+            .ok()
+            .and_then(|r| r["sessionId"].as_str().map(str::to_owned))
+        else {
+            return Ok(Opened::Nothing);
+        };
+        *self.login_popup.lock().expect("login popup lock") =
+            Some((popup.to_owned(), session.clone()));
+        let _ = self.call_in(&session, "Page.enable", json!({})).await;
+        let started = Instant::now();
+        let url = loop {
+            tokio::time::sleep(POPUP_POLL).await;
+            let Ok(info) = self
+                .cdp
+                .call(
+                    None,
+                    "Target.getTargetInfo",
+                    json!({"targetId": popup}),
+                    CALL,
+                )
+                .await
+            else {
+                // 스스로 닫혔다.
+                self.login_popup.lock().expect("login popup lock").take();
+                return Ok(Opened::Nothing);
+            };
+            let url = info["targetInfo"]["url"].as_str().unwrap_or("").to_owned();
+            if !url.is_empty()
+                && url != "about:blank"
+                && matches!(
+                    self.eval_json_in::<String>(
+                        &session,
+                        popup,
+                        "JSON.stringify(document.readyState)"
+                    )
+                    .await
+                    .as_deref(),
+                    Ok("complete")
+                )
+            {
+                break url;
+            }
+            if started.elapsed() >= POPUP_WAIT {
+                self.close_login_popup().await;
+                return Err(BrowserError::Failed(
+                    "로그인 단추가 연 새 창이 뜨지 않았다".into(),
+                ));
+            }
+        };
+        let at =
+            Url::parse(&url).map_err(|e| BrowserError::Failed(format!("로그인 창의 주소: {e}")));
+        let at = match at {
+            Ok(at) => at,
+            Err(e) => {
+                self.close_login_popup().await;
+                return Err(e);
+            }
+        };
+        if !site.allows(&at) {
+            self.close_login_popup().await;
+            return match elsewhere(site, &at) {
+                Some(host) => Ok(Opened::Elsewhere(host)),
+                None => Err(BrowserError::NotAllowed(format!(
+                    "로그인 단추가 연 새 창이 다른 곳이라 비밀번호를 넣지 않았다: {}",
+                    at.origin().ascii_serialization()
+                ))),
+            };
+        }
+        // 스크립트가 그리는 내용이 자리 잡을 시간.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        Ok(Opened::At(Surface {
+            session,
+            frame: popup.to_owned(),
+            place: Place::Popup,
+        }))
     }
 
     /// 단계형 로그인의 첫 단계: 아이디를 넣고 "다음"을 누른 뒤, 같은 사이트에서 비밀번호 칸이 나올 때까지
     /// 기다린다(페이지가 넘어가지 않는 화면도 있어 주기적으로 본다). 다른 곳으로 넘어가면 그 페이지를 닫고 멈춘다.
-    async fn username_step(&self, site: &SiteProfile, username: &str) -> Result<(), BrowserError> {
+    ///
+    /// `Ok(Some(호스트))`는 영역 밖의 호스트로 넘어간 것이다(사용자가 영역에 넣을 수 있는 곳, 결정 0080).
+    async fn username_step(
+        &self,
+        site: &SiteProfile,
+        username: &str,
+    ) -> Result<Option<String>, BrowserError> {
         let fail = BrowserError::Failed;
         let found: DetectJs = self
             .eval_json(&detect_username_step_js())
@@ -2432,6 +3036,9 @@ impl Live {
                 && url != "about:blank"
             {
                 let _ = self.navigate("about:blank").await;
+                if let Some(host) = elsewhere(site, &now_at) {
+                    return Ok(Some(host));
+                }
                 return Err(BrowserError::NotAllowed(format!(
                     "아이디 다음 단계가 다른 곳으로 넘어가 비밀번호를 넣지 않았다: {}",
                     now_at.origin().ascii_serialization()
@@ -2446,13 +3053,16 @@ impl Live {
                 let now_at = Url::parse(&state.url).map_err(|e| fail(format!("주소: {e}")))?;
                 if !site.allows(&now_at) {
                     let _ = self.navigate("about:blank").await;
+                    if let Some(host) = elsewhere(site, &now_at) {
+                        return Ok(Some(host));
+                    }
                     return Err(BrowserError::NotAllowed(format!(
                         "아이디 다음 단계가 다른 곳으로 넘어가 비밀번호를 넣지 않았다: {}",
                         now_at.host_str().unwrap_or("?")
                     )));
                 }
                 if state.pw_any {
-                    return Ok(());
+                    return Ok(None);
                 }
                 said = state.err;
             }
@@ -2476,14 +3086,47 @@ impl Live {
             .await;
     }
 
+    /// 이 주소로 보낼 쿠키의 이름(값이 빈 것은 뺀다. 값은 꺼내지 않는다).
+    async fn cookie_names(&self, url: &str) -> Vec<String> {
+        self.call("Network.getCookies", json!({"urls": [url]}))
+            .await
+            .ok()
+            .and_then(|got| {
+                got["cookies"].as_array().map(|a| {
+                    a.iter()
+                        .filter(|c| c["value"].as_str().is_some_and(|v| !v.is_empty()))
+                        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// 이 주소로 보낼 쿠키 가운데 그 이름이 있는가.
+    async fn has_cookie(&self, url: &str, name: &str) -> bool {
+        self.cookie_names(url).await.iter().any(|n| n == name)
+    }
+
     async fn clear_login(&self, site: &SiteProfile) {
+        self.clear_login_at(site, &self.main_surface()).await;
+    }
+
+    async fn clear_login_at(&self, site: &SiteProfile, at: &Surface) {
         let _ = self
-            .eval(&format!(
-                "[{}, {}].forEach(s => {{ const el = document.querySelector(s); if (el) Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ''); }})",
-                js_str(&site.login.username),
-                js_str(&site.login.password)
-            ))
+            .eval_at(
+                at,
+                &clear_js(&[&site.login.username, &site.login.password]),
+                false,
+            )
             .await;
+    }
+
+    /// 로그인을 그만둔다: 넣은 값을 비우고, 로그인 단추가 연 새 창이면 그 창을 닫는다.
+    async fn abandon(&self, site: &SiteProfile, at: &Surface) {
+        self.clear_login_at(site, at).await;
+        if at.place == Place::Popup {
+            self.close_login_popup().await;
+        }
     }
 
     /// 로그인을 제출하는 동안 둔 새 창을 닫는다(`except`는 남긴다).
@@ -2537,6 +3180,12 @@ impl Live {
             Some((popup.to_owned(), session.clone()));
         let _ = self.call_in(&session, "Page.enable", json!({})).await;
         tracing::debug!("로그인 제출이 연 새 창을 따라간다");
+        self.watch_popup(popup, session, before).await
+    }
+
+    /// 붙어 있는 로그인 창을 지켜본다: 창이 스스로 닫히거나, 원래 창이 다른 곳으로 넘어가거나, 같은 주소로 자리
+    /// 잡을 때까지.
+    async fn watch_popup(&self, popup: &str, session: String, before: &str) -> PopupEnd {
         let started = Instant::now();
         // 다 뜬 채 그대로인 주소와 그때부터.
         let mut steady: Option<(String, Instant)> = None;
@@ -2596,6 +3245,47 @@ impl Live {
         }
     }
 
+    /// 로그인 칸을 그 창에 넣고 제출한 뒤에도 창이 열려 있을 때(결정 0080): 로그인 칸이 그대로면 거절이고, 계정의
+    /// "로그인됨" 표지가 있으면 로그인된 것이다. 그 밖에는 값을 받은 창과 같이 판단한다(모르면 사람에게).
+    async fn judge_login_popup(
+        &self,
+        site: &SiteProfile,
+        password: &str,
+        at: &Surface,
+    ) -> Result<LoginResult, BrowserError> {
+        if let Ok(p) = self
+            .eval_json_in::<PopupJs>(&at.session, &at.frame, &popup_state_js())
+            .await
+        {
+            let exposed = password.chars().count() >= 3
+                && (p.state.url.contains(password) || p.state.body.contains(password));
+            if !exposed && p.state.pw_any {
+                self.clear_login_at(site, at).await;
+                let dialog = self.dialogs.lock().expect("dialogs lock").join(" / ");
+                let reason = [dialog, p.state.err]
+                    .into_iter()
+                    .filter(|s| !s.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                self.close_login_popup().await;
+                return Ok(LoginResult::Rejected(if reason.is_empty() {
+                    "로그인 창에 그대로 있다(아이디나 비밀번호를 확인)".to_owned()
+                } else {
+                    scrub(&reason, password)
+                }));
+            }
+            if !exposed
+                && p.state.challenge.is_empty()
+                && let Some(marker) = &site.login.marker_cookie
+                && self.has_cookie(&p.state.url, marker).await
+            {
+                self.close_login_popup().await;
+                return Ok(LoginResult::LoggedIn);
+            }
+        }
+        self.judge_popup(password, &at.frame, &at.session).await
+    }
+
     /// 열린 채 자리 잡은 로그인 창을 판단한다(결정 0068). 창이 열려 있는 한 로그인된 것으로 보지 않는다: 오류로
     /// 읽히면 거절(창을 닫는다), 아니면 사람이 풀 단계로 남긴다(넘겨받기의 첫 탭이 된다).
     async fn judge_popup(
@@ -2625,6 +3315,12 @@ impl Live {
         if !p.state.challenge.is_empty() {
             return Ok(LoginResult::NeedsHuman {
                 why: scrub(&p.state.challenge, password),
+            });
+        }
+        if !p.state.approval.is_empty() {
+            return Ok(LoginResult::NeedsApproval {
+                why: scrub(&p.state.approval, password),
+                qr: p.state.qr,
             });
         }
         let dialog = self.dialogs.lock().expect("dialogs lock").join("\n");
@@ -3280,12 +3976,27 @@ impl SbxBrowser {
         let arrived = Url::parse(&state.url).map_err(|e| fail(format!("도착 주소: {e}")))?;
         if !site.allows(&arrived) {
             let _ = live.navigate("about:blank").await;
+            if let Some(host) = elsewhere(site, &arrived) {
+                return Ok(LoginResult::Elsewhere { host });
+            }
             return Err(BrowserError::NotAllowed(format!(
                 "로그인 페이지가 다른 곳으로 넘어갔다: {}",
                 arrived.host_str().unwrap_or("?")
             )));
         }
+        // 로그인 페이지를 연 직후의 쿠키 이름(이 뒤에 생기는 것이 "로그인됨" 표지의 후보다, 결정 0080).
+        {
+            let before = live.cookie_names(&state.url).await;
+            *self.login_marks.lock().expect("login marks lock") = LoginMarks {
+                url: state.url.clone(),
+                before,
+                fresh: Vec::new(),
+            };
+        }
         let mut submit = site.login.submit.clone();
+        // 로그인 칸이 있는 곳(결정 0080): 보통 최상위 문서다. 일반 프로필은 영역 안의 프레임과, 로그인 단추가 여는
+        // 새 창·가려 둔 폼까지 찾는다.
+        let mut at = live.main_surface();
         // 단계형 로그인(아이디 → 다음 → 비밀번호, 결정 0017): 아이디를 이미 넣었으면 둘째 단계에서 넣지 않는다.
         let mut stepped = false;
         if site.login.auto {
@@ -3293,25 +4004,71 @@ impl SbxBrowser {
                 if !site.is_login_path(&arrived) {
                     return Ok(LoginResult::AlreadyLoggedIn);
                 }
-                if let Err(e) = live.username_step(site, username).await {
-                    live.clear_login(site).await;
-                    return Err(e);
+                if let Some(frame) = live.login_frame(site).await {
+                    at = frame;
+                } else {
+                    let user_step = live
+                        .eval_json::<DetectJs>(&detect_username_step_js())
+                        .await
+                        .is_ok_and(|d| d.ok);
+                    let mut opened = false;
+                    if !user_step {
+                        // 로그인 주소에 그대로 있는데 로그인 칸이 하나도 없다(사이트 뿌리가 로그인 주소인 곳 등):
+                        // 계정의 "로그인됨" 표지(쿠키)가 있으면 이미 로그인돼 있는 것이다(결정 0080).
+                        if let Some(marker) = &site.login.marker_cookie
+                            && live.has_cookie(&state.url, marker).await
+                        {
+                            return Ok(LoginResult::AlreadyLoggedIn);
+                        }
+                        // 로그인 단추가 폼을 여는 곳: 눌러서 무엇이 열리는지 본다.
+                        match live.open_login_form(site).await? {
+                            Opened::Nothing => {}
+                            Opened::Main => opened = true,
+                            Opened::At(surface) => {
+                                at = surface;
+                                opened = true;
+                            }
+                            Opened::Elsewhere(host) => {
+                                return Ok(LoginResult::Elsewhere { host });
+                            }
+                        }
+                    }
+                    if !opened {
+                        match live.username_step(site, username).await {
+                            Ok(None) => {}
+                            Ok(Some(host)) => {
+                                live.clear_login(site).await;
+                                return Ok(LoginResult::Elsewhere { host });
+                            }
+                            Err(e) => {
+                                live.clear_login(site).await;
+                                return Err(e);
+                            }
+                        }
+                        stepped = true;
+                    }
                 }
-                stepped = true;
             }
             let detect = if stepped {
                 detect_password_step_js()
             } else {
                 detect_login_js()
             };
-            let found: DetectJs = live.eval_json(&detect).await.map_err(fail)?;
-            if !found.ok {
-                return Err(fail(
-                    found
-                        .why
-                        .unwrap_or_else(|| "로그인 칸을 찾지 못했다".into()),
-                ));
-            }
+            let found = match live.eval_json_at::<DetectJs>(&at, &detect, false).await {
+                Ok(found) if found.ok => found,
+                Ok(found) => {
+                    live.abandon(site, &at).await;
+                    return Err(fail(
+                        found
+                            .why
+                            .unwrap_or_else(|| "로그인 칸을 찾지 못했다".into()),
+                    ));
+                }
+                Err(e) => {
+                    live.abandon(site, &at).await;
+                    return Err(fail(e));
+                }
+            };
             debug_assert!(found.pw);
             if !found.submit {
                 submit = None;
@@ -3319,32 +4076,30 @@ impl SbxBrowser {
         } else if !site.is_login_path(&arrived) && !state.pw {
             return Ok(LoginResult::AlreadyLoggedIn);
         }
+        let at = at;
+        let input = live.input_session(&at).to_owned();
 
         // 칸마다: 다시 확인 → 넣기 → 글자 수 확인.
         let fill = async |selector: &str, text: &str, is_password: bool| -> Result<(), String> {
-            live.login_focus(site, selector, is_password, true).await?;
-            live.type_text(text).await?;
-            let len = live.value_len(selector).await?;
+            live.login_focus_at(site, &at, selector, is_password, true)
+                .await?;
+            live.type_text_in(&input, text).await?;
+            let len = live.value_len_at(&at, selector).await?;
             if len != text.chars().count() {
                 return Err("입력한 글자 수가 맞지 않는다".into());
             }
             Ok(())
         };
         if !stepped && let Err(e) = fill(&site.login.username, username, false).await {
-            live.clear_login(site).await;
+            live.abandon(site, &at).await;
             return Err(fail(format!("아이디 칸: {e}")));
         }
         if let Err(e) = fill(&site.login.password, password, true).await {
-            live.clear_login(site).await;
+            live.abandon(site, &at).await;
             return Err(fail(format!("비밀번호 칸: {e}")));
         }
         if let Some(remember) = &site.login.remember {
-            let _ = live
-                .eval(&format!(
-                    "(el => {{ if (!el) return false; if (!el.checked) el.click(); return el.checked; }})(document.querySelector({}))",
-                    js_str(remember)
-                ))
-                .await;
+            let _ = live.eval_at(&at, &check_js(remember), false).await;
         }
 
         // 제출 직전에 두 칸이 그대로인지 본다(사이트 스크립트가 지웠으면 제출하지 않고 까닭을 남긴다).
@@ -3355,8 +4110,15 @@ impl SbxBrowser {
             if stepped && what == "아이디" {
                 continue;
             }
-            if live.value_len(sel).await.map_err(fail)? != text.chars().count() {
-                live.clear_login(site).await;
+            let len = match live.value_len_at(&at, sel).await {
+                Ok(len) => len,
+                Err(e) => {
+                    live.abandon(site, &at).await;
+                    return Err(fail(e));
+                }
+            };
+            if len != text.chars().count() {
+                live.abandon(site, &at).await;
                 return Err(fail(format!(
                     "제출 직전에 {what} 칸이 바뀌었다(사이트 스크립트가 지웠을 수 있다)"
                 )));
@@ -3371,72 +4133,166 @@ impl SbxBrowser {
         match &submit {
             Some(sel) => {
                 // 사용자 동작으로 누른다: 아니면 Chrome이 단추가 여는 로그인 창을 막는다.
-                let clicked = live
-                    .eval_gesture(&format!(
-                        "(el => {{ if (!el) return false; el.click(); return true; }})(document.querySelector({}))",
-                        js_str(sel)
-                    ))
-                    .await
-                    .map_err(fail)?;
+                let clicked = match live.eval_at(&at, &click_js(sel), true).await {
+                    Ok(clicked) => clicked,
+                    Err(e) => {
+                        live.abandon(site, &at).await;
+                        return Err(fail(e));
+                    }
+                };
                 if clicked != Value::Bool(true) {
-                    live.clear_login(site).await;
+                    live.abandon(site, &at).await;
                     return Err(fail("로그인 버튼이 없다".into()));
                 }
             }
             None => {
                 // 버튼이 없으면 비밀번호 칸에서 Enter. 초점만 주고 칸은 비우지 않는다(넣은 비밀번호가 지워져
                 // 사이트가 "비밀번호를 입력하세요"라고 했다, 2026-11-18 운영).
-                live.login_focus(site, &site.login.password, true, false)
+                let entered = match live
+                    .login_focus_at(site, &at, &site.login.password, true, false)
                     .await
-                    .map_err(fail)?;
-                live.press_enter().await.map_err(fail)?;
+                {
+                    Ok(()) => live.press_enter_in(&input).await,
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = entered {
+                    live.abandon(site, &at).await;
+                    return Err(fail(e));
+                }
             }
         }
-        // 다음 페이지가 뜨거나, 대화상자가 열리거나, 이 페이지가 새 창을 열 때까지. 로그인 칸의 값을 새 창으로 보내
-        // 그 창에서 로그인하는 사이트가 있다(결정 0068).
-        let first = wait_for(&mut events, SUBMIT, |e| {
-            ((e.method == "Page.loadEventFired" || e.method == "Page.javascriptDialogOpening")
-                && live.is_mine(e))
-                || (e.method == "Target.targetCreated"
-                    && e.params["targetInfo"]["type"] == "page"
-                    && e.params["targetInfo"]["openerId"].as_str() == Some(live.target.as_str()))
-        })
-        .await;
-        let popup = match &first {
-            Some(e) if e.method == "Target.targetCreated" => e.params["targetInfo"]["targetId"]
-                .as_str()
-                .map(str::to_owned),
-            Some(_) => None,
-            // 사건을 놓쳤어도 둔 새 창이 있으면 그것을 따라간다.
-            None => live.kept_popups.lock().expect("kept lock").first().cloned(),
-        };
-        let end = match &popup {
-            Some(p) => Some(live.follow_popup(p, &before).await),
-            None => None,
-        };
-        drop(keep);
-        if let Some(PopupEnd::Open { target, session }) = end {
-            live.close_kept(Some(&target)).await;
-            // 값은 이미 그 창으로 갔다: 원래 페이지의 칸을 비운다(남겨 두면 페이지 스크립트로 읽힐 수 있다).
-            live.clear_login(site).await;
-            let r = live.judge_popup(password, &target, &session).await;
-            self.touch();
-            return r;
-        }
-        live.close_kept(None).await;
-        if popup.is_some() {
-            // 로그인 창이 스스로 닫혔다(보통 원래 창을 로그인된 페이지로 옮기거나 다시 읽게 하고 닫는다). 원래 창의
-            // 이동을 기다린 뒤 아래에서 원래 창으로 판단한다.
+        if at.place == Place::Popup {
+            // 로그인 단추가 연 새 창에 넣고 제출했다(결정 0080): 그 창이 넘어가거나 닫히기를 기다린다.
+            let _ = wait_for(&mut events, SUBMIT, |e| {
+                ((e.method == "Page.loadEventFired" || e.method == "Page.javascriptDialogOpening")
+                    && (e.session.as_deref() == Some(at.session.as_str()) || live.is_mine(e)))
+                    || (e.method == "Target.targetDestroyed"
+                        && e.params["targetId"].as_str() == Some(at.frame.as_str()))
+            })
+            .await;
+            let end = live
+                .watch_popup(&at.frame, at.session.clone(), &before)
+                .await;
+            drop(keep);
+            live.close_kept(Some(&at.frame)).await;
+            if let PopupEnd::Open { .. } = end {
+                let r = live.judge_login_popup(site, password, &at).await;
+                self.touch();
+                return r;
+            }
+            // 창이 스스로 닫혔거나 원래 창이 넘어갔다. 창이 닫힌 것만으로는 로그인됐다고 보지 않는다: 원래 창이
+            // 다른 곳으로 갔거나 새 쿠키가 생겼어야 한다.
             live.close_login_popup().await;
             live.settle(&mut events).await;
+            let dialog = live.dialogs.lock().expect("dialogs lock").join("\n");
+            if let Some(line) = popup_rejection(&dialog) {
+                self.touch();
+                return Ok(LoginResult::Rejected(scrub(&line, password)));
+            }
+            let now = live.nav_url().await.unwrap_or_default();
+            let (url, had) = {
+                let marks = self.login_marks.lock().expect("login marks lock");
+                (marks.url.clone(), marks.before.clone())
+            };
+            let fresh = live
+                .cookie_names(&url)
+                .await
+                .iter()
+                .any(|n| !had.contains(n));
+            if strip_fragment(&now) == strip_fragment(&before) && !fresh {
+                self.touch();
+                return Err(fail(
+                    "로그인 창이 닫혔지만 로그인됐는지 확인하지 못했다".into(),
+                ));
+            }
+        } else {
+            // 다음 페이지가 뜨거나, 대화상자가 열리거나, 이 페이지가 새 창을 열 때까지. 로그인 칸의 값을 새 창으로
+            // 보내 그 창에서 로그인하는 사이트가 있다(결정 0068). 프레임 안의 폼은 그 프레임만 넘어가기도 한다.
+            let in_frame = at.place == Place::Frame;
+            let first = wait_for(&mut events, SUBMIT, |e| {
+                ((e.method == "Page.loadEventFired" || e.method == "Page.javascriptDialogOpening")
+                    && (live.is_mine(e)
+                        || (in_frame && e.session.as_deref() == Some(at.session.as_str()))))
+                    || (in_frame
+                        && e.method == "Page.frameStoppedLoading"
+                        && e.params["frameId"].as_str() == Some(at.frame.as_str()))
+                    || (e.method == "Target.targetCreated"
+                        && e.params["targetInfo"]["type"] == "page"
+                        && e.params["targetInfo"]["openerId"].as_str()
+                            == Some(live.target.as_str()))
+            })
+            .await;
+            let popup = match &first {
+                Some(e) if e.method == "Target.targetCreated" => e.params["targetInfo"]["targetId"]
+                    .as_str()
+                    .map(str::to_owned),
+                Some(_) => None,
+                // 사건을 놓쳤어도 둔 새 창이 있으면 그것을 따라간다.
+                None => live.kept_popups.lock().expect("kept lock").first().cloned(),
+            };
+            let end = match &popup {
+                Some(p) => Some(live.follow_popup(p, &before).await),
+                None => None,
+            };
+            drop(keep);
+            if let Some(PopupEnd::Open { target, session }) = end {
+                live.close_kept(Some(&target)).await;
+                // 값은 이미 그 창으로 갔다: 원래 페이지의 칸을 비운다(남겨 두면 페이지 스크립트로 읽힐 수 있다).
+                live.clear_login_at(site, &at).await;
+                let r = live.judge_popup(password, &target, &session).await;
+                self.touch();
+                return r;
+            }
+            live.close_kept(None).await;
+            if popup.is_some() {
+                // 로그인 창이 스스로 닫혔다(보통 원래 창을 로그인된 페이지로 옮기거나 다시 읽게 하고 닫는다). 원래
+                // 창의 이동을 기다린 뒤 아래에서 원래 창으로 판단한다.
+                live.close_login_popup().await;
+                live.settle(&mut events).await;
+            } else if in_frame {
+                // 프레임이 최상위 문서를 옮기기도 한다: 그 이동을 기다린다.
+                live.settle(&mut events).await;
+            }
         }
         live.forget_world();
         tokio::time::sleep(Duration::from_millis(1000)).await;
 
-        let state: StateJs = live
+        let mut state: StateJs = live
             .eval_json(&login_state_js(&site.login.password))
             .await
             .map_err(fail)?;
+        let mut at = at;
+        if at.place == Place::Frame {
+            // 그 프레임(다시 떴으면 새 프레임)의 상태를 더한다: 프레임에 로그인 칸이 그대로면 로그인되지 않은 것이다.
+            let read = login_state_js(&site.login.password);
+            let mut seen = live.eval_json_at::<StateJs>(&at, &read, false).await.ok();
+            if !seen.as_ref().is_some_and(|s| s.pw_any)
+                && let Some(again) = live.login_frame(site).await
+            {
+                at = again;
+                seen = live.eval_json_at::<StateJs>(&at, &read, false).await.ok();
+            }
+            if let Some(f) = seen {
+                state.pw_any |= f.pw_any;
+                if !f.err.trim().is_empty() {
+                    state.err = [state.err.as_str(), f.err.as_str()]
+                        .into_iter()
+                        .filter(|s| !s.trim().is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" / ");
+                }
+                state.body.push('\n');
+                state.body.push_str(&f.body);
+                if state.challenge.is_empty() {
+                    state.challenge = f.challenge;
+                }
+                if state.approval.is_empty() {
+                    state.approval = f.approval;
+                    state.qr |= f.qr;
+                }
+            }
+        }
+        let at = at;
         let exposed = password.chars().count() >= 3
             && (state.url.contains(password) || state.body.contains(password));
         let after = Url::parse(&state.url).ok();
@@ -3453,7 +4309,7 @@ impl SbxBrowser {
         };
         if exposed {
             // 입력값이 페이지에 드러났다: 그 페이지를 닫는다.
-            live.clear_login(site).await;
+            live.clear_login_at(site, &at).await;
             let _ = live.navigate("about:blank").await;
             tracing::warn!(site = %site.id, "로그인 뒤 페이지에 입력값이 보여 페이지를 닫았다");
         }
@@ -3476,10 +4332,17 @@ impl SbxBrowser {
                 why: scrub(&state.challenge, password),
             });
         }
+        // 다른 기기의 승인을 기다리는 화면(결정 0080 C4): 그 화면에 두고 데몬이 따로 기다린다.
+        if !exposed && !state.pw_any && !state.approval.is_empty() {
+            return Ok(LoginResult::NeedsApproval {
+                why: scrub(&state.approval, password),
+                qr: state.qr,
+            });
+        }
         if success && !exposed {
             return Ok(LoginResult::LoggedIn);
         }
-        live.clear_login(site).await;
+        live.clear_login_at(site, &at).await;
         let dialog = live.dialogs.lock().expect("dialogs lock").join(" / ");
         let reason = [dialog, state.err]
             .into_iter()
@@ -3565,6 +4428,12 @@ impl SbxBrowser {
         if !still.ok && !state.pw_any && !state.challenge.is_empty() {
             return Ok(LoginResult::NeedsHuman {
                 why: state.challenge,
+            });
+        }
+        if !still.ok && !state.pw_any && !state.approval.is_empty() {
+            return Ok(LoginResult::NeedsApproval {
+                why: scrub(&state.approval, code),
+                qr: state.qr,
             });
         }
         if !still.ok && !state.pw_any && left_login {
@@ -3760,6 +4629,10 @@ impl SbxBrowser {
                     "escape" => ("Escape", "Escape", 27, None),
                     "up" => ("ArrowUp", "ArrowUp", 38, None),
                     "down" => ("ArrowDown", "ArrowDown", 40, None),
+                    "left" => ("ArrowLeft", "ArrowLeft", 37, None),
+                    "right" => ("ArrowRight", "ArrowRight", 39, None),
+                    "home" => ("Home", "Home", 36, None),
+                    "end" => ("End", "End", 35, None),
                     other => return Err(BrowserError::Failed(format!("모르는 키: {other}"))),
                 };
                 for kind in ["keyDown", "keyUp"] {
@@ -3779,6 +4652,21 @@ impl SbxBrowser {
                     json!({"type": "mouseWheel", "x": 200, "y": 200, "deltaX": 0, "deltaY": dy}),
                 )
                 .await?;
+            }
+            HandInput::Drag { from, to } => {
+                handover::drag(live, &session, *from, *to).await?;
+            }
+            HandInput::RightClick { x, y } => {
+                handover::right_click(live, &session, (*x, *y)).await?;
+            }
+            HandInput::Hold { x, y, ms } => {
+                handover::hold(live, &session, (*x, *y), *ms).await?;
+            }
+            // 저장된 값은 handover_fill로만 간다(값이 입력 종류에 실리지 않는다).
+            HandInput::Fill(_) => {
+                return Err(BrowserError::Failed(
+                    "저장된 값 넣기는 이 길로 받지 않는다".into(),
+                ));
             }
         }
         // 화면이 바뀌었을 수 있다(데몬 스크립트 공간은 다시 만든다).
@@ -3854,7 +4742,7 @@ impl Browser for SbxBrowser {
     ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
         Box::pin(async move {
             let got = self.do_login(site, username, password).await;
-            self.note_login(&got);
+            self.note_login(&got).await;
             got
         })
     }
@@ -3866,9 +4754,66 @@ impl Browser for SbxBrowser {
     ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
         Box::pin(async move {
             let got = self.do_submit_code(site, code).await;
-            self.note_login(&got);
+            self.note_login(&got).await;
             got
         })
+    }
+
+    fn play_recipe<'a>(
+        &'a self,
+        site: &'a SiteProfile,
+        steps: &'a [super::recipe::Step],
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
+        Box::pin(async move {
+            let got = self.do_play_recipe(site, steps, username, password).await;
+            self.note_login(&got).await;
+            got
+        })
+    }
+
+    fn recipe_target<'a>(
+        &'a self,
+        ctx: &'a super::recipe::Ctx,
+        at: &'a super::Pointer,
+    ) -> BoxFut<'a, Result<(super::recipe::Target, Option<super::recipe::FrameSel>), BrowserError>>
+    {
+        Box::pin(self.do_recipe_target(ctx, at))
+    }
+
+    fn recipe_step<'a>(
+        &'a self,
+        site: &'a SiteProfile,
+        ctx: &'a super::recipe::Ctx,
+        step: &'a super::recipe::Step,
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<super::recipe::StepEnd, BrowserError>> {
+        Box::pin(async move {
+            let got = self
+                .do_recipe_step(site, ctx, step, username, password)
+                .await;
+            if let Ok(super::recipe::StepEnd::End(r)) = &got {
+                self.note_login(&Ok(r.clone())).await;
+            }
+            got
+        })
+    }
+
+    fn recipe_view<'a>(
+        &'a self,
+        ctx: &'a super::recipe::Ctx,
+    ) -> BoxFut<'a, Result<PageView, BrowserError>> {
+        Box::pin(self.do_recipe_view(ctx))
+    }
+
+    fn recipe_abort<'a>(
+        &'a self,
+        site: &'a SiteProfile,
+        ctx: &'a super::recipe::Ctx,
+    ) -> BoxFut<'a, ()> {
+        Box::pin(self.do_recipe_abort(site, ctx))
     }
 
     fn set_handover<'a>(&'a self, on: bool) -> BoxFut<'a, Result<(), BrowserError>> {
@@ -3909,6 +4854,40 @@ impl Browser for SbxBrowser {
         Box::pin(self.do_handover_input(tab, input))
     }
 
+    fn handover_focus<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> BoxFut<'a, Result<super::HandFocus, BrowserError>> {
+        Box::pin(self.do_handover_focus(tab))
+    }
+
+    fn handover_fill<'a>(
+        &'a self,
+        tab: &'a str,
+        host: &'a str,
+        text: &'a str,
+        password: bool,
+    ) -> BoxFut<'a, Result<(), BrowserError>> {
+        Box::pin(self.do_handover_fill(tab, host, text, password))
+    }
+
+    fn handover_target<'a>(
+        &'a self,
+        tab: &'a str,
+        at: super::Point,
+    ) -> BoxFut<'a, Result<(super::recipe::Target, Option<super::recipe::FrameSel>), BrowserError>>
+    {
+        Box::pin(self.do_handover_target(tab, at))
+    }
+
+    fn handover_focus_target<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> BoxFut<'a, Result<(super::recipe::Target, Option<super::recipe::FrameSel>), BrowserError>>
+    {
+        Box::pin(self.do_handover_focus_target(tab))
+    }
+
     fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
@@ -3918,6 +4897,14 @@ impl Browser for SbxBrowser {
         url: &'a str,
     ) -> BoxFut<'a, Result<crate::browser::SessionCookies, BrowserError>> {
         Box::pin(self.do_cookies(url))
+    }
+
+    fn login_marks(&self) -> Vec<String> {
+        self.login_marks
+            .lock()
+            .expect("login marks lock")
+            .fresh
+            .clone()
     }
 
     fn read_page<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<(String, String), BrowserError>> {
@@ -3946,6 +4933,95 @@ impl Browser for SbxBrowser {
     }
 }
 
+// ── 세션 지키기(결정 0080 C3): 쿠키 갈무리·되살리기가 브라우저에서 쓰는 것. 로직은 `stash.rs`에 있다. ──
+
+impl super::stash::CookiePort for Live {
+    fn all(&self) -> BoxFut<'_, Result<Vec<Value>, String>> {
+        Box::pin(async move {
+            let got = self
+                .cdp
+                .call(None, "Storage.getCookies", json!({}), CALL)
+                .await?;
+            Ok(got["cookies"].as_array().cloned().unwrap_or_default())
+        })
+    }
+
+    fn set(&self, cookies: Vec<Value>) -> BoxFut<'_, Result<(), String>> {
+        Box::pin(async move {
+            self.cdp
+                .call(
+                    None,
+                    "Storage.setCookies",
+                    json!({ "cookies": cookies }),
+                    CALL,
+                )
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
+impl super::stash::SessionBrowser for SbxBrowser {
+    fn running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+
+    fn session_epoch(&self) -> u64 {
+        self.session_epoch.load(Ordering::SeqCst)
+    }
+
+    fn activity(&self) -> u64 {
+        self.activity.load(Ordering::SeqCst)
+    }
+
+    fn dump(&self) -> BoxFut<'_, Option<Vec<Value>>> {
+        Box::pin(async move {
+            // 다른 조작이 브라우저를 쥐고 있으면 기다리지 않는다. 쓴 것으로 세지도 않는다(`touch`하면 갈무리가
+            // 브라우저를 닫히지 않게 붙잡는다).
+            let slot = self.live.try_lock().ok()?;
+            let live = Self::current(&slot).ok()?;
+            super::stash::CookiePort::all(live).await.ok()
+        })
+    }
+}
+
+impl SbxBrowser {
+    /// 세션 지키기를 건다(결정 0080 C3). 한 번만 걸린다.
+    pub fn set_keeper(&self, keeper: Arc<dyn super::stash::Keeper>) {
+        let _ = self.keeper.set(keeper);
+    }
+
+    /// 점검용(`browser-check`): 브라우저를 정상 종료 없이 죽인다(세션 쿠키를 프로필에 남기지 못한 채 끝난다).
+    /// 점검 밖에서는 쓰지 않는다.
+    pub async fn check_kill(&self) -> Result<(), BrowserError> {
+        let mut slot = self.live.lock().await;
+        let out = Command::new(&self.cfg.sbx)
+            .args(["exec", &self.cfg.sandbox, "pkill", "-9", "-x", "chromium"])
+            .stdin(Stdio::null())
+            .output()
+            .await
+            .map_err(|e| BrowserError::Unavailable(format!("sbx exec 실행: {e}")))?;
+        if let Some(mut live) = slot.take() {
+            // Chrome이 죽으면 통로도 끝난다. 남은 것만 치운다(정상 닫기 `close`를 타지 않는다).
+            if tokio::time::timeout(Duration::from_secs(10), live.child.wait())
+                .await
+                .is_err()
+            {
+                let _ = live.child.kill().await;
+            }
+            for t in live.tasks {
+                t.abort();
+            }
+        }
+        self.running.store(false, Ordering::SeqCst);
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(BrowserError::Failed("죽일 브라우저가 없었다".into()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3953,7 +5029,7 @@ mod tests {
     #[test]
     fn scripts_quote_inputs_and_scrub_passwords() {
         let js = login_state_js("#pw\"); alert(1); (\"");
-        assert!(js.contains(r##"document.querySelector("#pw\"); alert(1); (\"")"##));
+        assert!(js.contains(r##"deepOne("#pw\"); alert(1); (\"")"##));
         assert!(select_js("e1", "a'); x('").contains(r#"one("a'); x('")"#));
         assert_eq!(
             scrub("비밀번호 hunter22 틀림", "hunter22"),

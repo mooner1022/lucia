@@ -66,8 +66,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
-    gap: var(--s2) var(--s3);
-    padding: var(--s3) 0;
+    gap: var(--s1) var(--s3);
+    padding: var(--s2) 0;
   }
   li:first-child,
   li:first-child > a.row {
@@ -128,8 +128,8 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    width: 2rem;
-    height: 2rem;
+    width: 1.75rem;
+    height: 1.75rem;
     border-radius: var(--r-full);
     background: var(--muted-soft);
     color: var(--muted);
@@ -148,7 +148,7 @@
     display: flex;
     flex: 1 1 9rem;
     flex-direction: column;
-    gap: 0.2rem;
+    gap: 0.1rem;
   }
   .title {
     display: flex;
@@ -185,10 +185,10 @@
     flex: none;
     white-space: nowrap;
   }
-  /* 덧붙임은 제목의 왼쪽 선에서 시작한다(앞 아이콘 2rem, 작은 그림 2.5rem + 사이 틈). 좁은 화면에서는 폼이 좁아지지 않게 들여 쓰지 않는다. */
+  /* 덧붙임은 제목의 왼쪽 선에서 시작한다(앞 아이콘 1.75rem, 작은 그림 2.5rem + 사이 틈). 좁은 화면에서는 폼이 좁아지지 않게 들여 쓰지 않는다. */
   @media (min-width: 40rem) {
     .led > .extra {
-      margin-inline-start: calc(2rem + var(--s3));
+      margin-inline-start: calc(1.75rem + var(--s3));
     }
     .pictured > .extra {
       margin-inline-start: calc(2.5rem + var(--s3));

@@ -1,7 +1,7 @@
 # 시험용 애드온(제안 docs/proposals/addons.md): 데몬의 애드온 길(설치·검토·등급·카드·실행)을 바깥 서비스 없이 확인한다.
 id = "echo"
 name = "에코(시험)"
-version = "0.1.0"
+version = "0.2.0"
 about = "시험용: 글을 되돌려주고, 데이터 디렉터리에 메모를 남기고, 가짜 구매를 한다"
 python = ">=3.12"
 entry = "main.py"
@@ -40,13 +40,15 @@ params = '{"type": "object", "properties": {"seconds": {"type": "integer"}}}'
 
 [[tool]]
 name = "echo.note"
-description = "데이터 디렉터리의 메모 파일에 한 줄을 남긴다(쓰기 카드 시험용)"
+description = "데이터 디렉터리의 메모 파일에 한 줄을 남긴다(쓰기 카드·자율 시험용)"
 effect = "write"
+self_limited = true
 params = '{"type": "object", "properties": {"line": {"type": "string"}}, "required": ["line"]}'
 
 [[tool]]
 name = "echo.buy"
-description = "가짜 구매(돈 카드 시험용). 실제로는 데이터 디렉터리에 영수증만 남긴다"
+description = "가짜 구매(돈 카드·자율 시험용). 5개까지는 한도 안, 그보다 많으면 카드를 청한다. 영수증만 남긴다"
 effect = "money"
 private = true
+self_limited = true
 params = '{"type": "object", "properties": {"item": {"type": "string"}, "qty": {"type": "integer", "minimum": 1}}, "required": ["item", "qty"]}'

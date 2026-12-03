@@ -105,6 +105,8 @@ pub struct MemoryEntry {
     pub revision: i64,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 보관함으로 옮긴 때(결정 0079). 보관한 항목은 색인에 싣지 않는다.
+    pub archived_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -126,6 +128,29 @@ pub struct MemoryRevision {
     pub title: String,
     pub summary: String,
     pub body: String,
+}
+
+/// 한 트랜잭션으로 하는 기억 변경의 한 단계(꿈의 통합 연산과 그 되돌리기, 결정 0079 B2). 여러 단계 가운데 하나라도
+/// 실패하면 아무것도 바뀌지 않는다(합치기의 쓰기만 남고 보관이 빠지는 일이 없게).
+#[derive(Debug, Clone, Copy)]
+pub enum MemoryStep<'a> {
+    /// 만들거나 고친다. `expected`는 [`Store::write_memory`]와 같다.
+    Write {
+        w: MemoryWrite<'a>,
+        expected: Option<i64>,
+    },
+    /// 보관하거나(`archive`) 되살린다. 이미 그 상태면 아무것도 하지 않는다(`Unchanged`).
+    Archive { slug: &'a str, archive: bool },
+}
+
+/// 항목의 지금 판을 누가 썼나(꿈의 밤 통째 되돌리기와 통합의 "사용자가 쓴 항목" 검사가 읽는다).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryWriter {
+    pub slug: String,
+    pub revision: i64,
+    pub archived: bool,
+    pub author: MemoryAuthor,
+    pub run_id: Option<String>,
 }
 
 /// 쓸 항목(만들기 또는 고치기).
@@ -223,10 +248,21 @@ fn check_reason(reason: &str) -> std::result::Result<(), MemoryError> {
     line("이유", reason, REASON_MAX)
 }
 
-const ENTRY_COLUMNS: &str = "slug, section, title, summary, body, revision, created_at, updated_at";
+const ENTRY_COLUMNS: &str =
+    "slug, section, title, summary, body, revision, created_at, updated_at, archived_at";
 const SECTION_ORDER: &str = "CASE section WHEN 'me' THEN 0 WHEN 'topic' THEN 1 ELSE 2 END";
 
-type EntryRow = (String, String, String, String, String, i64, String, String);
+type EntryRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    String,
+    String,
+    Option<String>,
+);
 
 fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
     Ok((
@@ -238,11 +274,12 @@ fn entry_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<EntryRow> {
         r.get(5)?,
         r.get(6)?,
         r.get(7)?,
+        r.get(8)?,
     ))
 }
 
 fn to_entry(row: EntryRow) -> Result<MemoryEntry> {
-    let (slug, section, title, summary, body, revision, created_at, updated_at) = row;
+    let (slug, section, title, summary, body, revision, created_at, updated_at, archived_at) = row;
     Ok(MemoryEntry {
         section: MemorySection::parse(&section)
             .ok_or_else(|| StoreError::Corrupt(format!("memory section {section:?}")))?,
@@ -253,17 +290,100 @@ fn to_entry(row: EntryRow) -> Result<MemoryEntry> {
         revision,
         created_at: parse_ts(&created_at)?,
         updated_at: parse_ts(&updated_at)?,
+        archived_at: crate::parse_opt_ts(archived_at)?,
     })
 }
 
 impl Store {
-    /// 모든 항목: 나 → 주제 → 영역, 그 안에서 제목 순.
+    /// 쓰는 항목 모두(보관한 것은 뺀다): 나 → 주제 → 영역, 그 안에서 제목 순. 색인에 싣는 목록이다.
     pub fn memories(&self) -> Result<Vec<MemoryEntry>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {ENTRY_COLUMNS} FROM memories ORDER BY {SECTION_ORDER}, title, slug"
+            "SELECT {ENTRY_COLUMNS} FROM memories WHERE archived_at IS NULL
+             ORDER BY {SECTION_ORDER}, title, slug"
         ))?;
         let rows = stmt.query_map([], entry_row)?;
         rows.map(|r| to_entry(r?)).collect()
+    }
+
+    /// 보관함의 항목(최근에 보관한 것부터).
+    pub fn archived_memories(&self) -> Result<Vec<MemoryEntry>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ENTRY_COLUMNS} FROM memories WHERE archived_at IS NOT NULL
+             ORDER BY archived_at DESC, slug"
+        ))?;
+        let rows = stmt.query_map([], entry_row)?;
+        rows.map(|r| to_entry(r?)).collect()
+    }
+
+    /// 쓰는 항목의 수(보관한 것은 세지 않는다).
+    fn live_memory_count(&self) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM memories WHERE archived_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    /// 보관함으로 옮기거나(`archive`) 되살린다. 바뀌었으면 새 개정 번호, 없는 항목이거나 이미 그 상태면 `None`.
+    /// 내용은 그대로 두고 변경 기록에 한 줄을 남긴다(판 번호가 바뀌어, 옛 판을 보고 쓰는 호출은 다시 읽게 된다).
+    /// 되살릴 때 쓰는 항목이 한도에 닿았으면 실패한다.
+    pub fn set_memory_archived(
+        &self,
+        slug: &str,
+        archive: bool,
+        author: MemoryAuthor,
+        run_id: Option<&str>,
+        reason: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Option<i64>> {
+        check_reason(reason)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let out = self.set_memory_archived_in(slug, archive, author, run_id, reason, at)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// [`Self::set_memory_archived`]의 몸통. 부르는 쪽이 트랜잭션을 쥐고 있다(여러 단계를 한 번에 하려고).
+    fn set_memory_archived_in(
+        &self,
+        slug: &str,
+        archive: bool,
+        author: MemoryAuthor,
+        run_id: Option<&str>,
+        reason: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Option<i64>> {
+        let Some(e) = self.memory(slug)? else {
+            return Ok(None);
+        };
+        if e.archived_at.is_some() == archive {
+            return Ok(None);
+        }
+        if !archive && self.live_memory_count()? >= MAX_ENTRIES {
+            return Err(MemoryError::TooMany { max: MAX_ENTRIES }.into());
+        }
+        self.conn.execute(
+            "INSERT INTO memory_revisions (slug, at, author, run_id, reason, action, section, title, summary, body)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'write', ?6, ?7, ?8, ?9)",
+            params![
+                e.slug,
+                ts(at),
+                author.as_str(),
+                run_id,
+                reason.trim(),
+                e.section.as_str(),
+                e.title,
+                e.summary,
+                e.body
+            ],
+        )?;
+        let revision = self.conn.last_insert_rowid();
+        self.conn.execute(
+            "UPDATE memories SET revision = ?2, archived_at = ?3 WHERE slug = ?1",
+            params![slug, revision, archive.then(|| ts(at))],
+        )?;
+        Ok(Some(revision))
     }
 
     pub fn memory(&self, slug: &str) -> Result<Option<MemoryEntry>> {
@@ -291,10 +411,25 @@ impl Store {
     ) -> Result<WriteOutcome> {
         validate(w)?;
         check_reason(reason)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let out = self.write_memory_in(w, expected, author, run_id, reason, at)?;
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// [`Self::write_memory`]의 몸통(검사를 마친 뒤). 부르는 쪽이 트랜잭션을 쥐고 있다.
+    fn write_memory_in(
+        &self,
+        w: &MemoryWrite<'_>,
+        expected: Option<i64>,
+        author: MemoryAuthor,
+        run_id: Option<&str>,
+        reason: &str,
+        at: DateTime<Utc>,
+    ) -> Result<WriteOutcome> {
         let title = w.title.trim();
         let summary = w.summary.trim();
         let body = w.body.trim_end();
-        let tx = self.conn.unchecked_transaction()?;
         let existing = self.memory(w.slug)?;
         match (&existing, expected) {
             (Some(e), Some(rev)) if rev == e.revision => {}
@@ -306,8 +441,7 @@ impl Store {
             }
             (None, Some(_)) => return Err(MemoryError::NotFound(w.slug.to_owned()).into()),
             (None, None) => {
-                let count: i64 = tx.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))?;
-                if count as usize >= MAX_ENTRIES {
+                if self.live_memory_count()? >= MAX_ENTRIES {
                     return Err(MemoryError::TooMany { max: MAX_ENTRIES }.into());
                 }
             }
@@ -322,7 +456,13 @@ impl Store {
                 revision: e.revision,
             });
         }
-        tx.execute(
+        // 보관한 항목을 고치면 다시 쓰는 항목이 된다(색인에 돌아온다). 한도는 새 항목과 같이 본다.
+        if existing.as_ref().is_some_and(|e| e.archived_at.is_some())
+            && self.live_memory_count()? >= MAX_ENTRIES
+        {
+            return Err(MemoryError::TooMany { max: MAX_ENTRIES }.into());
+        }
+        self.conn.execute(
             "INSERT INTO memory_revisions (slug, at, author, run_id, reason, action, section, title, summary, body)
              VALUES (?1, ?2, ?3, ?4, ?5, 'write', ?6, ?7, ?8, ?9)",
             params![
@@ -337,21 +477,21 @@ impl Store {
                 body
             ],
         )?;
-        let revision = tx.last_insert_rowid();
+        let revision = self.conn.last_insert_rowid();
         if existing.is_some() {
-            tx.execute(
-                "UPDATE memories SET section = ?2, title = ?3, summary = ?4, body = ?5, revision = ?6, updated_at = ?7
+            self.conn.execute(
+                "UPDATE memories SET section = ?2, title = ?3, summary = ?4, body = ?5, revision = ?6, updated_at = ?7,
+                    archived_at = NULL
                  WHERE slug = ?1",
                 params![w.slug, w.section.as_str(), title, summary, body, revision, ts(at)],
             )?;
         } else {
-            tx.execute(
+            self.conn.execute(
                 "INSERT INTO memories (slug, section, title, summary, body, revision, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
                 params![w.slug, w.section.as_str(), title, summary, body, revision, ts(at)],
             )?;
         }
-        tx.commit()?;
         Ok(if existing.is_some() {
             WriteOutcome::Updated { revision }
         } else {
@@ -391,6 +531,96 @@ impl Store {
         tx.execute("DELETE FROM memories WHERE slug = ?1", [slug])?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// 여러 단계를 한 트랜잭션으로 한다(결정 0079 B2). 단계마다의 결과(보관·되살리기는 바뀌었으면 `Updated`, 이미 그
+    /// 상태면 `Unchanged`). 하나라도 실패하면 그 오류를 돌려주고 앞 단계도 남기지 않는다.
+    pub fn memory_steps(
+        &self,
+        steps: &[MemoryStep<'_>],
+        author: MemoryAuthor,
+        run_id: Option<&str>,
+        reason: &str,
+        at: DateTime<Utc>,
+    ) -> Result<Vec<WriteOutcome>> {
+        check_reason(reason)?;
+        for s in steps {
+            if let MemoryStep::Write { w, .. } = s {
+                validate(w)?;
+            }
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        let mut out = Vec::with_capacity(steps.len());
+        for s in steps {
+            out.push(match s {
+                MemoryStep::Write { w, expected } => {
+                    self.write_memory_in(w, *expected, author, run_id, reason, at)?
+                }
+                MemoryStep::Archive { slug, archive } => {
+                    match self.set_memory_archived_in(slug, *archive, author, run_id, reason, at)? {
+                        Some(revision) => WriteOutcome::Updated { revision },
+                        None => {
+                            let e = self
+                                .memory(slug)?
+                                .ok_or_else(|| MemoryError::NotFound((*slug).to_owned()))?;
+                            WriteOutcome::Unchanged {
+                                revision: e.revision,
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// 모든 항목(보관함 포함)의 지금 판과 그 판을 쓴 이(작성자, 실행 id).
+    pub fn memory_writers(&self) -> Result<Vec<MemoryWriter>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.slug, m.revision, m.archived_at IS NOT NULL, r.author, r.run_id
+             FROM memories m LEFT JOIN memory_revisions r ON r.id = m.revision
+             ORDER BY m.slug",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (slug, revision, archived, author, run_id) = row?;
+            out.push(MemoryWriter {
+                slug,
+                revision,
+                archived,
+                // 개정 기록이 청소로 빠졌으면(지금 판은 남기므로 드물다) 데몬이 쓴 것으로 본다.
+                author: author
+                    .as_deref()
+                    .map(MemoryAuthor::parse)
+                    .transpose()?
+                    .unwrap_or(MemoryAuthor::Daemon),
+                run_id,
+            });
+        }
+        Ok(out)
+    }
+
+    /// 이 실행들이 한 번이라도 고친 항목(지금 판을 쓴 이와 상관없이). 꿈의 밤 통째 되돌리기가 "건드리지 않은 것"을 센다.
+    pub fn memory_slugs_written_by(&self, runs: &[String]) -> Result<Vec<String>> {
+        if runs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks = vec!["?"; runs.len()].join(", ");
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT DISTINCT slug FROM memory_revisions WHERE run_id IN ({marks}) ORDER BY slug"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(runs.iter()), |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// 한 항목의 변경 기록(최근 것부터).
@@ -457,7 +687,7 @@ impl Store {
         .collect()
     }
 
-    /// 이름·제목·요약·세부 정보에 낱말이 들어 있는 항목(최근에 고친 것부터).
+    /// 이름·제목·요약·세부 정보에 낱말이 들어 있는 항목(최근에 고친 것부터). 보관한 항목도 나온다(`archived_at`).
     pub fn search_memories(&self, query: &str, limit: usize) -> Result<Vec<MemoryEntry>> {
         let query = query.trim();
         if query.is_empty() {
@@ -483,6 +713,77 @@ impl Store {
 mod tests {
     use super::*;
     use crate::test_util::at;
+
+    #[test]
+    fn archived_entries_leave_the_index_and_come_back_when_restored_or_rewritten() {
+        let store = Store::open_in_memory().unwrap();
+        let t = at(9, 0);
+        let write = |slug: &'static str, body: &str, expected| {
+            store.write_memory(
+                &MemoryWrite {
+                    slug,
+                    section: MemorySection::Topic,
+                    title: slug,
+                    summary: "요약",
+                    body,
+                },
+                expected,
+                MemoryAuthor::Agent,
+                None,
+                "시험",
+                t,
+            )
+        };
+        let WriteOutcome::Created { revision: first } = write("trip", "- 끝난 여행", None).unwrap()
+        else {
+            panic!("새 항목")
+        };
+        write("desk", "- 책상", None).unwrap();
+        let archive = |slug: &str, on: bool| {
+            store.set_memory_archived(slug, on, MemoryAuthor::User, None, "끝난 일", t)
+        };
+        let archived = archive("trip", true).unwrap().expect("보관함으로");
+        assert!(archived > first, "판 번호가 바뀐다");
+        assert_eq!(archive("trip", true).unwrap(), None, "이미 보관한 항목");
+        assert_eq!(archive("없는것", true).unwrap(), None);
+        let live: Vec<String> = store
+            .memories()
+            .unwrap()
+            .into_iter()
+            .map(|e| e.slug)
+            .collect();
+        assert_eq!(live, ["desk"], "색인 목록에서 빠진다");
+        assert_eq!(store.archived_memories().unwrap()[0].slug, "trip");
+        // 읽기와 검색에는 그대로 나온다(보관 표시와 함께).
+        assert!(store.memory("trip").unwrap().unwrap().archived_at.is_some());
+        assert!(
+            store.search_memories("여행", 5).unwrap()[0]
+                .archived_at
+                .is_some()
+        );
+        // 옛 판 번호로는 고칠 수 없다(보관으로 판이 바뀌었다).
+        assert!(write("trip", "- 고침", Some(first)).is_err());
+        // 되살리기.
+        let restored = archive("trip", false).unwrap().expect("되살림");
+        assert_eq!(store.memories().unwrap().len(), 2);
+        assert!(store.memory("trip").unwrap().unwrap().archived_at.is_none());
+        // 보관한 항목을 고치면 다시 쓰는 항목이 된다.
+        archive("trip", true).unwrap().unwrap();
+        let current = store.memory("trip").unwrap().unwrap().revision;
+        assert!(current > restored);
+        write("trip", "- 다시 가기로 했다", Some(current)).unwrap();
+        let back = store.memory("trip").unwrap().unwrap();
+        assert!(back.archived_at.is_none());
+        assert_eq!(back.body, "- 다시 가기로 했다");
+        // 변경 기록에 보관과 되살림이 남는다.
+        let reasons: Vec<String> = store
+            .memory_history("trip", 10)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.reason)
+            .collect();
+        assert_eq!(reasons.iter().filter(|r| *r == "끝난 일").count(), 3);
+    }
 
     fn w<'a>(
         slug: &'a str,
@@ -622,6 +923,120 @@ mod tests {
         assert_eq!(history[0].body, "- 비타민 D", "지우기 전 내용을 남긴다");
         assert_eq!(history[0].run_id.as_deref(), Some("run-9"));
         assert_eq!(history[1].action, MemoryAction::Write);
+    }
+
+    #[test]
+    fn steps_are_one_transaction_and_writers_are_read() {
+        let store = Store::open_in_memory().unwrap();
+        let t = at(9, 0);
+        let w = |slug: &'static str, body: &'static str| MemoryWrite {
+            slug,
+            section: MemorySection::Topic,
+            title: slug,
+            summary: "요약",
+            body,
+        };
+        let a = match store
+            .write_memory(&w("a", "- 하나"), None, MemoryAuthor::User, None, "만듦", t)
+            .unwrap()
+        {
+            WriteOutcome::Created { revision } => revision,
+            other => panic!("{other:?}"),
+        };
+        store
+            .write_memory(
+                &w("b", "- 둘"),
+                None,
+                MemoryAuthor::Agent,
+                Some("wrapup-1"),
+                "만듦",
+                t,
+            )
+            .unwrap();
+        // 둘째 단계가 실패하면(판이 다르다) 첫 단계도 남지 않는다.
+        let err = store
+            .memory_steps(
+                &[
+                    MemoryStep::Write {
+                        w: w("a", "- 고침"),
+                        expected: Some(a),
+                    },
+                    MemoryStep::Write {
+                        w: w("b", "- 고침"),
+                        expected: Some(1),
+                    },
+                ],
+                MemoryAuthor::Agent,
+                Some("consolidate-1"),
+                "꿈 통합(합치기): 시험",
+                t,
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::Memory(MemoryError::Stale { .. })),
+            "{err:?}"
+        );
+        assert_eq!(store.memory("a").unwrap().unwrap().body, "- 하나");
+        assert_eq!(store.memory_history("a", 10).unwrap().len(), 1);
+        // 성공하면 모두 한 번에. 보관은 `Updated`, 이미 그 상태면 `Unchanged`.
+        let out = store
+            .memory_steps(
+                &[
+                    MemoryStep::Write {
+                        w: w("a", "- 고침"),
+                        expected: Some(a),
+                    },
+                    MemoryStep::Archive {
+                        slug: "b",
+                        archive: true,
+                    },
+                    MemoryStep::Archive {
+                        slug: "b",
+                        archive: true,
+                    },
+                    MemoryStep::Write {
+                        w: w("c", "- 셋"),
+                        expected: None,
+                    },
+                ],
+                MemoryAuthor::Agent,
+                Some("consolidate-1"),
+                "꿈 통합(합치기): 시험",
+                t,
+            )
+            .unwrap();
+        assert!(matches!(out[0], WriteOutcome::Updated { .. }));
+        assert!(matches!(out[1], WriteOutcome::Updated { .. }));
+        assert!(matches!(out[2], WriteOutcome::Unchanged { .. }));
+        assert!(matches!(out[3], WriteOutcome::Created { .. }));
+        assert!(store.memory("b").unwrap().unwrap().archived_at.is_some());
+        let writers = store.memory_writers().unwrap();
+        let of = |slug: &str| writers.iter().find(|x| x.slug == slug).unwrap().clone();
+        assert_eq!(of("a").run_id.as_deref(), Some("consolidate-1"));
+        assert_eq!(of("a").author, MemoryAuthor::Agent);
+        assert!(of("b").archived);
+        assert_eq!(
+            store
+                .memory_slugs_written_by(&["wrapup-1".to_owned()])
+                .unwrap(),
+            ["b"]
+        );
+        assert!(store.memory_slugs_written_by(&[]).unwrap().is_empty());
+        // 없는 항목의 보관은 실패한다.
+        assert!(
+            store
+                .memory_steps(
+                    &[MemoryStep::Archive {
+                        slug: "없음",
+                        archive: true,
+                    }],
+                    MemoryAuthor::Agent,
+                    None,
+                    "시험",
+                    t,
+                )
+                .is_err()
+        );
     }
 
     #[test]

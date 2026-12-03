@@ -4,13 +4,16 @@ import type { PageData } from '../lib/types';
 import Activity from './Activity.svelte';
 import Addons from './Addons.svelte';
 import Automation from './Automation.svelte';
+import Autonomy from './Autonomy.svelte';
 import Browser from './Browser.svelte';
 import Character from './Character.svelte';
 import CharacterRevision from './CharacterRevision.svelte';
 import Connections from './Connections.svelte';
+import Dreams from './Dreams.svelte';
 import Expressions from './Expressions.svelte';
 import Handover from './Handover.svelte';
 import Home from './Home.svelte';
+import Logins from './Logins.svelte';
 import Memory from './Memory.svelte';
 import MemoryEntry from './MemoryEntry.svelte';
 import SettingsNotify from './SettingsNotify.svelte';
@@ -46,12 +49,18 @@ export function pageFor(data: PageData): PageComponent {
       return Expressions;
     case 'thinking':
       return Thinking;
+    case 'autonomy':
+      return Autonomy;
+    case 'dreams':
+      return Dreams;
     case 'connections':
       return Connections;
     case 'addons':
       return Addons;
     case 'browser':
       return view === 'handover' ? Handover : Browser;
+    case 'logins':
+      return Logins;
     case 'safety':
       return SettingsSafety;
     case 'notify':

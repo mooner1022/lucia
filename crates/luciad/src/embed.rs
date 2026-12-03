@@ -114,6 +114,9 @@ const CACHE: usize = 4000;
 const BACKOFF: Duration = Duration::from_secs(5 * 60);
 /// 한 번에 보내는 글 수.
 const BATCH: usize = 64;
+/// 서로 견줄 때([`Embeddings::pairwise`]) 한 번에 보내는 글 수. 긴 글(본문 앞부분)을 한꺼번에 보내면 요청 하나가
+/// 시간 한도(기본 3초)를 넘는다(EmbeddingGemma, CPU: 700자 33개에 6초, 8개에 2초. PoC PR3).
+const PAIR_BATCH: usize = 4;
 
 /// 문서 지문 → 벡터, 넣은 순서(오래된 것부터 버린다).
 type VectorCache = (HashMap<u64, Arc<Vec<f32>>>, VecDeque<u64>);
@@ -195,14 +198,13 @@ impl Embeddings {
         *d = Some(Instant::now() + BACKOFF);
     }
 
-    /// 질의와 문서마다의 코사인 유사도. 쓸 수 없으면 `None`(부른 쪽은 낱말 겹침으로).
-    pub async fn similarities(&self, query: &str, docs: &[String]) -> Option<Vec<f32>> {
-        if docs.is_empty() {
-            return Some(Vec::new());
-        }
-        if self.down() {
-            return None;
-        }
+    /// 문서 벡터를 캐시에 채우고 문서마다의 캐시 키를 돌려준다. 서버를 쓰지 못하면 `None`(물러선다).
+    async fn fill(&self, docs: &[String]) -> Option<Vec<u64>> {
+        self.fill_by(docs, BATCH).await
+    }
+
+    /// [`Self::fill`]을 요청 하나에 `batch`개씩.
+    async fn fill_by(&self, docs: &[String], batch: usize) -> Option<Vec<u64>> {
         let keys: Vec<u64> = docs.iter().map(|d| fingerprint(d)).collect();
         let missing: Vec<(u64, String)> = {
             let cache = self.cache.lock().expect("embed lock");
@@ -213,7 +215,7 @@ impl Embeddings {
                 .map(|(k, d)| (*k, format!("{}{d}", self.document_prefix)))
                 .collect()
         };
-        for chunk in missing.chunks(BATCH) {
+        for chunk in missing.chunks(batch.max(1)) {
             let texts: Vec<String> = chunk.iter().map(|(_, t)| t.clone()).collect();
             match self.embedder.embed(texts).await {
                 Ok(vecs) => {
@@ -235,6 +237,18 @@ impl Embeddings {
                 }
             }
         }
+        Some(keys)
+    }
+
+    /// 질의와 문서마다의 코사인 유사도. 쓸 수 없으면 `None`(부른 쪽은 낱말 겹침으로).
+    pub async fn similarities(&self, query: &str, docs: &[String]) -> Option<Vec<f32>> {
+        if docs.is_empty() {
+            return Some(Vec::new());
+        }
+        if self.down() {
+            return None;
+        }
+        let keys = self.fill(docs).await?;
         let q = match self
             .embedder
             .embed(vec![format!("{}{query}", self.query_prefix)])
@@ -254,6 +268,34 @@ impl Embeddings {
         Some(
             keys.iter()
                 .map(|k| cache.0.get(k).map_or(0.0, |d| cosine(&q, d)))
+                .collect(),
+        )
+    }
+
+    /// 문서끼리의 코사인 유사도(행렬, `m[i][j]`). 꿈의 통합이 중복 후보를 고른다(결정 0079 B2-나). 질의 벡터 없이
+    /// 문서 벡터(같은 캐시)만 쓴다. 쓸 수 없으면 `None`(부른 쪽은 낱말 겹침으로).
+    pub async fn pairwise(&self, docs: &[String]) -> Option<Vec<Vec<f32>>> {
+        if docs.is_empty() {
+            return Some(Vec::new());
+        }
+        if self.down() {
+            return None;
+        }
+        let keys = self.fill_by(docs, PAIR_BATCH).await?;
+        let vecs: Vec<Option<Arc<Vec<f32>>>> = {
+            let cache = self.cache.lock().expect("embed lock");
+            keys.iter().map(|k| cache.0.get(k).cloned()).collect()
+        };
+        Some(
+            vecs.iter()
+                .map(|a| {
+                    vecs.iter()
+                        .map(|b| match (a, b) {
+                            (Some(a), Some(b)) => cosine(a, b),
+                            _ => 0.0,
+                        })
+                        .collect()
+                })
                 .collect(),
         )
     }
@@ -321,6 +363,32 @@ pub mod tests {
             e.similarities("새 질의", &docs).await.is_none(),
             "실패 뒤 5분은 부르지 않는다"
         );
+    }
+
+    #[tokio::test]
+    async fn pairwise_compares_documents_without_a_query() {
+        let fake = FakeEmbedder::new();
+        let e = Embeddings::new(fake.clone(), &crate::config::EmbeddingConfig::default());
+        let docs = vec![
+            "주간 회의 자료".to_owned(),
+            "회의 메모".to_owned(),
+            "택배 도착".to_owned(),
+        ];
+        let m = e.pairwise(&docs).await.unwrap();
+        assert_eq!(m.len(), 3);
+        assert!(m[0][1] > 0.9, "회의끼리 닮았다: {m:?}");
+        assert!(m[0][2] < 0.1 && m[1][2] < 0.1, "{m:?}");
+        assert!((m[1][0] - m[0][1]).abs() < 1e-6, "대칭");
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "질의 벡터는 없다");
+        e.pairwise(&docs).await.unwrap();
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "문서 벡터는 캐시에서");
+        assert_eq!(e.pairwise(&[]).await, Some(Vec::new()));
+        // 새 글 9개는 작은 묶음(4개씩) 세 번으로 보낸다(요청 하나가 시간 한도를 넘지 않게).
+        let many: Vec<String> = (0..9).map(|i| format!("새 회의 {i}")).collect();
+        e.pairwise(&many).await.unwrap();
+        assert_eq!(fake.calls.load(Ordering::SeqCst), 4, "9개 = 4 + 4 + 1");
+        fake.fail.store(true, Ordering::SeqCst);
+        assert!(e.pairwise(&["새 글".to_owned()]).await.is_none());
     }
 
     #[test]

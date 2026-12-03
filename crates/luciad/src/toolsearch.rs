@@ -413,7 +413,8 @@ mod tests {
         let read_only = search(&tools, &background, None, Some("browser"));
         assert!(read_only.contains("## browser_back"), "{read_only}");
         assert!(!read_only.contains("## browser_click"), "{read_only}");
-        assert!(!search(&tools, &background, Some("메일 보내기"), None).contains("## mail_send"));
+        // 메일 보내기는 카드로만 열린다(결정 0078 A3-나 1절).
+        assert!(search(&tools, &background, Some("메일 보내기"), None).contains("## mail_send"));
 
         assert!(search(&tools, &chat, None, Some("nope")).contains("모르는 대분류"));
         let index = search(&tools, &chat, None, None);
@@ -447,7 +448,7 @@ mod tests {
         assert!(resolve_call(&chat, &m(json!({"name": "mail_send", "arguments": 3}))).is_err());
         let background = RunProfile::Background.grants();
         assert!(
-            resolve_call(&background, &m(json!({"name": "mail_send"})))
+            resolve_call(&background, &m(json!({"name": "browser_click"})))
                 .unwrap_err()
                 .contains("쓸 수 없다")
         );

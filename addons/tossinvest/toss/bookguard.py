@@ -49,8 +49,24 @@ class BookGuard:
         return avail
 
     @staticmethod
-    def buy_line(avail, need):
-        return "루시아 가용 금액 %s → 주문 뒤 %s" % (fmt_krw(avail), fmt_krw(Decimal(avail) - Decimal(need)))
+    def buy_line(avail, need, parts=""):
+        """need는 예약 금액(예상 금액 + 수수료·여유). parts는 더 잡은 것의 설명."""
+        text = "루시아 가용 금액 %s → 주문 뒤 %s" % (fmt_krw(avail), fmt_krw(Decimal(avail) - Decimal(need)))
+        return text + (" (예약 %s: %s 포함)" % (fmt_krw(need), parts) if parts else "")
+
+    def unresolved_gate(self, st, auto):
+        """결과를 모르는 주문의 예약이 남아 있으면: 카드 없이(auto)는 새 매수를 막고, 아니면 카드로만 가도록 경고 줄을 돌려준다."""
+        items = B.unresolved(st)
+        if not items:
+            return None
+        names = ", ".join("%s %s" % (e["symbol"], "조건 주문" if e["kind"] == "cond" else ("매수" if e["side"] == "BUY" else "매도"))
+                          for e in items[:3])
+        if auto:
+            raise AddonError(
+                "lucia_unresolved_orders",
+                "결과를 모르는 주문 %d건(%s)의 예약이 아직 풀리지 않아 카드 없이는 새로 사지 않는다. toss.orders로 확인하고 정산이 "
+                "그 주문을 찾거나 없다고 확인한 뒤에(또는 사용자가 카드로) 다시 청한다" % (len(items), names))
+        return "주의: 결과를 모르는 주문 %d건(%s)의 예약이 남아 있다 — 확인될 때까지 매수는 카드로만 한다" % (len(items), names)
 
     def sell_attribution(self, st, symbol, qty, from_owner, actual_sellable, exclude=None):
         """매도가 루시아 몫인지 내 주식인지 정하고 수량을 확인한다. 돌려주는 것은 (book, 카드 줄)."""
@@ -72,10 +88,12 @@ class BookGuard:
                     fmt_qty(max(Decimal(0), actual_sellable - free)), fmt_qty(actual_sellable), fmt_qty(free)))
         return "owner", "내 주식(루시아 몫 아님) 매도: 받은 돈을 루시아 몫에 더하지 않는다"
 
-    def check_commit(self, spec_kind, p, body, st):
-        """실행 직전 다시 확인한다(장부 잠금 안, 정산한 상태 st)."""
+    def check_commit(self, spec_kind, p, body, st, auto=False):
+        """실행 직전 다시 확인한다(장부 잠금 안, 정산한 상태 st). auto는 카드 없는 실행: 결과 모름 예약이 남았으면 새 매수를 막는다."""
         if spec_kind == "order_place" and p["book"] == "lucia":
             if body["side"] == "BUY":
+                if auto:
+                    self.unresolved_gate(st, True)
                 self.check_buy(st, p["book_krw"])
             elif body.get("quantity"):
                 self.sell_attribution(st, body["symbol"], Decimal(body["quantity"]), False, None)
@@ -84,12 +102,17 @@ class BookGuard:
             if entry is None:
                 return
             if entry["side"] == "BUY":
-                self.check_buy(st, max(Decimal(0), p["book_krw"] - B.dec(entry["reserved_krw"])))
+                need = max(Decimal(0), p["book_krw"] - B.dec(entry["reserved_krw"]))
+                if auto and need > 0:
+                    self.unresolved_gate(st, True)
+                self.check_buy(st, need)
             elif body.get("quantity"):
                 self.sell_attribution(st, entry["symbol"], Decimal(body["quantity"]), False, None, exclude=entry["key"])
         elif spec_kind == "conditional_order_place" and p["book"] == "lucia":
             legs = [body["first"]] + ([body["second"]] if body.get("second") else [])
             if any(lg["orderSide"] == "BUY" for lg in legs):
+                if auto:
+                    self.unresolved_gate(st, True)
                 self.check_buy(st, p["book_krw"])
             if body["type"] in ("SINGLE", "OCO") and body["first"]["orderSide"] == "SELL":
                 self.sell_attribution(st, body["symbol"], Decimal(body["quantity"]), False, None)

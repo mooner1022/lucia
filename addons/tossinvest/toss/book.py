@@ -27,7 +27,7 @@ from .client import now_kst
 from .util import plain
 
 HISTORY_MAX = 200
-UNKNOWN_RELEASE = timedelta(minutes=30)  # 결과 모름 주문을 이 시간 안에 못 찾으면 예약을 푼다
+UNKNOWN_RULE_OUT = timedelta(minutes=15)  # 결과 모름 주문은 이만큼 지난 뒤, 목록이 완전한데도 없을 때만 "없다"고 본다(자동으로 풀지 않는다)
 Q2 = Decimal("0.01")
 
 
@@ -87,6 +87,11 @@ def pending_sell_qty(st, symbol, exclude=None):
 
 def lucia_sellable(st, symbol, exclude=None):
     return max(Decimal(0), lucia_qty(st, symbol) - pending_sell_qty(st, symbol, exclude))
+
+
+def unresolved(st):
+    """결과를 모르는 채 예약만 잡아 둔 항목(주문 번호·조건 주문 번호가 아직 없다)."""
+    return [e for e in st["pending"].values() if e.get("unknown")]
 
 
 def find_by_order_id(st, order_id):

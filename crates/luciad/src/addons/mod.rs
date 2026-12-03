@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
 use manifest::{Manifest, SettingKind, ToolDecl};
-use policy::{Column, Grade, Verdict};
+use policy::{Column, Flags, Grade, Verdict};
 use process::{CallError, Phase, Proc, Reply};
 
 /// 데몬이 주는 SDK(StarLight의 PluginCore처럼 호스트가 준다). 패키지는 이것을 가져다 쓴다.
@@ -318,14 +318,51 @@ impl Addons {
             .collect()
     }
 
-    /// 도구의 확정 등급과 "사람 없이도". 선언이 바뀌었으면 확인 전이다.
-    pub fn grade_of(&self, id: &str, decl: &ToolDecl) -> (Grade, bool) {
-        let rows = self.store().addon_tool_grades(id).unwrap_or_default();
+    /// 도구의 확정 등급과 사용자가 켠 것("사람 없이도", 자율). 선언이 바뀌었으면 확인 전이다. 엄격 모드에서는 자율을
+    /// 끈다(결정 0040·0075: 권한 모드가 엄격이면 카드로 돌아간다). 자율 멈춤(결정 0078 A2)이 걸려 있어도 끈다:
+    /// 사용자가 한 번의 조작으로 자율을 모두 멈춘다. 한도를 선언하지 않은 도구의 자율은 무시한다.
+    pub fn grade_of(&self, id: &str, decl: &ToolDecl) -> (Grade, Flags) {
+        let store = self.store();
+        let rows = store.addon_tool_grades(id).unwrap_or_default();
         let hash = decl.decl_hash();
+        let strict = crate::security::mode(&store) == crate::security::Mode::Strict
+            || crate::bounds::paused(&store);
         rows.into_iter()
             .find(|r| r.name == decl.name && r.decl_hash == hash)
-            .map(|r| (Grade::parse(&r.grade), r.unattended))
-            .unwrap_or((Grade::Pending, false))
+            .map(|r| {
+                let grade = Grade::parse(&r.grade);
+                let autonomous =
+                    r.autonomous && !strict && policy::allowed_autonomy(decl.self_limited, grade);
+                (
+                    grade,
+                    Flags {
+                        unattended: r.unattended,
+                        autonomous,
+                    },
+                )
+            })
+            .unwrap_or((Grade::Pending, Flags::default()))
+    }
+
+    /// 돈 동작의 하루 상한(애드온마다, 관리 화면에서 바꾼다). 카드와 자율 실행을 함께 센다. 되풀이하는 실수를 막는 데몬의
+    /// 마지막 울타리다.
+    pub fn money_daily_max(&self, id: &str) -> usize {
+        money_daily_max_in(&self.store(), id)
+    }
+
+    pub fn set_money_daily_max(&self, id: &str, n: usize) -> Result<(), String> {
+        if !(1..=500).contains(&n) {
+            return Err("하루 상한은 1~500번이다".into());
+        }
+        self.store()
+            .set_setting(&money_daily_key(id), &n.to_string(), Utc::now())
+            .map_err(|e| e.to_string())?;
+        self.activity(
+            "addon_limit",
+            &format!("애드온 {id} 돈 동작 하루 상한: {n}번"),
+            None,
+        );
+        Ok(())
     }
 
     /// 확인한 애드온 호스트를 다른 길(쉘·스크립트·브라우저)에서 막는다.
@@ -697,8 +734,8 @@ impl Addons {
 
     // ── Lucia가 부르는 길 ──────────────────────────────────────────
 
-    /// 이 실행에서 볼 수 있는 애드온 도구(관리 화면에서 확인했고, 돌고 있는 것). (애드온 이름, 선언, 등급, 사람 없이도, 도는지)
-    pub fn usable_tools(&self, ctx: &CallCtx) -> Vec<(String, ToolDecl, Grade, bool, bool)> {
+    /// 이 실행에서 볼 수 있는 애드온 도구(관리 화면에서 확인했고, 돌고 있는 것). (애드온 이름, 선언, 등급, 켠 것, 도는지)
+    pub fn usable_tools(&self, ctx: &CallCtx) -> Vec<(String, ToolDecl, Grade, Flags, bool)> {
         let Some(column) = Self::column_for(ctx) else {
             return Vec::new();
         };
@@ -712,12 +749,15 @@ impl Addons {
             };
             let running = self.proc_of(&id);
             for t in &m.tools {
-                let (grade, unattended) = self.grade_of(&id, t);
-                if matches!(policy::verdict(grade, unattended, column), Verdict::Deny(_)) {
+                let (grade, flags) = self.grade_of(&id, t);
+                if matches!(
+                    policy::verdict(grade, flags, column, ctx.policy.script),
+                    Verdict::Deny(_)
+                ) {
                     continue;
                 }
                 let up = running.as_ref().is_some_and(|p| p.serves(&t.name));
-                out.push((m.name.clone(), t.clone(), grade, unattended, up));
+                out.push((m.name.clone(), t.clone(), grade, flags, up));
             }
         }
         out
@@ -779,12 +819,11 @@ impl Addons {
         })?;
         let started = Instant::now();
         let column = Self::column_for(ctx).ok_or("이 실행에서는 애드온 도구를 쓸 수 없다")?;
-        let (grade, unattended) = self.grade_of(id, &decl);
-        let card = match policy::verdict(grade, unattended, column) {
-            Verdict::Deny(why) => return Err(why),
-            Verdict::Call => false,
-            Verdict::Card => true,
-        };
+        let (grade, flags) = self.grade_of(id, &decl);
+        let verdict = policy::verdict(grade, flags, column, ctx.policy.script);
+        if let Verdict::Deny(why) = verdict {
+            return Err(why);
+        }
         let chat = ctx
             .run
             .as_deref()
@@ -796,18 +835,20 @@ impl Addons {
             ));
         }
         if grade == Grade::Money {
-            // 돈은 어느 대화인지 알 때만(모르면 막는다: 공개 자리·이름만 아는 브리지를 가릴 수 없다).
-            let Some(conv) = chat.as_ref().and_then(|c| c.chat.clone()) else {
+            // 대화가 있으면(사람이 말한 실행) 그 대화를 본다: 공개 자리·이름만 아는 브리지에서는 하지 않는다.
+            if let Some(conv) = chat.as_ref().and_then(|c| c.chat.clone()) {
+                if chat.as_ref().is_some_and(|c| c.public) {
+                    return Err("돈이 오가는 애드온 동작은 여러 사람이 보는 대화에서 하지 않는다. DM에서 다시 청하라고 한다".into());
+                }
+                if crate::messenger::weak_identity(&self.store(), &conv) {
+                    return Err("이름으로만 보낸 사람을 아는 메신저 대화에서는 돈이 오가는 애드온 동작을 받지 않는다. 사용자에게 Discord나 앱에서 다시 청하라고 한다".into());
+                }
+            } else if verdict == Verdict::Card {
+                // 카드 길은 어느 대화인지 알 때만(카드를 누를 사람이 청한 대화).
                 return Err(
                     "어느 대화에서 청한 것인지 확인하지 못해 돈이 오가는 애드온 동작을 하지 않는다"
                         .into(),
                 );
-            };
-            if chat.as_ref().is_some_and(|c| c.public) {
-                return Err("돈이 오가는 애드온 동작은 여러 사람이 보는 대화에서 하지 않는다. DM에서 다시 청하라고 한다".into());
-            }
-            if crate::messenger::weak_identity(&self.store(), &conv) {
-                return Err("이름으로만 보낸 사람을 아는 메신저 대화에서는 돈이 오가는 애드온 동작을 받지 않는다. 사용자에게 Discord나 앱에서 다시 청하라고 한다".into());
             }
         }
         let proc = self.proc_of(id).ok_or_else(|| {
@@ -819,9 +860,21 @@ impl Addons {
         if !proc.serves(tool) {
             return Err(format!("애드온 {id}이(가) {tool}을(를) 지금 내주지 않는다"));
         }
-        if card {
+        if matches!(verdict, Verdict::Card | Verdict::Auto) {
+            let chat_known = chat.as_ref().and_then(|c| c.chat.as_ref()).is_some();
             return self
-                .propose(&proc, &m, &decl, grade, args, ctx, column, started)
+                .propose(
+                    &proc,
+                    &m,
+                    &decl,
+                    grade,
+                    args,
+                    ctx,
+                    column,
+                    started,
+                    verdict == Verdict::Auto,
+                    chat_known,
+                )
                 .await;
         }
         let frame = json!({"type": "invoke", "tool": tool, "phase": Phase::Read.as_str(), "params": args, "context": context_of(ctx)});
@@ -840,10 +893,21 @@ impl Addons {
     async fn wait_late(
         &self,
         tool: String,
-        mut rx: watch::Receiver<Option<Result<Reply, CallError>>>,
+        rx: watch::Receiver<Option<Result<Reply, CallError>>>,
         private: bool,
     ) -> Result<Called, String> {
-        let got = tokio::time::timeout(self.cfg.model_wait, rx.wait_for(Option::is_some))
+        self.wait_late_for(tool, rx, private, self.cfg.model_wait)
+            .await
+    }
+
+    async fn wait_late_for(
+        &self,
+        tool: String,
+        mut rx: watch::Receiver<Option<Result<Reply, CallError>>>,
+        private: bool,
+        wait: Duration,
+    ) -> Result<Called, String> {
+        let got = tokio::time::timeout(wait, rx.wait_for(Option::is_some))
             .await
             .map(|r| r.map(|v| v.clone()));
         match got {
@@ -906,7 +970,8 @@ impl Addons {
         out
     }
 
-    /// 쓰기·돈: 준비 → 카드 → (대화 실행이면) 잠깐 기다린다.
+    /// 쓰기·돈: 준비 → 카드 → (대화 실행이면) 잠깐 기다린다. 자율(`auto`)이면 준비 → 기록을 남기고 바로 실행 → 결과를
+    /// 기다린다(결정 0075). 애드온이 카드를 청하면(`proposal.confirm`) 카드로 돌아간다.
     #[allow(clippy::too_many_arguments)]
     async fn propose(
         self: &Arc<Self>,
@@ -918,6 +983,8 @@ impl Addons {
         ctx: &CallCtx,
         column: Column,
         started: Instant,
+        auto: bool,
+        chat_known: bool,
     ) -> Result<Called, String> {
         let posts = self
             .posts
@@ -926,14 +993,17 @@ impl Addons {
             .clone();
         if grade == Grade::Money {
             let used = self.money_today(&m.id);
-            if used >= MONEY_DAILY_MAX {
+            let max = self.money_daily_max(&m.id);
+            if used >= max {
                 return Err(format!(
-                    "오늘 애드온 {}의 돈 동작 카드가 {MONEY_DAILY_MAX}번에 닿았다. 내일 다시 하거나 사용자가 직접 한다",
+                    "오늘 애드온 {}의 돈 동작이 하루 상한 {max}번에 닿았다(카드와 자율 실행을 함께 센다). 내일 다시 하거나, 사용자가 관리 화면에서 상한을 바꾼다",
                     m.id
                 ));
             }
         }
-        let frame = json!({"type": "invoke", "tool": decl.name, "phase": Phase::Prepare.as_str(), "params": args, "context": context_of(ctx)});
+        let mut context = context_of(ctx);
+        context["autonomous"] = json!(auto);
+        let frame = json!({"type": "invoke", "tool": decl.name, "phase": Phase::Prepare.as_str(), "params": args, "context": context});
         let timeout = Duration::from_secs(decl.timeout()).min(PREPARE_MAX);
         let reply = proc
             .request(frame, timeout)
@@ -951,6 +1021,30 @@ impl Addons {
             .proposal
             .ok_or("애드온이 준비 단계에서 실행 내용(proposal)을 주지 않았다")?;
         let (title, lines, payload_text) = check_proposal(&proposal)?;
+        // 애드온이 카드를 청하면(한도 밖의 동작) 자율이어도 카드로. 카드를 올릴 수 없는 실행이면 하지 않는다.
+        let auto = if auto && proposal.confirm {
+            let can_card = match grade {
+                Grade::Write => matches!(column, Column::Human | Column::Delegated),
+                Grade::Money => column == Column::Human && chat_known,
+                _ => false,
+            };
+            if !can_card {
+                return Err(format!(
+                    "애드온이 이 동작(\"{title}\")은 사용자의 승인을 거쳐야 한다고 했다(정해 둔 한도 밖이다). 이 실행에서는 카드를 올릴 수 없어 하지 않았다. 사용자에게 알리고, 사용자가 대화에서 청하면 카드로 한다"
+                ));
+            }
+            false
+        } else {
+            auto
+        };
+        // 같은 내용이 이미 카드로 기다리거나 실행 중이면 또 만들지 않는다(재시도가 두 번째 실제 주문이 되지 않게: 요청마다
+        // 승인 id가 새로 생기고, 그것이 바깥 서비스의 중복 막기 키다).
+        if let Some(dup) = self.in_flight(&m.id, &decl.name, &payload_text) {
+            let short: String = dup.chars().take(8).collect();
+            return Err(format!(
+                "같은 내용의 요청(요청 {short})이 이미 카드로 기다리거나 실행 중이라 새로 만들지 않았다. 결과를 기다리거나 조회 도구로 상태를 본다"
+            ));
+        }
         let mask = crate::mask::global();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let now = Utc::now();
@@ -985,6 +1079,7 @@ impl Addons {
             "payload_text": payload_text,
             "defer_quiet": false,
             "resume": resume,
+            "autonomous": auto,
         });
         // 요약은 데몬이 쓴다(이어 하기 메모에 들어간다: 애드온이 쓴 글을 지시 자리에 넣지 않는다).
         let summary = mask.mask(&format!("애드온 {}의 {} 동작", m.id, decl.name));
@@ -1001,13 +1096,25 @@ impl Addons {
                 now,
             )
             .map_err(|e| format!("승인 요청을 만들지 못했다: {e}"))?;
+        if auto {
+            // 데스크가 카드 대신 바로 실행하고, 한 일을 버튼 없는 기록으로 남긴다.
+            let _ = self.store().set_approval_auto(&id, AUTO_REASON);
+        }
         self.activity(
-            "addon_approval",
-            &format!("{} 승인 요청: {title}", decl.name),
+            if auto { "addon_auto" } else { "addon_approval" },
+            &format!(
+                "{} {}: {title}",
+                decl.name,
+                if auto {
+                    "자율 실행"
+                } else {
+                    "승인 요청"
+                }
+            ),
             ctx.run.as_deref(),
         );
         let (tx, rx) = oneshot::channel();
-        if human {
+        if human || auto {
             self.waiters.lock().expect("waiters").insert(id.clone(), tx);
         }
         if posts.send(id.clone()).is_err() {
@@ -1019,15 +1126,38 @@ impl Addons {
         let posted = format!(
             "승인 카드를 올렸다(요청 {short}, {minutes}분 동안 유효). 사용자가 [실행]을 누르면 데몬이 카드에 보인 내용 그대로 애드온에 실행을 맡기고, 결과는 카드와 이 대화로 온다. 같은 동작을 다시 요청하지 말고, 사용자에게 카드를 확인해 달라고 한다."
         );
-        if !human {
-            return Ok(Called::Carded(posted));
-        }
         // MCP 요청이 끊기기 전에 답한다: 준비에 쓴 시간을 빼고 기다린다.
         let left = self
             .cfg
             .model_wait
             .saturating_sub(started.elapsed())
             .saturating_sub(Duration::from_secs(3));
+        if auto {
+            // 결과를 같은 호출로 돌려준다. 시간 안에 끝나지 않으면 부탁 id(addon_result로 본다).
+            let (wtx, wrx) = watch::channel(None);
+            tokio::spawn(async move {
+                let r = match rx.await {
+                    Ok(Ok(note)) => Ok(Reply {
+                        ok: true,
+                        text: Some(format!(
+                            "[자율로 실행했다: 카드 없이, 정해 둔 한도 안에서] {note}"
+                        )),
+                        data: Value::Null,
+                        error: None,
+                        proposal: None,
+                    }),
+                    Ok(Err(why)) => Ok(Reply::failed("not_done", why)),
+                    Err(_) => Err(CallError::Exited),
+                };
+                let _ = wtx.send(Some(r));
+            });
+            return self
+                .wait_late_for(decl.name.clone(), wrx, decl.private, left)
+                .await;
+        }
+        if !human {
+            return Ok(Called::Carded(posted));
+        }
         match tokio::time::timeout(self.cfg.approval_wait.min(left), rx).await {
             Ok(Ok(Ok(note))) => Ok(Called::Carded(format!(
                 "[사용자가 승인해 실행했다]\n{}",
@@ -1045,7 +1175,28 @@ impl Addons {
         }
     }
 
-    /// 오늘 올린 돈 동작 카드 수.
+    /// 같은 내용(애드온·도구·실행 내용)으로 카드를 기다리거나 실행 중인 요청.
+    fn in_flight(&self, id: &str, tool: &str, payload_text: &str) -> Option<String> {
+        let now = Utc::now();
+        self.store()
+            .recent_approvals(200)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|a| {
+                a.kind == KIND
+                    && a.payload["addon"] == id
+                    && a.payload["tool"] == tool
+                    && a.payload["payload_text"] == payload_text
+                    && match a.status {
+                        lucia_store::ApprovalStatus::Pending => a.expires_at > now,
+                        lucia_store::ApprovalStatus::Approved => true,
+                        _ => false,
+                    }
+            })
+            .map(|a| a.id)
+    }
+
+    /// 오늘 올린 돈 동작(카드·자율) 수.
     fn money_today(&self, id: &str) -> usize {
         let now = Utc::now();
         let today = now.with_timezone(&self.cfg.tz).date_naive();
@@ -1109,12 +1260,17 @@ impl Addons {
         if p["decl_hash"].as_str() != Some(decl.decl_hash().as_str()) {
             return Err("도구 선언이 바뀌어 실행하지 않았다".into());
         }
-        let (grade, _) = self.grade_of(id, decl);
+        let (grade, flags) = self.grade_of(id, decl);
         if !matches!(grade, Grade::Write | Grade::Money) {
             return Err(format!(
                 "도구 등급이 바뀌어({}) 실행하지 않았다",
                 grade.label()
             ));
+        }
+        if p["autonomous"] == true && !flags.autonomous {
+            return Err(
+                "그 사이 자율 실행이 꺼져(관리 화면, 엄격 모드, 자율 멈춤) 실행하지 않았다".into(),
+            );
         }
         let proc = self
             .proc_of(id)
@@ -1129,7 +1285,7 @@ impl Addons {
             "action": approval_id,
             "params": p["args"],
             "payload": p["payload"],
-            "context": {"initiator": "approved"},
+            "context": {"initiator": "approved", "autonomous": p["autonomous"] == true},
         });
         let timeout = Duration::from_secs(decl.timeout());
         match proc.request(frame, timeout).await {
@@ -1265,15 +1421,17 @@ impl Addons {
         }
         if accept_declared {
             for t in &m.tools {
-                let (grade, unattended) = self.grade_of(id, t);
+                let (grade, flags) = self.grade_of(id, t);
                 if grade == Grade::Pending {
+                    // 선언대로 받기는 자율을 켜지 않는다(자율은 사용자가 도구마다 켠다, 결정 0075).
                     let declared = Grade::from_effect(t.effect);
                     let _ = self.store().addon_set_tool_grade(
                         id,
                         &t.name,
                         &t.decl_hash(),
                         declared.as_str(),
-                        unattended,
+                        flags.unattended,
+                        false,
                         now,
                     );
                 }
@@ -1387,6 +1545,7 @@ impl Addons {
         tool: &str,
         grade: &str,
         unattended: bool,
+        autonomous: bool,
     ) -> Result<(), String> {
         let (_, m) = self.active(id).ok_or("검토를 마친 판이 없다")?;
         let decl = m.tool(tool).ok_or("그런 도구가 없다")?;
@@ -1401,7 +1560,15 @@ impl Addons {
                 grade.label()
             ));
         }
-        let unattended = unattended && grade == Grade::Read;
+        if autonomous && !policy::allowed_autonomy(decl.self_limited, grade) {
+            return Err(if decl.self_limited {
+                "자율은 쓰기·돈 등급에만 둔다".into()
+            } else {
+                "이 도구는 애드온이 스스로 한도를 지킨다고 선언하지 않아(self_limited) 자율로 둘 수 없다".into()
+            });
+        }
+        // "사람 없이도"는 읽기, 또는 자율로 둔 쓰기·돈에만 뜻이 있다.
+        let unattended = unattended && (grade == Grade::Read || autonomous);
         self.store()
             .addon_set_tool_grade(
                 id,
@@ -1409,15 +1576,21 @@ impl Addons {
                 &decl.decl_hash(),
                 grade.as_str(),
                 unattended,
+                autonomous,
                 Utc::now(),
             )
             .map_err(|e| e.to_string())?;
         self.activity(
             "addon_grade",
             &format!(
-                "{tool} 등급: {}{}",
+                "{tool} 등급: {}{}{}",
                 grade.label(),
-                if unattended { "(사람 없이도)" } else { "" }
+                if autonomous {
+                    ", 자율(카드 없이)"
+                } else {
+                    ""
+                },
+                if unattended { ", 사람 없이도" } else { "" }
             ),
             None,
         );
@@ -1556,6 +1729,23 @@ pub struct Runtime {
     pub hardening: Option<Value>,
     pub last_exit: Option<String>,
     pub log: Vec<String>,
+}
+
+/// 자율 실행 요청에 남기는 표시(승인 데스크가 카드 대신 바로 한다, 결정 0075).
+pub const AUTO_REASON: &str = "addon";
+
+/// 돈 동작의 하루 상한을 이미 잡은 저장소에서 읽는다(관리 화면처럼 저장소를 쥔 채로 부르는 곳: 같은 잠금을 두 번 잡지 않게).
+pub fn money_daily_max_in(store: &Store, id: &str) -> usize {
+    store
+        .setting(&money_daily_key(id))
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(MONEY_DAILY_MAX)
+}
+
+fn money_daily_key(id: &str) -> String {
+    format!("addon.{id}.money_daily_max")
 }
 
 /// 자격 증명 이름.

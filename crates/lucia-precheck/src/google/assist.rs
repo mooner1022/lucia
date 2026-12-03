@@ -979,3 +979,228 @@ pub enum SendError {
 
 #[cfg(test)]
 mod tests;
+
+// ---------- 로그인 인증 코드(데몬 전용, 결정 0080 C2-나) ----------
+//
+// 사이트 로그인의 "메일" 수단이 쓴다. 이 답(코드 글 하나)은 데몬이 브라우저의 코드 칸에 바로 넣고, 모델의 도구
+// (`mail_search`·`mail_read`)로 가지 않는다. 그래서 여기서는 [`looks_sensitive`]를 거치지 않는다. 모델의 도구는
+// 이 함수를 부르지 않고, 인증 메일을 여전히 가린다(시험으로 고정한다).
+
+/// 코드 낱말과 숫자 사이의 거리(글자 수, 앞뒤).
+const CODE_NEAR: usize = 80;
+
+/// 메일 수단의 발신자 꼴: 주소(`a@b.c`)나 도메인(`@b.c`). ASCII만(비슷하게 생긴 도메인을 사람이 가리지 못한다).
+pub fn valid_sender(sender: &str) -> bool {
+    let s = sender.trim();
+    match s.strip_prefix('@') {
+        Some(domain) => !domain.is_empty() && valid_address(&format!("x@{domain}")),
+        None => valid_address(s),
+    }
+}
+
+/// `From` 머리의 주소 부분(보이는 이름이 아니다). `"이름" <a@b.c>`면 마지막 꺾쇠 안, 꺾쇠가 없으면 글 전체가 주소
+/// 하나여야 한다. 읽지 못하면 `None`.
+fn from_address(from: &str) -> Option<String> {
+    let from = from.trim();
+    let addr = match from.rsplit_once('<') {
+        Some((_, rest)) => rest.strip_suffix('>')?.trim(),
+        None => from,
+    };
+    valid_address(addr).then(|| addr.to_ascii_lowercase())
+}
+
+/// `From` 머리가 그 발신자에게서 온 것인가. 주소 부분만 견준다(보이는 이름에 발신자를 적은 메일은 아니다).
+/// 도메인 발신자(`@b.c`)는 그 도메인과 정확히 같아야 한다(하위 도메인은 아니다).
+pub fn sender_matches(from_header: &str, sender: &str) -> bool {
+    let Some(addr) = from_address(from_header) else {
+        return false;
+    };
+    let sender = sender.trim().to_ascii_lowercase();
+    match sender.strip_prefix('@') {
+        Some(domain) => addr
+            .rsplit_once('@')
+            .is_some_and(|(_, d)| !domain.is_empty() && d == domain),
+        None => !sender.is_empty() && addr == sender,
+    }
+}
+
+/// 본문 글에서 인증 코드를 뽑는다(모델 없음). "인증·확인·코드·code·verification·OTP" 낱말의 앞뒤 80자 안에
+/// 홀로 선 4~8자리 숫자가 한 값뿐이면 그것(여러 값이면 그 가운데 6자리가 한 값뿐일 때 그것). 없으면 본문에 홀로
+/// 선 6자리 숫자가 한 번만 나올 때 그것. 그 밖에는 뽑지 않는다(짐작하지 않는다).
+///
+/// "홀로 선" 숫자: 앞뒤가 숫자·영문자가 아니고, 날짜·전화번호·금액처럼 `-`·`.`·`:`·`/`·`,`로 다른 숫자와 이어지지 않은 것.
+pub fn extract_code(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    // 소문자로 바꿔 글자 수가 달라지면(드문 문자) 위치가 어긋난다: 그때는 원문을 그대로 견준다.
+    let hay = if lower.len() == chars.len() {
+        &lower
+    } else {
+        &chars
+    };
+    // 숫자 덩어리(시작, 끝).
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            runs.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+    let joined = |at: Option<usize>, step: isize| -> bool {
+        // `at`의 글자가 이음표이고 그 너머가 숫자인가.
+        let Some(at) = at else { return false };
+        let Some(&c) = chars.get(at) else {
+            return false;
+        };
+        let beyond = at as isize + step;
+        "-.:/,".contains(c)
+            && beyond >= 0
+            && chars.get(beyond as usize).is_some_and(char::is_ascii_digit)
+    };
+    let alone = |(s, e): (usize, usize)| -> bool {
+        let before = s.checked_sub(1);
+        let after = (e < chars.len()).then_some(e);
+        !before
+            .and_then(|b| chars.get(b))
+            .is_some_and(char::is_ascii_alphanumeric)
+            && !after
+                .and_then(|a| chars.get(a))
+                .is_some_and(char::is_ascii_alphanumeric)
+            && !joined(before, -1)
+            && !joined(after, 1)
+    };
+    let tokens: Vec<(usize, usize)> = runs.into_iter().filter(|r| alone(*r)).collect();
+    const WORDS: [&str; 7] = [
+        "인증",
+        "확인",
+        "코드",
+        "code",
+        "verification",
+        "otp",
+        "passcode",
+    ];
+    let mut marks: Vec<usize> = Vec::new();
+    for w in WORDS {
+        let w: Vec<char> = w.chars().collect();
+        if w.len() > hay.len() {
+            continue;
+        }
+        for at in 0..=hay.len() - w.len() {
+            if hay[at..at + w.len()] == w[..] {
+                marks.push(at);
+            }
+        }
+    }
+    let text_of = |(s, e): (usize, usize)| chars[s..e].iter().collect::<String>();
+    let one_value = |vals: Vec<String>| -> Option<String> {
+        let mut v = vals;
+        v.sort();
+        v.dedup();
+        (v.len() == 1).then(|| v.remove(0))
+    };
+    let near: Vec<String> = tokens
+        .iter()
+        .filter(|(s, e)| (4..=8).contains(&(e - s)))
+        .filter(|(s, e)| {
+            marks
+                .iter()
+                .any(|m| (*m <= *s && s - m <= CODE_NEAR) || (*m >= *e && m - e <= CODE_NEAR))
+        })
+        .map(|t| text_of(*t))
+        .collect();
+    if !near.is_empty() {
+        let six: Vec<String> = near.iter().filter(|v| v.len() == 6).cloned().collect();
+        return one_value(near).or_else(|| one_value(six));
+    }
+    let six: Vec<String> = tokens
+        .iter()
+        .filter(|(s, e)| e - s == 6)
+        .map(|t| text_of(*t))
+        .collect();
+    (six.len() == 1).then(|| six[0].clone())
+}
+
+impl<T: TokenProvider> GoogleAssist<T> {
+    /// 로그인 인증 코드(데몬 전용): `sender`에게서 `since` 뒤에 온 가장 새 메일의 본문에서 [`extract_code`]로 뽑은
+    /// 코드. 메일이 없거나 코드를 뽑지 못하면 `None`.
+    ///
+    /// - 때는 Gmail이 받은 때(`internalDate`)로 본다(`Date` 머리는 보낸 쪽이 적는다).
+    /// - Gmail 검색의 `from:`은 보이는 이름에도 맞으므로 `From`의 주소 부분을 다시 견준다.
+    /// - **답은 모델에게 가지 않는다.** [`looks_sensitive`]를 거치지 않으므로 모델의 도구가 이 함수를 부르면 안 된다.
+    ///   돌려주는 것은 코드 글 하나뿐이다(메일 글·제목·발신자는 돌려주지 않는다).
+    pub async fn login_code_from(
+        &self,
+        sender: &str,
+        since: DateTime<Utc>,
+    ) -> Result<Option<String>, SourceError> {
+        let sender = sender.trim();
+        if !valid_sender(sender) {
+            return Ok(None);
+        }
+        let url = format!("{}/users/me/messages", self.gmail_base);
+        let q = [
+            (
+                "q",
+                format!(
+                    "from:{} after:{}",
+                    sender.trim_start_matches('@'),
+                    since.timestamp()
+                ),
+            ),
+            ("maxResults", "10".to_owned()),
+        ];
+        let body = match get_json(&self.http, self.tokens.as_ref(), &url, &q).await? {
+            Ok(body) => body,
+            Err(f) => return Err(failure_to_error("Gmail 검색", f)),
+        };
+        let ids: Vec<String> = body
+            .get("messages")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()))
+            .collect();
+        let since_ms = since.timestamp_millis();
+        let mut newest: Option<(i64, Value)> = None;
+        for id in ids {
+            let url = format!("{}/users/me/messages/{id}", self.gmail_base);
+            let m = match get_json(
+                &self.http,
+                self.tokens.as_ref(),
+                &url,
+                &[("format", "FULL".to_owned())],
+            )
+            .await?
+            {
+                Ok(m) => m,
+                Err(Failure::Status(404 | 400)) => continue,
+                Err(f) => return Err(failure_to_error("Gmail 메시지", f)),
+            };
+            let Some(at) = m
+                .get("internalDate")
+                .and_then(Value::as_str)
+                .and_then(|v| v.parse::<i64>().ok())
+            else {
+                continue;
+            };
+            let payload = m.get("payload").cloned().unwrap_or(Value::Null);
+            if at < since_ms || !sender_matches(&header(payload.get("headers"), "From"), sender) {
+                continue;
+            }
+            if newest.as_ref().is_none_or(|(t, _)| at > *t) {
+                newest = Some((at, payload));
+            }
+        }
+        Ok(newest.and_then(|(_, payload)| extract(&payload).0.as_deref().and_then(extract_code)))
+    }
+}
+
+#[cfg(test)]
+mod code_tests;

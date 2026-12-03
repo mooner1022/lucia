@@ -7,22 +7,28 @@
 mod actions;
 mod addons;
 mod admin;
+mod agenda;
 mod agent;
 mod android;
 mod android_tools;
 mod app;
 mod apppush;
 mod approvals;
+mod asks;
 mod attention;
 mod autonomy;
+mod autonomy_card;
 mod backup;
 mod board;
+mod bounds;
+mod bounds_request;
 mod browser;
 mod calendar;
 mod character;
 mod check;
 mod config;
 mod consistency;
+mod consolidate;
 mod context;
 mod credentials;
 mod daemon;
@@ -31,6 +37,8 @@ mod dev;
 mod discord_ctl;
 mod discord_tools;
 mod downloads;
+mod dream;
+mod dream_weekly;
 mod embed;
 mod engine;
 mod events;
@@ -42,14 +50,18 @@ mod goals;
 mod google_auth;
 mod imagegen;
 mod leak;
+mod lessons;
 mod mask;
 mod mcp;
 mod messenger;
 mod models;
+mod morning;
 mod notes;
 mod office;
+mod outward;
 mod packages;
 mod poc;
+mod ponder;
 mod profile;
 mod public;
 mod push;
@@ -60,22 +72,27 @@ mod routines;
 mod runctx;
 mod runner;
 mod scheduler;
+mod scorecard;
 mod script;
 mod security;
 mod segments;
 mod session;
 mod signals;
 mod situation;
+mod skill_care;
 mod skills;
 mod sources;
 mod stickers;
 mod store_cli;
+mod suggestions;
 mod tasks;
 mod thinking;
 mod thought_card;
 mod tools;
 mod toolsearch;
 mod totp;
+mod tuning;
+mod undo;
 mod watch;
 mod worker;
 mod workspace;
@@ -191,7 +208,7 @@ enum Command {
     },
     /// 개발용: 아침 브리핑 한 번(바뀐 게 없으면 모델 없이 끝난다).
     Briefing(ConfigArg),
-    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, compact, periodic_check, retro, signals:sample, think, think:sample, pickup, pickup:sample, idle_prep, goal:<목표 ID>). 결과를 출력한다.
+    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, dream, compact, periodic_check, retro, signals:sample, think, think:sample, pickup, pickup:sample, idle_prep, ponder, goal:<목표 ID>). 결과를 출력한다.
     Routine {
         #[command(flatten)]
         config: ConfigArg,
@@ -475,6 +492,58 @@ async fn async_main() -> anyhow::Result<()> {
                     let out = runtime.engine.daily_wrapup().await?;
                     println!("하루 정리: {out:?}");
                 }
+                // 꿈 한 밤(결정 0079): 관리 화면의 "지금 꾸기"와 같다(꺼져 있어도, 이미 꾼 밤이어도, 미루지 않고 모든 단계.
+                // 밤 예산은 본다). 단계별 결과와 비용·걸린 시간·실행 목록을 찍는다.
+                worker::actions::DREAM => {
+                    let out = runtime.engine.dream(true).await;
+                    println!(
+                        "꿈({}): {} — {}",
+                        out.night,
+                        if out.ok { "성공" } else { "문제 있음" },
+                        out.text
+                    );
+                    let store = runtime.store.lock().expect("store lock");
+                    if let Some(d) = store.dream(&out.night)? {
+                        for name in dream::STAGES {
+                            if let Some(s) = d.stages.get(name) {
+                                println!(
+                                    "  {}: [{}] {}",
+                                    dream::stage_label(name),
+                                    dream::StageState::of(s).label(),
+                                    s["text"].as_str().unwrap_or("")
+                                );
+                            }
+                        }
+                        println!(
+                            "비용 ${:.4} · 걸린 시간 {}ms · 실행 {}",
+                            d.cost_usd,
+                            d.duration_ms,
+                            if d.runs.is_empty() {
+                                "없음".to_owned()
+                            } else {
+                                d.runs.join(", ")
+                            }
+                        );
+                        // 통합의 연산(결정 0079 B2-나): 낸 순서대로 상태와 까닭.
+                        let ops = store.dream_ops_of_night(&out.night)?;
+                        if !ops.is_empty() {
+                            println!("통합 연산 {}개:", ops.len());
+                        }
+                        for op in ops {
+                            println!(
+                                "  #{} [{}] {}{}",
+                                op.id,
+                                consolidate::status_label(&op.status, &op.kind),
+                                op.summary,
+                                if op.reason.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" — {}", op.reason)
+                                }
+                            );
+                        }
+                    }
+                }
                 // 상주 세션을 지금 정리한다(관리 화면의 "지금 정리", 앱의 session.compact와 같은 일).
                 worker::actions::COMPACT => {
                     let out = runtime
@@ -697,6 +766,58 @@ async fn async_main() -> anyhow::Result<()> {
                     match thinking::prepared(&store, chrono::Utc::now()) {
                         Some(p) => println!("준비해 둔 것:\n{}", p.text),
                         None => println!("준비해 둔 것 없음"),
+                    }
+                }
+                // 숙고 한 턴(결정 0078 A2-라)을 지금: 직접 깨움 하나(LUCIA_PONDER_WAKE의 글)를 넣고 모드·모으기를
+                // 건너뛴다. 자율 멈춤·예산·비용 상한은 지킨다. 그 턴의 기록과 말을 찍고, 기다리는 말이 있으면 예절대로
+                // 한 번 전달을 시도한다(모델 없이. 생각 틱의 옛 줄은 건드리지 않는다).
+                "ponder" => {
+                    let text = std::env::var("LUCIA_PONDER_WAKE").unwrap_or_default();
+                    match runtime.engine.ponder_now(&text).await? {
+                        Ok(run) => {
+                            let t = &run.turn;
+                            println!(
+                                "숙고 턴 {}: {} · 비용 ${:.4} · {}초 · 세션 {}",
+                                t.id,
+                                crate::engine::ponder::outcome_label(&t.outcome),
+                                t.cost_usd,
+                                run.secs,
+                                if run.new_session {
+                                    "새것"
+                                } else {
+                                    "이어 씀"
+                                }
+                            );
+                            println!("깨운 것: {}", t.wakes);
+                            println!("요약: {}", t.summary);
+                            match t.next_at {
+                                Some(at) => println!("다음 때: {at} — {}", t.next_why),
+                                None => println!("다음 때: 없음"),
+                            }
+                            if !t.note.is_empty() {
+                                println!("메모: {}", t.note);
+                            }
+                            let said: Vec<_> = {
+                                let store = runtime.store.lock().expect("store lock");
+                                store
+                                    .ponder_speeches_since(t.at - chrono::Duration::minutes(1))
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .filter(|s| s.turn == Some(t.id))
+                                    .collect()
+                            };
+                            for s in &said {
+                                println!(
+                                    "말({}): {} — 까닭: {}",
+                                    s.level.as_deref().unwrap_or("normal"),
+                                    s.speech.as_deref().unwrap_or(""),
+                                    s.decision_reason
+                                );
+                            }
+                            let (out, _) = runtime.engine.speech_pass().await?;
+                            println!("말 전달: {out:?}");
+                        }
+                        Err(why) => println!("돌지 않음: {why}"),
                     }
                 }
                 worker::actions::PERIODIC_CHECK => {

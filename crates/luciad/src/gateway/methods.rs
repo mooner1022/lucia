@@ -304,11 +304,12 @@ impl AppMethod for Commands {
                 .map(|(_, value)| *value)
                 .collect();
             // 지금 값(`current`)은 `options` 가운데 하나다. 앱이 고르는 화면에 지금 값을 표시한다.
-            let (mode, model) = {
+            let (mode, model, paused) = {
                 let store = ctx.gateway.store.lock().expect("store lock");
                 (
                     crate::security::mode(&store).label(),
                     crate::models::stored(&store).map_or("default", |c| c.key),
+                    crate::bounds::paused(&store),
                 )
             };
             Ok(json!({"commands": [{
@@ -324,6 +325,13 @@ impl AppMethod for Commands {
                 "options": models,
                 "current": model,
                 "can_change": true,
+            }, {
+                // 자율 멈춤(결정 0078 A2): 멈춤은 늘 되고, 다시 켜는 것(재개)은 `security_mode` 범위가 있을 때만.
+                "name": lucia_channel::COMMAND_AUTONOMY,
+                "about": "자율 멈춤 보기·걸기·풀기",
+                "options": ["멈춤", "재개"],
+                "current": if paused { "멈춤" } else { "재개" },
+                "can_change": can_change,
             }]}))
         })
     }
@@ -332,8 +340,9 @@ impl AppMethod for Commands {
 /// 명령의 답을 기다리는 시간.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// `command {name, option?}`: Discord의 슬래시 명령과 같은 처리기(승인 데스크)로 간다. 지금 명령은 `권한` 하나다.
-/// 모드를 바꾸는 것(`option`이 있을 때)은 `security_mode` 범위가 있는 토큰만(결정 0040의 예외, 결정 0043).
+/// `command {name, option?}`: Discord의 슬래시 명령과 같은 처리기(승인 데스크)로 간다. 명령은 `권한`, `모델`, `자율`이다.
+/// 모드를 바꾸는 것(`option`이 있을 때)은 `security_mode` 범위가 있는 토큰만(결정 0040의 예외, 결정 0043). `자율`은
+/// 멈춤은 늘 되고 재개(틀을 다시 여는 쪽)만 그 범위가 있어야 한다(결정 0078 A2).
 struct Command;
 
 impl AppMethod for Command {
@@ -348,8 +357,20 @@ impl AppMethod for Command {
                 .as_str()
                 .map(|o| o.trim().to_owned())
                 .filter(|o| !o.is_empty());
-            if name != lucia_channel::COMMAND_SECURITY && name != lucia_channel::COMMAND_MODEL {
+            if name != lucia_channel::COMMAND_SECURITY
+                && name != lucia_channel::COMMAND_MODEL
+                && name != lucia_channel::COMMAND_AUTONOMY
+            {
                 return Err(CallError::new("unknown_command", "모르는 명령"));
+            }
+            if name == lucia_channel::COMMAND_AUTONOMY
+                && option.as_deref().and_then(crate::bounds::parse_pause) == Some(false)
+                && !ctx.client.scopes.iter().any(|s| s == scopes::SECURITY_MODE)
+            {
+                return Err(CallError::new(
+                    "forbidden",
+                    "이 토큰은 자율을 다시 켤 수 없다(관리 페이지에서 범위를 주어야 한다)",
+                ));
             }
             if name == lucia_channel::COMMAND_SECURITY
                 && option.is_some()

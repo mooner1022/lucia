@@ -31,7 +31,12 @@ use uuid::Uuid;
 
 use crate::engine::{Access, access_allows};
 
+/// 로그인 동의 확인 카드(결정 0080 C4).
+mod consent_kind;
+mod decide;
 mod kinds;
+mod login_confirm_kind;
+mod recipe_kind;
 pub use kinds::{
     AndroidActionKind, ApprovalKind, BrowserActionKind, DiscordActionKind, Executed, GitPushKind,
     HeldWriteKind, KindCtx, LoginCodeKind, MailKind, RoutineReviewKind, SiteLoginKind,
@@ -60,6 +65,19 @@ pub const KIND_ROUTINE_REVIEW: &str = "routine_review";
 pub const KIND_LOGIN_CODE: &str = "login_code";
 /// 로그인 정보 입력(결정 0063): 자체 앱의 카드에서 아이디·비밀번호를 받는다.
 pub const KIND_LOGIN_INPUT: &str = "login_input";
+/// 로그인 영역 확인(결정 0080): 로그인이 다른 등록 도메인의 호스트로 이어진다. 승인 = 그 호스트를 계정의
+/// 로그인 영역에 넣는다(비밀번호를 그곳에도 넣는다). 거절·만료 = 넣지 않는다.
+pub const KIND_LOGIN_REALM: &str = "login_realm";
+/// 로그인 레시피 확인(결정 0080 C2): Lucia가 남긴 로그인 길. 승인 = 카드에 고정한 단계(해시)를 그 계정의 레시피로
+/// 저장한다(받아 둔 아이디·비밀번호도). 거절·만료 = 버린다.
+pub const KIND_LOGIN_RECIPE: &str = "login_recipe";
+/// 로그인 동의 확인(결정 0080 C4): 다른 계정으로 로그인하는 계정의 레시피 녹화에서 그 회사 호스트의 화면(동의 화면)을
+/// 누르기 전에 묻는다. 승인 = 데몬이 그 요소를 누르고 처음에만 나오는 단계로 적는다. 거절·만료 = 적지 않는다.
+pub const KIND_LOGIN_CONSENT: &str = "login_consent";
+/// 로그인 확인(결정 0080 C4): 화면 넘겨받기가 끝났는데 로그인됐는지 데몬이 가리지 못했다. 승인([로그인됐어요]) =
+/// 계정을 로그인됨으로 적는다(넘겨받기에서 남긴 순서가 실려 있으면 레시피 확인 카드를 올린다). 거절([아니요]) =
+/// "사람 필요"로 둔다. 만료 = 그대로.
+pub const KIND_LOGIN_CONFIRM: &str = "login_confirm";
 /// 작업 완료 확인(결정 0014). 승인 = 완료, 거절 = 더 할 일이 있다(답 기다림), 만료 = 만료.
 pub const KIND_TASK_DONE: &str = "task_done";
 /// 캘린더 쓰기 카드(결정 0033): 참석자가 있는 일정의 만들기·고치기, 지우기.
@@ -139,6 +157,18 @@ pub fn calendar_card(
             value: e(&crate::calendar::line(before, tz)),
             inline: false,
         });
+        // 지울 일정의 참석자 수(결정 0078 A3-나: 지우면 남에게 닿는지 보이게).
+        if op == "delete" {
+            let n = before
+                .get("attendees")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            fields.push(CardField {
+                name: "참석자".into(),
+                value: format!("{n}명"),
+                inline: true,
+            });
+        }
     }
     Card {
         conversation,
@@ -292,6 +322,40 @@ pub trait SiteLoginExec: Send + Sync {
     ) -> Result<String, String>;
     /// 입력 카드가 취소·만료로 닫혔다: 아직 쓰지 않은 요청을 닫는다.
     fn cancel_input(&self, token: &str);
+    /// 영역 확인 카드가 승인됐다(결정 0080): 호스트를 계정의 로그인 영역에 넣고 이어서 로그인한다.
+    /// 카드에 보일 문구.
+    fn confirm_realm<'a>(
+        &'a self,
+        _account: &'a str,
+        _host: &'a str,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        Box::pin(async { Err("브라우저가 꺼져 있다".to_owned()) })
+    }
+    /// 레시피 확인 카드가 승인됐다(결정 0080 C2): 카드의 단계만 저장한다. 카드에 보일 문구.
+    fn confirm_recipe<'a>(
+        &'a self,
+        _payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        Box::pin(async { Err("브라우저가 꺼져 있다".to_owned()) })
+    }
+    /// 레시피 확인 카드가 거절·만료로 닫혔다: 받아 둔 값을 버린다.
+    fn recipe_closed(&self, _account: &str) {}
+    /// 동의 확인 카드가 승인됐다(결정 0080 C4): 녹화 중이면 그 요소를 누르고 처음에만 나오는 단계로 적는다.
+    fn confirm_consent<'a>(
+        &'a self,
+        _payload: &'a serde_json::Value,
+    ) -> crate::browser::BoxFut<'a, Result<String, String>> {
+        Box::pin(async { Err("브라우저가 꺼져 있다".to_owned()) })
+    }
+    /// 동의 확인 카드가 거절·만료로 닫혔다: 적지 않는다(녹화는 이어 간다).
+    fn consent_closed(&self, _payload: &serde_json::Value) {}
+
+    /// 로그인 확인 카드의 [로그인됐어요](결정 0080 C4): 계정을 로그인됨으로 적는다. 카드에 보일 문구.
+    fn confirm_handover_login(&self, _payload: &serde_json::Value) -> Result<String, String> {
+        Err("브라우저가 꺼져 있다".to_owned())
+    }
+    /// 로그인 확인 카드의 [아니요]: 계정을 "사람 필요"로 둔다.
+    fn handover_login_denied(&self, _account: &str) {}
 }
 /// 승인된 Discord 글 올리기·서버 관리를 실행한다(`discord_tools::DiscordExec`, 결정 0024).
 pub trait DiscordActionExec: Send + Sync {
@@ -344,10 +408,23 @@ pub fn request_mail_send(
     ttl: chrono::Duration,
     now: DateTime<Utc>,
 ) -> Result<String, String> {
+    request_mail_send_with(store, mail, run_id, now + ttl, |_| {}, now)
+}
+
+/// [`request_mail_send`]에 만료와 카드 내용 더하기를 받는다(사람 없는 실행의 카드, 결정 0078 A3-나).
+pub fn request_mail_send_with(
+    store: &Store,
+    mail: &OutgoingMail,
+    run_id: Option<&str>,
+    expires_at: DateTime<Utc>,
+    extra: impl FnOnce(&mut serde_json::Value),
+    now: DateTime<Utc>,
+) -> Result<String, String> {
     validate(mail)?;
     let id = Uuid::new_v4().simple().to_string();
     let mut payload = serde_json::to_value(mail).map_err(|e| e.to_string())?;
     payload["risks"] = serde_json::json!(crate::risk::assess_mail(store, mail));
+    extra(&mut payload);
     let summary = format!(
         "메일 → {} · {}",
         mail.to.join(", "),
@@ -361,7 +438,7 @@ pub fn request_mail_send(
                 payload,
                 summary: summary.clone(),
                 run_id: run_id.map(str::to_owned),
-                expires_at: now + ttl,
+                expires_at,
             },
             now,
         )
@@ -502,12 +579,21 @@ pub fn mail_card(
         fields.push(field("종류", "받은 메일에 대한 답장".into(), true));
     }
     fields.push(field("제목", e(&mail.subject), false));
+    // 사람 없는 실행이 청한 메일(결정 0078 A3-나): 본문은 가려 앞 600자와 전체 길이, 끝에 누가 청했는지와 외부 글 표시.
+    let body = match crate::outward::card_note(&approval.payload) {
+        Some(note) => format!(
+            "{}\n\n{}",
+            e(&crate::mask::global().mask(&crate::outward::mail_body_shown(&mail.body))),
+            e(&note)
+        ),
+        None => e(&mail.body),
+    };
     Card {
         conversation,
         headline,
         title,
         fields,
-        body: e(&mail.body),
+        body,
         footer: Some(footer),
         tone,
         buttons,
@@ -521,6 +607,100 @@ fn risk_field(approval: &Approval) -> Option<CardField> {
         value,
         inline: false,
     })
+}
+
+/// 로그인 영역 확인 카드(결정 0080). 호스트는 주소에서 얻은 것을 그대로 보인다(꾸미지 않는다. 닮은 글자의
+/// 도메인은 `xn--`으로 보인다). 비밀번호는 카드에 없다.
+pub fn realm_card(
+    approval: &Approval,
+    conversation: ConversationId,
+    tz: chrono_tz::Tz,
+    state: CardState<'_>,
+) -> Card {
+    let e = escape_markdown;
+    let p = &approval.payload;
+    let text = |k: &str| p[k].as_str().unwrap_or("").to_owned();
+    let site_name = match text("site_name") {
+        n if n.is_empty() => "사이트".to_owned(),
+        n => n,
+    };
+    let host = text("host");
+    let short_id: String = approval.id.chars().take(8).collect();
+    let when = |t: DateTime<Utc>| t.with_timezone(&tz).format("%m-%d %H:%M").to_string();
+    let (headline, tone, buttons, footer) = match state {
+        CardState::Open => (
+            format!(
+                "🧭 **{}의 로그인이 {}(으)로 이어집니다.** 그곳에 비밀번호를 넣어도 될까요?",
+                e(&site_name),
+                e(&host)
+            ),
+            CardTone::Pending,
+            vec![
+                CardButton {
+                    action: action(&approval.id, true),
+                    label: "넣어도 됨".into(),
+                    primary: true,
+                    prompt: None,
+                    form: None,
+                },
+                CardButton {
+                    action: action(&approval.id, false),
+                    label: "거절".into(),
+                    primary: false,
+                    prompt: None,
+                    form: None,
+                },
+            ],
+            format!(
+                "요청 {short_id} · {}까지 답이 없으면 넣지 않고 닫습니다",
+                when(approval.expires_at)
+            ),
+        ),
+        CardState::Closed { status, tone } => (
+            status.to_owned(),
+            tone,
+            Vec::new(),
+            match approval.decided_at {
+                Some(t) => format!("요청 {short_id} · {} 처리", when(t)),
+                None => format!("요청 {short_id}"),
+            },
+        ),
+    };
+    let field = |name: &str, value: String, inline: bool| CardField {
+        name: name.to_owned(),
+        value,
+        inline,
+    };
+    let mut fields = vec![
+        field(
+            "계정",
+            match text("origin") {
+                o if o.is_empty() => e(&site_name),
+                o => format!("{} · {}", e(&site_name), e(&o)),
+            },
+            false,
+        ),
+        field("로그인이 이어지는 곳", e(&host), true),
+    ];
+    let domain = text("host_domain");
+    if !domain.is_empty() && domain != host {
+        fields.push(field("그 도메인", e(&domain), true));
+    }
+    // 다른 계정으로 로그인하는 계정(결정 0080 C4): 그 회사 계정의 세션이 어디에 통하는지 알린다.
+    let via_warning = text("via_warning");
+    if !via_warning.is_empty() {
+        fields.push(field("주의", e(&via_warning), false));
+    }
+    Card {
+        conversation,
+        headline,
+        title: "로그인 영역 확인".to_owned(),
+        fields,
+        body: "승인하면 이 호스트가 이 계정의 로그인 영역에 들어가고, 데몬이 이 계정의 아이디와 비밀번호를 그곳의 로그인 칸에도 넣습니다. 모르는 곳이거나 주소가 조금이라도 이상하면 거절하세요. 비밀번호는 Lucia(모델)에게 가지 않습니다.".to_owned(),
+        footer: Some(footer),
+        tone,
+        buttons,
+    }
 }
 
 /// 재로그인 승인 카드(결정 0006). 값은 모두 데몬이 정한 것(사이트 이름, 저장된 아이디, 고정 이유)이고,
@@ -1904,6 +2084,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         self.register(GitPushKind { dev })
     }
 
+    /// "하고 알림" 카드의 되돌리기 손잡이(결정 0078 A2). 붙이지 않으면 캘린더·책상 메모 줄은 되돌리지 못한다.
+    pub fn with_undo(self, handles: crate::undo::Handles) -> Self {
+        self.register(crate::autonomy_card::AutonomyDoneKind { handles })
+    }
+
     /// 데몬의 기본 종류: 메일 발송, 사이트 로그인, 브라우저 동작, 보류한 쓰기, 기억 되돌리기.
     pub fn with_builtin_kinds<M: Mailer>(
         self,
@@ -1918,6 +2103,18 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .register(crate::approvals::kinds::LoginInputKind {
                 exec: site_login.clone(),
             })
+            .register(crate::approvals::kinds::LoginRealmKind {
+                exec: site_login.clone(),
+            })
+            .register(recipe_kind::LoginRecipeKind {
+                exec: site_login.clone(),
+            })
+            .register(consent_kind::LoginConsentKind {
+                exec: site_login.clone(),
+            })
+            .register(login_confirm_kind::LoginConfirmKind {
+                exec: site_login.clone(),
+            })
             .register(SiteLoginKind { exec: site_login })
             .register(BrowserActionKind {
                 exec: browser_action,
@@ -1927,6 +2124,8 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .register(crate::approvals::kinds::GoalDoneKind)
             .register(crate::attention::FeedbackKind)
             .register(crate::thought_card::ThoughtFeedbackKind)
+            .register(crate::morning::BundleKind)
+            .register(crate::autonomy_card::AutonomyDoneKind::default())
             .register(crate::attention::NudgeKind)
             .register(SkillReviewKind)
             .register(WatchReviewKind)
@@ -1934,6 +2133,8 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .register(RoutineReviewKind)
             .register(crate::delegation::SiteGrantKind)
             .register(crate::delegation::SiteEgressKind)
+            .register(crate::asks::BoundsAskKind::default())
+            .register(crate::bounds_request::BoundsRequestKind)
     }
 
     fn kind_of(&self, approval: &Approval) -> Arc<dyn ApprovalKind> {
@@ -1950,8 +2151,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         conversation: ConversationId,
         state: CardState<'_>,
     ) -> Card {
-        self.kind_of(approval)
-            .card(approval, conversation, self.tz, state)
+        let card = self
+            .kind_of(approval)
+            .card(approval, conversation, self.tz, state);
+        // 사람 없는 실행이 청한 밖으로 나가는 카드(결정 0078 A3-나): 외부 글 표시를 붙이고 [앞으로]는 없다.
+        crate::outward::finish_card(approval, card)
     }
 
     fn store(&self) -> std::sync::MutexGuard<'_, Store> {
@@ -1988,6 +2192,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             return;
         };
         if approval.status != ApprovalStatus::Pending {
+            return;
+        }
+        // 카드 예산을 넘어 미룬 묻기(결정 0078 A3)는 예산이 열릴 때까지 올리지 않는다.
+        if crate::asks::held_back(&self.store(), id) {
+            tracing::debug!(id, "카드 예산을 넘어 미룬 묻기라 아직 올리지 않는다");
             return;
         }
         // 권한 모드 해제(결정 0040): 만들 때 "카드 없이"로 정한 요청은 바로 하고, 한 일을 닫힌 카드로 남긴다.
@@ -2066,12 +2275,46 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         let _ = self
             .store()
             .finish_approval(&approval.id, done.ok, &record, now);
+        // 애드온의 자율 실행(결정 0075)인가, 권한 모드 해제(결정 0040)인가.
+        let addon_auto = approval.payload["autonomous"] == true;
         self.record(
             &approval,
             done.activity,
-            &format!("{record}(권한 모드 해제: 카드 없이 함)"),
+            &format!(
+                "{record}({})",
+                if addon_auto {
+                    "애드온 자율: 정해 둔 한도 안에서 카드 없이 함"
+                } else {
+                    "권한 모드 해제: 카드 없이 함"
+                }
+            ),
             now,
         );
+        // 기다리던 호출이 결과를 받아 가지 못했으면 같은 사슬로 이어 맡긴다(결정 0030, 누른 승인과 같다).
+        if !approval.payload["resume"].is_null() && kind.resume_wanted(&approval) {
+            let done_text = format!("{} → {}", approval.summary, record);
+            let _ = crate::delegation::resume_after(
+                &self.store(),
+                &approval.payload,
+                &done_text,
+                self.tz,
+                now,
+            );
+        }
+        // 방해 금지 시간에 한 자율 동작은 기록 카드를 바로 보내지 않고 모아 뒀다가 끝나면 한 번에 알린다(밤의 미국장 등).
+        if addon_auto
+            && crate::autonomy::quiet_hours(&self.store()).is_some_and(|q| q.contains(now, self.tz))
+        {
+            // 상태 글은 종류가 이미 이스케이프했다. 요약(데몬이 쓴 글)만 이스케이프한다.
+            let line = format!(
+                "{} {} — {}",
+                now.with_timezone(&self.tz).format("%H:%M"),
+                escape_markdown(&approval.summary),
+                crate::addons::clip(&status, 300)
+            );
+            self.hold_quiet_note(&line, now);
+            return;
+        }
         let target = approval
             .payload
             .get("conversation")
@@ -2079,7 +2322,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .map(|c| ConversationId(c.to_owned()))
             .or_else(|| self.conversation());
         if let Some(conversation) = target {
-            let status = format!("🔓 권한 모드가 해제라 묻지 않고 했습니다. {status}");
+            let status = if addon_auto {
+                format!("🧩 정해 두신 한도 안의 자율 동작이라 묻지 않고 했습니다. {status}")
+            } else {
+                format!("🔓 권한 모드가 해제라 묻지 않고 했습니다. {status}")
+            };
             let card = self.card_for(
                 &approval,
                 conversation,
@@ -2196,6 +2443,8 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         if !approve {
             tracing::info!(id, "승인 요청 거절");
             self.record(&approval, "approval_denied", "거절함", now);
+            // 사람 없는 실행이 청한 확인 카드면 거절 기억에 적는다(결정 0078 A3).
+            crate::asks::note_refusal(&self.store(), &approval, now);
             kind.closed(&approval, "사용자가 거절했다", &self.ctx);
             self.close(
                 &approval,
@@ -2254,6 +2503,9 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         }
         if cmd.name == lucia_channel::COMMAND_MODEL {
             return self.model_command(cmd).await;
+        }
+        if cmd.name == lucia_channel::COMMAND_AUTONOMY {
+            return self.autonomy_command(cmd).await;
         }
         if cmd.name != lucia_channel::COMMAND_SECURITY {
             let _ = cmd.reply.send(CommandReply::private("모르는 명령입니다."));
@@ -2389,9 +2641,124 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
         let _ = cmd.reply.send(reply);
     }
 
+    /// `/자율`(결정 0078 A2): 자율 멈춤을 보이거나 걸고 푼다. 소유자 확인은 부른 쪽([`Self::handle_command`])이 했다.
+    /// 바꾸면 활동 기록과 알림 대화에 남는다.
+    async fn autonomy_command(&self, cmd: lucia_channel::SlashCommand) {
+        use lucia_channel::CommandReply;
+        let private = !cmd.in_dm;
+        let now = Utc::now();
+        let on = match cmd.option.as_deref() {
+            None => {
+                let text = crate::bounds::describe_pause(&self.store(), self.tz, now);
+                let _ = cmd.reply.send(CommandReply { text, private });
+                return;
+            }
+            Some(option) => match crate::bounds::parse_pause(option) {
+                Some(on) => on,
+                None => {
+                    let _ = cmd
+                        .reply
+                        .send(CommandReply::private("자율은 멈춤, 재개 중 하나입니다."));
+                    return;
+                }
+            },
+        };
+        // 답을 받을 쪽이 이미 떠났으면(어댑터가 시간 초과로 답함) 바꾸지 않는다: 사용자는 실패로 알고 있다.
+        if cmd.reply.is_closed() {
+            tracing::warn!("늦게 꺼낸 /자율 명령이라 적용하지 않았다");
+            return;
+        }
+        let by = if cmd.platform == crate::gateway::PLATFORM {
+            "앱 /자율"
+        } else {
+            "Discord /자율"
+        };
+        let changed = crate::bounds::set_paused(&self.store(), on, by, now);
+        let reply = match changed {
+            Ok(changed) => {
+                let head = match (changed, on) {
+                    (true, true) => "자율을 멈췄습니다.",
+                    (true, false) => "자율을 다시 켰습니다.",
+                    (false, true) => "이미 멈춰 있습니다.",
+                    (false, false) => "이미 켜져 있습니다.",
+                };
+                let text = format!(
+                    "{head}\n{}",
+                    crate::bounds::describe_pause(&self.store(), self.tz, now)
+                );
+                if changed {
+                    self.note_command_change(&cmd, &text).await;
+                }
+                CommandReply { text, private }
+            }
+            Err(e) => CommandReply::private(&format!("바꾸지 못했습니다: {e}")),
+        };
+        let _ = cmd.reply.send(reply);
+    }
+
     /// 만료된 요청을 닫는다.
+    /// 방해 금지 시간에 한 자율 동작의 기록을 모아 둔다(끝나면 [`Self::flush_quiet_notes`]가 한 번에 보낸다).
+    fn hold_quiet_note(&self, line: &str, now: DateTime<Utc>) {
+        let store = self.store();
+        let mut list: Vec<String> = store
+            .setting(QUIET_NOTES_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        list.push(line.to_owned());
+        // 너무 많으면 앞의 것을 버린다(기록은 활동 기록과 승인 기록에 남아 있다).
+        let keep = list.len().saturating_sub(50);
+        list.drain(..keep);
+        let _ = store.set_setting(
+            QUIET_NOTES_KEY,
+            &serde_json::to_string(&list).unwrap_or_default(),
+            now,
+        );
+    }
+
+    /// 방해 금지 시간이 끝났으면 모아 둔 자율 동작 기록을 한 메시지로 보낸다.
+    async fn flush_quiet_notes(&self, now: DateTime<Utc>) {
+        let list: Vec<String> = {
+            let store = self.store();
+            if crate::autonomy::quiet_hours(&store).is_some_and(|q| q.contains(now, self.tz)) {
+                return;
+            }
+            let list: Vec<String> = store
+                .setting(QUIET_NOTES_KEY)
+                .ok()
+                .flatten()
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            if list.is_empty() {
+                return;
+            }
+            list
+        };
+        let Some(conversation) = self.conversation() else {
+            return;
+        };
+        let body = format!(
+            "🌙 방해 금지 시간 동안 정해 두신 한도 안에서 자율로 한 일({}건):\n{}",
+            list.len(),
+            list.iter()
+                .map(|l| format!("- {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        if self
+            .channel
+            .send(Outbound::Text { conversation, body })
+            .await
+            .is_ok()
+        {
+            let _ = self.store().set_setting(QUIET_NOTES_KEY, "[]", now);
+        }
+    }
+
     pub async fn sweep(&self) {
         let now = Utc::now();
+        self.flush_quiet_notes(now).await;
         let expired = self.store().expire_approvals(now).unwrap_or_default();
         for a in expired {
             let kind = self.kind_of(&a);
@@ -2418,6 +2785,11 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
             .map(|a| a.id)
             .collect();
         for id in deferred {
+            self.post_card(&id).await;
+        }
+        // 카드 예산을 넘어 미룬 묻기: 다음 날 예산이 열리면 오래된 것부터 올린다(결정 0078 A3).
+        let released = crate::asks::release_deferred(&self.store(), self.tz, now);
+        for id in released {
             self.post_card(&id).await;
         }
     }
@@ -2450,6 +2822,9 @@ impl<C: ChannelAdapter> ApprovalDesk<C> {
 }
 
 /// 데스크 작업: 카드 올리기, 버튼 누름, 만료 정리를 한 줄로 처리한다.
+/// 방해 금지 시간에 한 애드온 자율 동작의 기록(결정 0075).
+const QUIET_NOTES_KEY: &str = "addons.quiet_notes";
+
 pub async fn run_desk<C: ChannelAdapter>(
     desk: Arc<ApprovalDesk<C>>,
     mut posts: mpsc::UnboundedReceiver<String>,
@@ -2468,7 +2843,12 @@ pub async fn run_desk<C: ChannelAdapter>(
         };
         tokio::select! {
             _ = cancel.cancelled() => return,
-            Some(id) = posts.recv() => desk.post_card(&id).await,
+            // 카드 올리기와 카드 없는 실행(해제 모드, 애드온 자율)은 줄 밖에서: 오래 걸리는 실행(주문 등)이 다른 카드와
+            // 누름을 막지 않게. 요청마다 한 번만 오고 결정은 저장소가 한 번만 바꾼다.
+            Some(id) = posts.recv() => {
+                let desk = desk.clone();
+                tokio::spawn(async move { desk.post_card(&id).await });
+            }
             Some(press) = presses.recv() => desk.handle_press(press).await,
             // 명령은 줄 밖에서 바로 처리한다(승인된 동작을 실행하는 동안 기다리다 시간 초과로 답한 뒤 적용되지 않게).
             Some(cmd) = command => {

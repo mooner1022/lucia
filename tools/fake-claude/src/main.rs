@@ -9,6 +9,8 @@
 //! - 받은 환경 변수 이름은 `FAKE_CLAUDE_ENV_OUT`이 있으면 그 파일에 정렬해 쓴다(환경 비우기 검증용).
 //!   값은 쓰지 않는다.
 //! - `FAKE_CLAUDE_EXIT`로 종료 코드를 정할 수 있다(기본 0).
+//! - `FAKE_CLAUDE_HOLD_SECS`가 있으면 픽스처를 다 쓴 뒤 그만큼 stdout을 연 채 머문다(뒤로 넘긴 쉘 명령을
+//!   기다리느라 결과 뒤에도 닫히지 않는 `claude -p` 흉내, 결정 0076).
 
 use std::io::{Read, Write};
 
@@ -55,6 +57,13 @@ fn main() {
         if writeln!(out, "{line}").is_err() {
             std::process::exit(1);
         }
+    }
+    let _ = out.flush();
+    if let Some(secs) = std::env::var("FAKE_CLAUDE_HOLD_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
     }
 
     let code = std::env::var("FAKE_CLAUDE_EXIT")

@@ -46,7 +46,7 @@ class PrepareTest(PlaceBase):
         self.assertEqual(p.title, "삼성전자(005930) 매수 10주 지정가 70,000원")
         self.assertEqual(p.payload, {
             "method": "POST", "path": "/api/v1/orders", "account": "1", "est_krw": "700000", "book": "lucia",
-            "book_krw": "700000", "body": {"symbol": "005930", "side": "BUY", "orderType": "LIMIT", "quantity": "10", "price": "70000"}})
+            "book_krw": "700105", "body": {"symbol": "005930", "side": "BUY", "orderType": "LIMIT", "quantity": "10", "price": "70000"}})
         text = "\n".join(p.lines)
         self.assertIn("삼성전자(005930) · KOSPI", text)
         self.assertIn("매수 지정가 10주 × 70,000원", text)

@@ -7,11 +7,15 @@
 
 mod addons;
 mod admin;
+mod agenda;
 mod approvals;
+mod asks;
 mod attention;
+mod autonomy;
 mod calendar;
 mod character;
 mod clients;
+mod dreams;
 mod episodes;
 mod expressions;
 mod files;
@@ -20,21 +24,30 @@ mod goals;
 mod images;
 mod inbox;
 mod ledger;
+mod lessons;
+mod login_recipes;
 pub mod maintenance;
 mod memory;
 mod notes;
 mod notices;
+mod ponder;
 mod repl;
 mod routines;
 mod schedules;
 mod sessions;
 mod signals;
+mod site_accounts;
 mod site_grants;
+mod site_sessions;
 mod situation;
+mod skill_care;
 mod skills;
 mod sources;
+mod suggestions;
 mod tasks;
 mod watches;
+// 한 번에 묻기(결정 0078 A3 2절).
+mod task_grants;
 
 use std::path::Path;
 
@@ -43,11 +56,18 @@ use rusqlite::Connection;
 
 pub use addons::{AddonRow, AddonToolGrade, AddonVersion};
 pub use admin::{Alert, keys};
+pub use agenda::{
+    AGENDA_STATUSES, AgendaItem, AgendaPatch, MAX_OPEN_AGENDA, NewAgendaItem, agenda_open_status,
+};
 pub use approvals::{Activity, Approval, ApprovalStatus, Decided, NewApproval};
+pub use asks::{ASK_SUMMARY_MAX, AskCard, AskRefusal, NewAskCard, NewAskRefusal};
 pub use character::CharacterRevision;
 pub use clients::{
     Client, OWNER_SENDER_MAX, OutboxFrame, RESERVED_PLATFORMS, check_bridge_platform,
     check_owner_sender,
+};
+pub use dreams::{
+    Dream, DreamOp, DreamSave, MemoryUsage, NewDreamOp, PruneBefore, ReviewBefore, ReviewItem,
 };
 pub use episodes::{Episode, EpisodeFile, EpisodeKind, EpisodeShape, NewEpisode, Origin};
 pub use expressions::{
@@ -58,9 +78,14 @@ pub use followups::{Followup, FollowupStatus, NewFollowup};
 pub use images::GeneratedImage;
 pub use inbox::InboxItem;
 pub use ledger::{RunRecord, RunTool, SpendSummary};
+pub use lessons::{
+    Lesson, LessonChange, LessonEvidence, LessonRevision, LessonScope, NewLesson, REPLY_MINUTES,
+    SignalRow, lesson_author, lesson_status,
+};
+pub use login_recipes::{LoginRecipe, RECIPE_FAIL_LIMIT, RecipeSource, RecipeState};
 pub use memory::{
     MemoryAction, MemoryAuthor, MemoryEntry, MemoryError, MemoryRevision, MemorySection,
-    MemoryWrite, WriteOutcome,
+    MemoryStep, MemoryWrite, MemoryWriter, WriteOutcome,
 };
 /// 기억 항목 크기 상한(결정 0007).
 pub mod memory_limits {
@@ -70,28 +95,44 @@ pub mod memory_limits {
 }
 pub use notes::{MAX_NOTES, Note, NotePut};
 pub use notices::Notice;
+pub use ponder::{
+    KEEP_PONDER_DAYS, NewPonderWake, PONDER_WAKE_MAX_TRIES, PonderReleased, PonderTurn,
+    PonderTurnEnd, PonderWake,
+};
 pub use repl::{ReplFinish, ReplProgram};
 pub use routines::{MAX_ROUTINES, NewRoutine, Routine, RoutineRun, RoutineStatus, Trigger};
 pub use schedules::{Schedule, ScheduleKind, ScheduleOutcome};
 pub use sessions::{SessionRole, SessionRow};
+pub use site_accounts::{AccountFactors, FACTOR_NAMES, MAIL_SENDER_MAX};
+pub use site_accounts::{
+    LABEL_MAX as ACCOUNT_LABEL_MAX, MAX_REALM_HOSTS, NewSiteAccount, SessionState, SiteAccount,
+    registrable_domain, same_site,
+};
 pub use site_grants::{
     IDLE_DAYS as SITE_GRANT_IDLE_DAYS, MAX_SITE_GRANTS, NewSiteGrant, SiteGrant,
     covers as host_covers, valid_host,
 };
+pub use site_sessions::{KEEP_DAYS_MAX as SESSION_KEEP_DAYS_MAX, SessionCheck, SiteSession};
 pub use skills::{Skill, SkillError, SkillOrigin, SkillRevision, SkillStatus, SkillWrite};
+pub use suggestions::{DreamSuggestion, NewSuggestion, suggestion_status};
 pub mod skill_limits {
     pub use crate::skills::{
         BODY_MAX_BYTES, DESCRIPTION_MAX, MAX_SKILLS, SCRIPT_MAX_BYTES, TITLE_MAX,
     };
 }
 pub use attention::{MAX_OPEN_NUDGES, NoticeRule, Nudge};
+pub use autonomy::{AutonomyAction, AutonomyCount, NewAutonomyAction};
 pub use calendar::CalendarEdit;
 pub use goals::{Goal, GoalChild, GoalLog, GoalStatus, MAX_OPEN_GOALS, NewGoal};
+// 맡은 구역(결정 0078 A4).
+pub use autonomy::{AskCounts, GoalAutonomyCount};
+pub use goals::GoalKind;
 pub use signals::{NewSignal, Signal, verdict as signal_verdict};
 pub use situation::{
     NewSituationItem, NewThought, SituationChange, SituationEdit, SituationItem, Thought,
 };
 pub use sources::{NewSourceChange, SourceChange, SourceState};
+pub use task_grants::{TASK_GRANT_ITEM, TASK_GRANT_SITE, TaskGrant};
 pub use tasks::{NewTask, Task, TaskEvent};
 pub use watches::{
     MAX_WATCHES, NewWatch, Watch, WatchEdit, WatchStatus, fetcher as watch_fetcher,
@@ -135,6 +176,24 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0033_thought_delivery.sql"),
     include_str!("../migrations/0034_bridges.sql"),
     include_str!("../migrations/0035_addons.sql"),
+    include_str!("../migrations/0036_addon_autonomy.sql"),
+    include_str!("../migrations/0037_autonomy_ledger.sql"),
+    include_str!("../migrations/0038_dreams.sql"),
+    include_str!("../migrations/0039_site_accounts.sql"),
+    include_str!("../migrations/0040_agenda.sql"),
+    include_str!("../migrations/0041_task_autonomy.sql"),
+    include_str!("../migrations/0042_ponder.sql"),
+    include_str!("../migrations/0043_dream_stages.sql"),
+    include_str!("../migrations/0044_login_recipes.sql"),
+    include_str!("../migrations/0045_asks.sql"),
+    include_str!("../migrations/0046_lessons.sql"),
+    include_str!("../migrations/0047_site_factors.sql"),
+    include_str!("../migrations/0048_site_sessions.sql"),
+    include_str!("../migrations/0049_dream_suggestions.sql"),
+    include_str!("../migrations/0050_zones.sql"),
+    include_str!("../migrations/0051_thought_lift.sql"),
+    include_str!("../migrations/0052_site_via.sql"),
+    include_str!("../migrations/0053_task_grants.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -153,6 +212,9 @@ pub enum StoreError {
     /// 저장소 파일을 열거나 복사하다 실패했다(사람이 읽을 까닭, `maintenance`).
     #[error("{0}")]
     File(String),
+    /// 한도에 닿아 더 넣지 않았다(사람이 읽을 까닭, 예: 열린 의제 [`MAX_OPEN_AGENDA`]개).
+    #[error("{0}")]
+    Full(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;

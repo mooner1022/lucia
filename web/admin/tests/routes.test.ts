@@ -11,7 +11,7 @@ const EXPANDED: Record<string, string[]> = {
   '/watches/{wid}/{verb}': ['pause', 'resume', 'remove'],
   '/routines/{rid}/{verb}': ['run', 'pause', 'resume', 'remove'],
   '/skills/{slug}/{verb}': ['approve', 'pin', 'unpin', 'archive', 'restore'],
-  '/addons/{aid}/{verb}': ['confirm', 'reject', 'enable', 'disable', 'restart', 'rollback', 'remove', 'settings', 'secret', 'tool'],
+  '/addons/{aid}/{verb}': ['confirm', 'reject', 'enable', 'disable', 'restart', 'rollback', 'remove', 'settings', 'secret', 'tool', 'limit'],
 };
 
 /** 폼이 아닌 길로 닿는 쓰기 경로. */

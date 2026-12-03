@@ -14,6 +14,11 @@ character_file = "/opt/lucia/character/character.md"
 timeout_secs = 300
 # 사람이 대화 중인 실행의 상한(초, 결정 0059). 쉘로 하는 긴 일을 끊지 않게 길게 둔다. 멈추려면 대화에서 "그만".
 # chat_timeout_secs = 3600
+# Lucia가 스스로 만든 작업(조용한 작업, 결정 0078 A2-다) 실행 한 번의 상한(초). 사람이 맡긴 작업(task_timeout_secs,
+# 기본 1800)보다 짧게 둔다. 넘으면 "시간 한도로 멈췄다"로 닫힌다. 비용 한도는 작업 하나에 0.5달러다.
+# self_task_timeout_secs = 900
+# Lucia가 스스로 깨어 생각하는 숙고 턴(결정 0078 A2-라) 실행 한 번의 상한(초). 긴 일은 조용한 작업으로 넘기므로 짧다.
+# ponder_timeout_secs = 120
 # 사람이 대화 중인 실행에 Claude Code 내장 도구(Bash, Read, Write, Edit, Glob, Grep)를 연다(결정 0059).
 # 쉘의 인터넷은 [scripts] net의 출구 프록시를 같이 쓴다.
 # native_tools = true

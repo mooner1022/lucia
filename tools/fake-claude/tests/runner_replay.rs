@@ -63,6 +63,7 @@ async fn run_replays_fixture_and_builds_args() {
     assert!(out.init().is_some_and(|i| i.mcp_connected("lucia")));
     assert_eq!(out.tool_uses(), ["mcp__lucia__report_result"]);
     assert_eq!(out.result().map(|r| r.subtype.as_str()), Some("success"));
+    assert!(!out.held_open, "결과 뒤 곧 끝났다");
 
     // 원본 기록은 픽스처와 같아야 한다.
     let recorded = std::fs::read_to_string(&record).unwrap();
@@ -202,6 +203,88 @@ async fn sbx_prefix_comes_before_claude_args() {
     );
     let i = args.iter().position(|a| a == "--session-id").unwrap();
     assert_eq!(args[i + 1], session.to_string());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 결정 0076: 결과를 낸 뒤에도 닫히지 않는 실행(뒤로 넘긴 쉘 명령을 기다리는 `claude -p`)을 끝까지 기다리지
+/// 않는다. 결과는 그대로 받고, 기다리기를 그만둔 것을 알린다.
+#[tokio::test(flavor = "current_thread")]
+async fn a_run_that_stays_open_after_its_result_is_cut_off() {
+    let dir = scratch_dir();
+    let mut cmd = ClaudeCommand::new(
+        env!("CARGO_BIN_EXE_fake-claude"),
+        &dir,
+        SessionMode::New(Uuid::new_v4()),
+    );
+    cmd.timeout = Duration::from_secs(30);
+    cmd.after_result = Duration::from_millis(300);
+    cmd.env = vec![
+        (
+            "FAKE_CLAUDE_FIXTURE".into(),
+            fixture("host-2.1.325-pong.jsonl").display().to_string(),
+        ),
+        ("FAKE_CLAUDE_HOLD_SECS".into(), "60".into()),
+    ];
+
+    let started = std::time::Instant::now();
+    let out = cmd
+        .run("요청", None)
+        .await
+        .expect("결과가 있으면 실패로 끝내지 않는다");
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "결과 뒤 60초를 기다리지 않는다: {:?}",
+        started.elapsed()
+    );
+    assert!(out.held_open);
+    assert_eq!(out.result().map(|r| r.subtype.as_str()), Some("success"));
+    assert_ne!(out.exit_code, Some(0), "기다리지 않고 끝냈다");
+
+    // 결과 뒤 곧 끝나는 보통 실행은 그대로다.
+    cmd.env.retain(|(k, _)| k != "FAKE_CLAUDE_HOLD_SECS");
+    cmd.after_result = Duration::from_secs(5);
+    let out = cmd.run("요청", None).await.expect("run");
+    assert!(!out.held_open);
+    assert_eq!(out.exit_code, Some(0));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// 결과가 오기 전에는 마감이 없다: 결과 없이 머무는 실행은 전체 시간 한도까지 기다린다(긴 쉘 명령, 승인 대기).
+#[tokio::test(flavor = "current_thread")]
+async fn a_run_without_a_result_waits_for_the_whole_time_limit() {
+    let dir = scratch_dir();
+    let only_init = dir.join("init-only.jsonl");
+    let first = std::fs::read_to_string(fixture("host-2.1.325-pong.jsonl"))
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    std::fs::write(&only_init, format!("{first}\n")).unwrap();
+    let mut cmd = ClaudeCommand::new(
+        env!("CARGO_BIN_EXE_fake-claude"),
+        &dir,
+        SessionMode::New(Uuid::new_v4()),
+    );
+    cmd.timeout = Duration::from_secs(2);
+    cmd.after_result = Duration::from_millis(100);
+    cmd.env = vec![
+        (
+            "FAKE_CLAUDE_FIXTURE".into(),
+            only_init.display().to_string(),
+        ),
+        ("FAKE_CLAUDE_HOLD_SECS".into(), "60".into()),
+    ];
+
+    let started = std::time::Instant::now();
+    let err = cmd
+        .run("요청", None)
+        .await
+        .expect_err("결과가 없으면 시간 한도");
+    assert!(matches!(err, lucia_runner::RunError::Timeout(_)), "{err:?}");
+    assert!(started.elapsed() >= Duration::from_secs(2));
 
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -1429,6 +1429,7 @@ fn the_android_group_opens_only_for_chat_and_task_and_never_for_scripts() {
             Retro,
             Dev,
             TaskLimited,
+            Ponder,
         ] {
             assert!(!closed.grants().allows(name), "{name} {closed:?}");
         }
@@ -1660,4 +1661,33 @@ async fn each_runner_has_its_own_screen_memory_per_device() {
             .note
             .starts_with("했다")
     );
+}
+
+/// 맡긴 작업(사람 없는 Task 실행)의 기기 동작은 결정 0073대로다: 그냥 누르기는 카드 없이 하고, 바깥에 남는 누르기만
+/// 승인 카드를 올린다. 이 카드는 사람 없는 실행의 문지기(결정 0078 A3)를 거치지 않는다(꼬리표 없음).
+#[tokio::test]
+async fn a_task_run_taps_plainly_and_asks_only_for_gated_taps() {
+    let mut r = rig();
+    let task = Some("task-9-abc");
+    as_caller(false, r.tools.look(None, false, task)).await;
+    let out = as_caller(false, r.tools.tap(tap("n1"), task)).await;
+    assert!(out.note.starts_with("했다"), "{}", out.note);
+    assert_eq!(r.fake.sent("tap").len(), 1);
+    assert!(r.posts.try_recv().is_err(), "그냥 누르기는 카드가 없다");
+    let tools = r.tools.clone();
+    let call = spawn(false, async move {
+        tools.tap(tap("n4"), Some("task-9-abc")).await
+    });
+    let id = r.posts.recv().await.unwrap();
+    let a = approval(&r.store, &id);
+    assert_eq!(a.kind, KIND_ANDROID_ACTION);
+    assert_eq!(a.payload["defer_quiet"], true);
+    assert!(a.payload.get("unattended").is_none(), "{}", a.payload);
+    assert!(
+        r.store.lock().unwrap().ask_card(&id).unwrap().is_none(),
+        "문지기 꼬리표가 없다"
+    );
+    assert_eq!(r.fake.sent("tap").len(), 1, "승인 전에는 누르지 않는다");
+    r.tools.closed(&id, "시험");
+    call.await.unwrap();
 }

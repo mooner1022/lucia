@@ -13,6 +13,8 @@
 
 pub use lucia_core::Grade;
 
+pub use crate::bounds::{Item, Nature};
+
 /// 도구 갈래. 실행 종류가 갈래 단위로 연다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -72,6 +74,12 @@ pub enum Group {
     /// 애드온 도구 셋(`addon_tools`·`addon_call`·`addon_result`)을 여는 갈래. 이것만 있는 실행(브리핑·루틴 스크립트)은
     /// 사용자가 "사람 없이도"를 켠 읽기 도구만 부른다.
     AddonReads = 1 << 24,
+    /// 숙고(결정 0078 A2-라): 다음에 깰 때 정하기(`ponder_next`), 먼저 말 걸기(`speak`). 숙고 실행(`RunProfile::Ponder`)에만
+    /// 연다. 다른 실행의 도구 목록과 찾기 색인에는 보이지 않는다(프롬프트 캐시가 그대로이게).
+    Ponder = 1 << 25,
+    /// 꿈의 기억 통합(결정 0079 B2-나): `memory_consolidate`. 통합 실행(`RunProfile::Dream`)에만 연다. 숙고처럼 다른
+    /// 실행의 도구 목록·찾기 색인·자주 쓴 도구에 보이지 않는다(프롬프트 캐시가 그대로이게).
+    Dream = 1 << 26,
 }
 
 impl Group {
@@ -156,7 +164,7 @@ impl Category {
     pub fn about(self) -> &'static str {
         match self {
             Self::Memory => {
-                "사용자에 대한 오래 갈 사실·선호·진행 중인 일 항목을 찾고 읽고 고치고 지운다, 사용자 앱의 책상 메모(스티커 메모) 보기·붙이기·고치기·떼기(note_*)"
+                "사용자에 대한 오래 갈 사실·선호·진행 중인 일 항목을 찾고 읽고 고치고 지운다, 사용자 앱의 책상 메모(스티커 메모) 보기·붙이기·고치기·떼기(note_*), 뒤에서 챙기기로 한 일의 목록인 의제 보기·넣기·고치기·닫기(agenda_*)"
             }
             Self::Google => {
                 "Gmail 메일 검색·읽기, 메일 발송 요청(승인 카드), 보내는 주소 확인, Google 캘린더 일정"
@@ -187,7 +195,7 @@ impl Category {
                 "격리된 안드로이드 기기: 화면 보기·누르기·입력·스와이프·앱 열기. 기기 안의 앱은 남의 서비스라 보내기·결제·설치 같은 동작은 승인 카드를 거친다"
             }
             Self::Addons => {
-                "사용자가 붙인 바깥 기능(애드온: 증권 계좌·시세 같은 바깥 서비스). addon_tools로 지금 쓸 수 있는 기능과 인자를 보고 addon_call로 부른다. 바깥에 남는 동작은 승인 카드를 거친다"
+                "사용자가 붙인 바깥 기능(애드온: 증권 계좌·시세 같은 바깥 서비스). addon_tools로 지금 쓸 수 있는 기능과 인자를 보고 addon_call로 부른다. 바깥에 남는 동작은 승인 카드를 거치거나, 사용자가 자율로 둔 것은 정해 둔 한도 안에서 바로 한다"
             }
             Self::Automation => {
                 "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
@@ -219,6 +227,22 @@ pub struct ToolSpec {
     pub category: Option<Category>,
     /// 자주 쓰일 것으로 보고 늘 바로 보인다(찾지 않고 부른다).
     pub featured: bool,
+    /// 동작의 성질(결정 0078): 되돌릴 수 있는가, 누구에게 닿는가. 따로 선언하지 않으면 등급에서 나온다
+    /// (읽기 → 읽기, 로컬 쓰기 → 내 것·되돌릴 수 있음, 외부 쓰기 → 남에게 닿음). 틀의 항목이 있으면 그 항목의 성질이다.
+    pub nature: Nature,
+    /// 틀의 항목(결정 0078): 사람 없는 실행이 이 도구로 하는 일을 틀의 어느 줄이 정하는가. 도구 안에서 더 잘게
+    /// 고르기도 한다(기억의 갈래, 위임한 사이트인지). `None`이면 틀이 다루지 않는다(읽기, 사람만 하는 동작,
+    /// 실행 종류가 정하는 것).
+    pub item: Option<Item>,
+}
+
+/// 등급에서 나오는 성질.
+const fn nature_of(grade: Grade) -> Nature {
+    match grade {
+        Grade::Read => Nature::Read,
+        Grade::LocalWrite => Nature::OwnReversible,
+        _ => Nature::Outward,
+    }
 }
 
 const fn tool(
@@ -235,6 +259,25 @@ const fn tool(
         human_only,
         category: Some(category),
         featured: false,
+        nature: nature_of(grade),
+        item: None,
+    }
+}
+
+/// 틀의 항목을 붙인다. 성질은 그 항목의 것이다.
+const fn on(item: Item, spec: ToolSpec) -> ToolSpec {
+    ToolSpec {
+        nature: item.spec().nature,
+        item: Some(item),
+        ..spec
+    }
+}
+
+/// 되돌리기 어려운 동작(지우기).
+const fn hard(spec: ToolSpec) -> ToolSpec {
+    ToolSpec {
+        nature: Nature::OwnHard,
+        ..spec
     }
 }
 
@@ -272,33 +315,83 @@ pub const TOOLS: &[ToolSpec] = &[
         human_only: false,
         category: None,
         featured: true,
+        nature: Nature::Read,
+        item: None,
     },
     tool("memory_search", Memory, Read, false, MEM),
     featured(tool("memory_read", Memory, Read, false, MEM)),
-    featured(tool("memory_write", Memory, LocalWrite, false, MEM)),
-    tool("memory_delete", Memory, LocalWrite, true, MEM),
+    featured(on(
+        Item::MemoryTopic,
+        tool("memory_write", Memory, LocalWrite, false, MEM),
+    )),
+    hard(tool("memory_delete", Memory, LocalWrite, true, MEM)),
+    on(
+        Item::MemoryArchive,
+        tool("memory_archive", Memory, LocalWrite, false, MEM),
+    ),
     // 책상 메모(결정 0066): 사용자의 앱에 붙는 스티커 메모. 앱이 꺼져 있어도 된다. 읽기는 사람 없는 실행(브리핑)도
     // 한다. 쓰기는 `memory_write`와 같은 등급(로컬 쓰기, 사람 없어도 됨)이고, 글은 사용자가 앱에서 바로 본다.
     tool("note_list", Memory, Read, false, MEM),
     // 상황판(결정 0071): 기억 갈래와 같은 실행에 연다(보고만·약속 되묻기·회고·개발에는 없다).
-    tool("situation_add", Memory, LocalWrite, false, MEM),
-    tool("situation_update", Memory, LocalWrite, false, MEM),
-    tool("situation_resolve", Memory, LocalWrite, false, MEM),
-    tool("note_add", Memory, LocalWrite, false, MEM),
-    tool("note_update", Memory, LocalWrite, false, MEM),
+    on(
+        Item::Upkeep,
+        tool("situation_add", Memory, LocalWrite, false, MEM),
+    ),
+    on(
+        Item::Upkeep,
+        tool("situation_update", Memory, LocalWrite, false, MEM),
+    ),
+    on(
+        Item::Upkeep,
+        tool("situation_resolve", Memory, LocalWrite, false, MEM),
+    ),
+    // 의제(결정 0078 A2-나): 상황판과 같은 갈래(기억)에 둔다. 넣기·고치기·닫기는 틀의 항목 `Item::Agenda`,
+    // 지우기는 관리 화면에서 사용자만 한다.
+    tool("agenda_list", Memory, Read, false, MEM),
+    on(
+        Item::Agenda,
+        tool("agenda_add", Memory, LocalWrite, false, MEM),
+    ),
+    on(
+        Item::Agenda,
+        tool("agenda_update", Memory, LocalWrite, false, MEM),
+    ),
+    on(
+        Item::Notes,
+        tool("note_add", Memory, LocalWrite, false, MEM),
+    ),
+    on(
+        Item::Notes,
+        tool("note_update", Memory, LocalWrite, false, MEM),
+    ),
     // 떼기는 기억 지우기처럼 사람이 대화 중일 때만(사람 없는 실행이 사용자의 메모를 떼지 않게).
-    tool("note_remove", Memory, LocalWrite, true, MEM),
+    hard(tool("note_remove", Memory, LocalWrite, true, MEM)),
     featured(tool("mail_search", Google, Read, false, GGL)),
     tool("mail_read", Google, Read, false, GGL),
     tool("mail_aliases", Google, Read, false, GGL),
     featured(tool("calendar_events", Google, Read, false, GGL)),
-    tool("mail_send", Google, ExternalWrite, false, GGL),
+    on(
+        Item::MailSend,
+        tool("mail_send", Google, ExternalWrite, false, GGL),
+    ),
     // 캘린더 쓰기(결정 0033): 참석자 없는 내 일정은 로컬 쓰기, 참석자가 있으면 도구 안에서 카드(외부 쓰기까지
     // 열린 실행만). 지우기는 늘 카드라 외부 쓰기로 선언한다.
-    tool("calendar_create", Google, LocalWrite, false, GGL),
-    tool("calendar_update", Google, LocalWrite, false, GGL),
-    tool("calendar_delete", Google, ExternalWrite, false, GGL),
-    tool("file_create", Files, LocalWrite, false, FIL),
+    on(
+        Item::CalendarOwn,
+        tool("calendar_create", Google, LocalWrite, false, GGL),
+    ),
+    on(
+        Item::CalendarOwn,
+        tool("calendar_update", Google, LocalWrite, false, GGL),
+    ),
+    on(
+        Item::CalendarDelete,
+        tool("calendar_delete", Google, ExternalWrite, false, GGL),
+    ),
+    on(
+        Item::Files,
+        tool("file_create", Files, LocalWrite, false, FIL),
+    ),
     // 만든 것과 받은 것을 직접 열어 본다(결정 0048). 늘 바로 보인다: 확인은 기본 동작이어야 한다.
     featured(tool("file_view", Files, Read, false, FIL)),
     // 자기 프로필 이미지 보기·정하기(결정 0060). 정하기는 도구 안에서 사람이 대화 중인지 본다. 늘 바로 보인다.
@@ -310,9 +403,15 @@ pub const TOOLS: &[ToolSpec] = &[
     featured(tool("approval_request", Approvals, Read, true, FIL)),
     // 웹에서 파일 받기(결정 0057): 바깥으로 나가므로 브라우저 갈래다(사람 없는 실행은 위임한 사이트만).
     // 늘 바로 보인다: 찾기 뒤에 두면 "파일은 못 받는다"고 답하게 된다(결정 0046의 경험).
-    featured(tool("file_download", Browser, Read, false, FIL)),
+    featured(on(
+        Item::BrowseGranted,
+        tool("file_download", Browser, Read, false, FIL),
+    )),
     // 보관함(결정 0052): 지워지지 않게 남긴다.
-    tool("file_keep", Files, LocalWrite, false, FIL),
+    on(
+        Item::Files,
+        tool("file_keep", Files, LocalWrite, false, FIL),
+    ),
     // 전용 앱의 기능(결정 0053): 앱이 내준 것을 보고 부른다. 무엇을 바꾸는 기능은 도구 안에서 사람이 있는지 본다.
     tool("app_tools", App, Read, false, FIL),
     tool("app_call", App, Read, false, FIL),
@@ -321,48 +420,110 @@ pub const TOOLS: &[ToolSpec] = &[
     // 앱 이모지·스티커(결정 0045): 이름·설명이 뒤의 요청에 다시 실리므로 등록·지우기는 사람이 대화 중일 때만.
     tool("expression_add", Files, LocalWrite, true, FIL),
     tool("expression_list", Files, Read, false, FIL),
-    tool("expression_remove", Files, LocalWrite, true, FIL),
+    hard(tool("expression_remove", Files, LocalWrite, true, FIL)),
     // 이미지 생성(결정 0046): 프롬프트가 OpenAI로 나가고 돈이 든다. 갈래로 따로 열고, 하루 예산은 도구가 본다.
     // 늘 바로 보인다: 찾기 뒤에 두었더니 실제 모델이 "그림은 못 만든다"며 SVG 파일로 대신했다(2026-11-19).
     featured(tool("image_generate", Images, LocalWrite, false, FIL)),
     featured(tool("image_result", Images, Read, false, FIL)),
-    featured(tool("followup_create", Followups, LocalWrite, false, FUP)),
+    featured(on(
+        Item::Upkeep,
+        tool("followup_create", Followups, LocalWrite, false, FUP),
+    )),
     tool("followup_list", Followups, Read, false, FUP),
     // 줄이는 동작(결정 0028 I2): 사람 없는 실행은 자기가 발사한 것과 같은 실행이 만든 것만(서버가 본다).
-    tool("followup_cancel", Followups, LocalWrite, false, FUP),
+    on(
+        Item::Upkeep,
+        tool("followup_cancel", Followups, LocalWrite, false, FUP),
+    ),
     // 단계적 독촉(결정 0034): 사용자가 지킬 마감을 챙긴다.
-    tool("nudge_create", Followups, LocalWrite, false, FUP),
-    tool("nudge_done", Followups, LocalWrite, false, FUP),
+    on(
+        Item::Upkeep,
+        tool("nudge_create", Followups, LocalWrite, false, FUP),
+    ),
+    on(
+        Item::Upkeep,
+        tool("nudge_done", Followups, LocalWrite, false, FUP),
+    ),
     // 브라우저: 읽기도 외부 사이트로 나가므로 갈래로 따로 연다. 누르기·입력은 도구 안에서 등급을 다시 매겨
     // POST 제출 등은 승인을 받는다(결정 0008).
-    featured(tool("browser_open", Browser, Read, false, BRW)),
-    tool("browser_snapshot", Browser, Read, false, BRW),
-    featured(tool("browser_screenshot", Browser, Read, false, BRW)),
-    tool("browser_click", Browser, ExternalWrite, false, BRW),
-    tool("browser_type", Browser, ExternalWrite, false, BRW),
-    tool("browser_scroll", Browser, Read, false, BRW),
-    tool("browser_back", Browser, Read, false, BRW),
+    featured(on(
+        Item::BrowseGranted,
+        tool("browser_open", Browser, Read, false, BRW),
+    )),
+    on(
+        Item::BrowseGranted,
+        tool("browser_snapshot", Browser, Read, false, BRW),
+    ),
+    featured(on(
+        Item::BrowseGranted,
+        tool("browser_screenshot", Browser, Read, false, BRW),
+    )),
+    on(
+        Item::BrowseAct,
+        tool("browser_click", Browser, ExternalWrite, false, BRW),
+    ),
+    on(
+        Item::BrowseAct,
+        tool("browser_type", Browser, ExternalWrite, false, BRW),
+    ),
+    on(
+        Item::BrowseGranted,
+        tool("browser_scroll", Browser, Read, false, BRW),
+    ),
+    on(
+        Item::BrowseGranted,
+        tool("browser_back", Browser, Read, false, BRW),
+    ),
     // 좌표·초점 동작(결정 0023): 등급은 도구 안에서 그 점(초점)의 요소로 다시 매긴다.
-    featured(tool("browser_click_at", Browser, ExternalWrite, false, BRW)),
-    tool("browser_type_text", Browser, ExternalWrite, false, BRW),
-    tool("browser_key", Browser, ExternalWrite, false, BRW),
+    featured(on(
+        Item::BrowseAct,
+        tool("browser_click_at", Browser, ExternalWrite, false, BRW),
+    )),
+    on(
+        Item::BrowseAct,
+        tool("browser_type_text", Browser, ExternalWrite, false, BRW),
+    ),
+    on(
+        Item::BrowseAct,
+        tool("browser_key", Browser, ExternalWrite, false, BRW),
+    ),
     // 페이지에서 스크립트 돌리기와 파일 올리기(결정 0059): 사람이 대화 중일 때만. 승인은 도구 안에서 받는다.
     featured(tool("browser_eval", Browser, ExternalWrite, true, BRW)),
     tool("browser_upload", Browser, ExternalWrite, true, BRW),
     // 로그인 요청은 로컬 쓰기로 둔다: 사람 없는 실행은 사람이 로그인을 위임한 사이트만 서버가 받는다(결정 0028).
-    tool("browser_login", Browser, LocalWrite, false, BRW),
+    on(
+        Item::BrowseAct,
+        tool("browser_login", Browser, LocalWrite, false, BRW),
+    ),
+    // 로그인 레시피 녹화(결정 0080 C2): browser_login과 같은 등급, 사람이 대화 중일 때만.
+    on(
+        Item::BrowseAct,
+        tool("login_recipe", Browser, LocalWrite, true, BRW),
+    ),
     // 사이트 위임 제안(결정 0028): 만들기·넓히기는 사람이 대화 중일 때 카드로만(I1).
     tool("site_grant_propose", Browser, LocalWrite, true, BRW),
-    featured(tool("task_start", Tasks, LocalWrite, true, TSK)),
+    // 사람 없는 실행도 조용한 작업을 만든다(결정 0078 A2-다): 틀(`Item::TaskStart`)과 한도가 정한다.
+    featured(on(
+        Item::TaskStart,
+        tool("task_start", Tasks, LocalWrite, false, TSK),
+    )),
     tool("task_list", Tasks, Read, false, TSK),
     tool("task_message", Tasks, LocalWrite, true, TSK),
-    tool("task_cancel", Tasks, LocalWrite, true, TSK),
+    hard(tool("task_cancel", Tasks, LocalWrite, true, TSK)),
     featured(tool("task_update", TaskRun, LocalWrite, false, TSK)),
+    // 한 번에 묻기(결정 0078 A3 2절): 작업의 실행이 틀 밖의 것을 카드 한 장으로 청한다(개발 작업은 도구가 거절한다).
+    featured(tool("bounds_request", TaskRun, LocalWrite, false, TSK)),
     featured(tool("skill_read", Skills, Read, false, SKL)),
-    tool("skill_save", SkillWrite, LocalWrite, false, SKL),
+    on(
+        Item::SkillSave,
+        tool("skill_save", SkillWrite, LocalWrite, false, SKL),
+    ),
     tool("skill_pin", SkillWrite, LocalWrite, true, SKL),
     tool("skill_disable", SkillWrite, LocalWrite, true, SKL),
-    tool("watch_propose", Watches, LocalWrite, false, WCH),
+    on(
+        Item::Watches,
+        tool("watch_propose", Watches, LocalWrite, false, WCH),
+    ),
     tool("dev_start", Tasks, LocalWrite, true, TSK),
     tool("dev_push", DevPush, ExternalWrite, false, TSK),
     // Discord 서버(결정 0024): 조회는 읽기, 글 올리기·관리는 승인 카드. 관리는 사람이 대화 중일 때만.
@@ -371,25 +532,44 @@ pub const TOOLS: &[ToolSpec] = &[
     tool("discord_messages", Discord, Read, false, DSC),
     tool("discord_roles", Discord, Read, false, DSC),
     tool("discord_members", Discord, Read, false, DSC),
-    tool("discord_post", DiscordWrite, ExternalWrite, false, DSC),
+    on(
+        Item::Post,
+        tool("discord_post", DiscordWrite, ExternalWrite, false, DSC),
+    ),
     tool("discord_manage", DiscordWrite, ExternalWrite, true, DSC),
     // 자동화(결정 0025): 코드가 부르는 도구는 그 실행의 범위에서 사람 없음·자기 호출 갈래를 뺀 것으로 다시 본다.
-    featured(tool("code_run", Code, Read, false, AUT)),
+    featured(on(Item::CodeRun, tool("code_run", Code, Read, false, AUT))),
     // 패키지 설치(결정 0047): 스크립트 샌드박스(VM) 안에만. 대화와 맡긴 작업에서만, 스크립트 다리로는 못 부른다.
     featured(tool("lib_install", Packages, LocalWrite, false, AUT)),
     tool("lib_list", Code, Read, false, AUT),
-    tool("skill_run", Code, Read, false, SKL),
+    on(Item::CodeRun, tool("skill_run", Code, Read, false, SKL)),
     // 사람 없는 실행은 목표 점검만 자기 목표의 하위 루틴을 만든다(결정 0032, 서버가 본다).
-    tool("routine_create", Routines, LocalWrite, false, AUT),
+    on(
+        Item::Routines,
+        tool("routine_create", Routines, LocalWrite, false, AUT),
+    ),
     tool("routine_list", Routines, Read, false, AUT),
     // 사람 없는 실행은 자기를 깨운 루틴을 멈추거나 간격을 늘리기만 한다(결정 0028 I2, 서버가 본다).
-    tool("routine_update", Routines, LocalWrite, false, AUT),
+    on(
+        Item::Routines,
+        tool("routine_update", Routines, LocalWrite, false, AUT),
+    ),
     // 사람 없는 실행은 목표 점검이 자기 목표의 하위 루틴만 지운다(결정 0032, 서버가 본다).
-    tool("routine_delete", Routines, LocalWrite, false, AUT),
+    on(
+        Item::Routines,
+        tool("routine_delete", Routines, LocalWrite, false, AUT),
+    ),
     // 목표(결정 0032).
     tool("goal_list", Goals, Read, false, GOL),
-    tool("goal_create", Goals, LocalWrite, true, GOL),
-    tool("goal_update", Goals, LocalWrite, false, GOL),
+    // 사람 없는 실행은 틀이 정한다(결정 0078 A2, 서버가 본다).
+    on(
+        Item::GoalCreate,
+        tool("goal_create", Goals, LocalWrite, false, GOL),
+    ),
+    on(
+        Item::GoalProgress,
+        tool("goal_update", Goals, LocalWrite, false, GOL),
+    ),
     // Code mode(결정 0070): 실행 도구와 이어 기다리기. 프로그램 안의 호출은 부른 실행의 범위로 하나씩 다시 본다.
     featured(tool("repl", Repl, Read, true, AUT)),
     featured(tool("repl_wait", Repl, Read, true, AUT)),
@@ -398,16 +578,53 @@ pub const TOOLS: &[ToolSpec] = &[
     tool("android_devices", Android, Read, false, AND),
     tool("android_apps", Android, Read, false, AND),
     tool("android_look", Android, Read, false, AND),
-    tool("android_tap", Android, ExternalWrite, false, AND),
-    tool("android_type", Android, ExternalWrite, false, AND),
-    tool("android_swipe", Android, ExternalWrite, false, AND),
-    tool("android_key", Android, ExternalWrite, false, AND),
-    tool("android_launch", Android, ExternalWrite, false, AND),
+    on(
+        Item::Device,
+        tool("android_tap", Android, ExternalWrite, false, AND),
+    ),
+    on(
+        Item::Device,
+        tool("android_type", Android, ExternalWrite, false, AND),
+    ),
+    on(
+        Item::Device,
+        tool("android_swipe", Android, ExternalWrite, false, AND),
+    ),
+    on(
+        Item::Device,
+        tool("android_key", Android, ExternalWrite, false, AND),
+    ),
+    on(
+        Item::Device,
+        tool("android_launch", Android, ExternalWrite, false, AND),
+    ),
     // 애드온(제안 addons.md): 고정 도구 셋. 애드온 도구마다의 등급(읽기·쓰기·돈)은 도구 안에서 사용자가 확정한 것으로
     // 다시 본다. 갈래 `AddonReads`로 열고, `Addons`가 함께 열린 실행만 사람 없이도 켜지 않은 도구와 카드를 쓴다.
     tool("addon_tools", AddonReads, Read, false, ADD),
-    tool("addon_call", AddonReads, Read, false, ADD),
+    on(
+        Item::Addons,
+        tool("addon_call", AddonReads, Read, false, ADD),
+    ),
     tool("addon_result", AddonReads, Read, false, ADD),
+    // 숙고의 자기 상태(다음에 깰 때와 메모)다. 틀의 항목이 아니다(결정 0078 A2-라).
+    tool("ponder_next", Ponder, Read, false, FUP),
+    // 먼저 건넬 말을 적는다(보내기는 작업 큐가 예절대로). 틀의 "말 걸기" 항목으로 장부에 남는다(하루 횟수는 성향이 정한다).
+    on(Item::Speak, tool("speak", Ponder, LocalWrite, false, FUP)),
+    // 꿈의 기억 통합(결정 0079 B2-나): 연산마다 도구 안에서 기억(주제·영역)·보관 항목으로 틀을 본다(합치기는 둘 다).
+    // 한 도구가 두 항목에 걸치므로 표의 항목은 비워 둔다.
+    tool("memory_consolidate", Dream, LocalWrite, false, MEM),
+    // 꿈의 자기 평가(결정 0079 B3-가): 교훈 연산. 교훈은 데몬 안의 기록이고 밖으로 나가는 것이 없다. 평가 실행
+    // (`RunProfile::DreamEval`)에만 이름으로 연다.
+    tool("lessons_submit", Dream, LocalWrite, false, MEM),
+];
+
+/// 꿈의 통합 실행이 쓰는 도구 전부(결정 0079 B2-나). 이 실행은 찾기·부르기도 없이 이것만 본다: 기억 갈래의 다른 쓰기
+/// (`memory_write` 등)로 검증을 건너뛰지 못하게.
+pub const DREAM_TOOLS: &[&str] = &[
+    "report_result",
+    "memory_search",
+    "memory_read",
+    "memory_consolidate",
 ];
 
 /// 사용 기록으로 바로 보이게 올리는 도구 수와 문턱(결정 0022, [제안]): 최근 30일에 5번 넘게 쓴 것 가운데 많이 쓴 5개.
@@ -421,7 +638,8 @@ pub fn frequent(usage: &[(String, i64)]) -> Vec<&'static str> {
         .iter()
         .filter(|(_, n)| *n >= FREQUENT_MIN_USES)
         .filter_map(|(name, _)| spec(name))
-        .filter(|s| s.category.is_some() && !s.featured)
+        // 꿈의 통합 도구는 통합 실행만 쓴다(그 사용 기록으로 다른 실행의 목록이 바뀌지 않게).
+        .filter(|s| s.category.is_some() && !s.featured && s.group != Group::Dream)
         .map(|s| s.name)
         .take(FREQUENT_MAX)
         .collect()
@@ -437,9 +655,15 @@ pub fn category_index() -> String {
     let mut out = String::from("대분류(id, 이름: 설명 [도구]):\n");
     for c in Category::ALL {
         // Code mode의 실행 도구는 그 세션의 목록에 바로 있으므로 색인에 넣지 않는다(꺼진 세션에서 보이지 않게).
+        // 숙고의 도구도 숙고 실행의 목록에만 있다(다른 실행의 색인이 바뀌지 않게). 꿈의 통합 도구도 같다.
         let names: Vec<&str> = TOOLS
             .iter()
-            .filter(|t| t.category == Some(c) && t.group != Group::Repl)
+            .filter(|t| {
+                t.category == Some(c)
+                    && t.group != Group::Repl
+                    && t.group != Group::Ponder
+                    && t.group != Group::Dream
+            })
             .map(|t| t.name)
             .collect();
         out.push_str(&format!(
@@ -467,7 +691,17 @@ pub struct Policy {
     pub human: bool,
     /// 스크립트가 다리로 부르는 호출(결정 0025): JSON을 줄 수 있는 도구는 글 대신 JSON을 준다.
     pub script: bool,
+    /// 열린 갈래 안에서도 이 이름만 연다(꿈의 통합 실행, 결정 0079 B2-나). 있으면 찾기·부르기도 없다.
+    only: Option<&'static [&'static str]>,
+    /// 사람 없는 실행에 밖으로 나가는 도구([`OUTWARD_CARD_TOOLS`])를 카드로만 연다(결정 0078 A3-나 1절). 갈래·등급과
+    /// 상관없이 이 이름들만 열고, 도구가 부를 때마다 카드를 올린다.
+    outward: bool,
 }
+
+/// 사람 없는 실행이 카드로만 쓰는 밖으로 나가는 도구(결정 0078 A3-나 1절): 메일 보내기, 일정 지우기, Discord 글 올리기.
+/// 참석자 있는 일정은 캘린더 도구 안에서 카드로 간다([`Policy::outward_cards`]). 안드로이드 기기 동작은 넣지 않는다:
+/// 기기는 대화와 맡긴 작업에서만 쓰고(결정 0073), 화면 보기 없이 누르기만 열 수는 없다.
+pub const OUTWARD_CARD_TOOLS: &[&str] = &["mail_send", "calendar_delete", "discord_post"];
 
 impl Policy {
     /// 아무것도 열지 않는다(토큰만 있는 실행).
@@ -476,6 +710,8 @@ impl Policy {
         max_grade: None,
         human: false,
         script: false,
+        only: None,
+        outward: false,
     };
 
     pub const fn new(groups: &[Group], max_grade: Grade, human: bool) -> Self {
@@ -490,7 +726,35 @@ impl Policy {
             max_grade: Some(max_grade),
             human,
             script: false,
+            only: None,
+            outward: false,
         }
+    }
+
+    /// 사람 없는 실행에 밖으로 나가는 도구를 카드로만 연다(결정 0078 A3-나 1절).
+    pub const fn with_outward_cards(self) -> Policy {
+        Policy {
+            outward: true,
+            ..self
+        }
+    }
+
+    /// 밖으로 나가는 일을 카드로 청할 수 있는 사람 없는 실행인가.
+    pub fn outward_cards(&self) -> bool {
+        self.outward && !self.human
+    }
+
+    /// 이 이름만 열도록 좁힌다(꿈의 통합 실행, 결정 0079 B2-나).
+    pub const fn only(self, names: &'static [&'static str]) -> Policy {
+        Policy {
+            only: Some(names),
+            ..self
+        }
+    }
+
+    /// 이름으로 좁힌 실행인가: 도구 목록에 찾기·부르기를 두지 않고 열린 도구만 바로 둔다.
+    pub fn narrowed(&self) -> bool {
+        self.only.is_some()
     }
 
     /// 스크립트에 넘길 범위(결정 0025): 이 실행의 범위에서 사람 없음으로 하고, 보고·스스로를 부르는 것·새 자동
@@ -516,6 +780,9 @@ impl Policy {
             max_grade: self.max_grade,
             human: false,
             script: true,
+            only: self.only,
+            // 스크립트는 밖으로 나가는 카드를 올리지 않는다.
+            outward: false,
         }
     }
 
@@ -540,7 +807,28 @@ impl Policy {
 
     /// 선언된 도구를 쓸 수 있는가.
     pub fn allows_spec(&self, spec: &ToolSpec) -> bool {
+        (self.regular(spec) || self.outward(spec))
+            && self.only.is_none_or(|names| names.contains(&spec.name))
+    }
+
+    /// 갈래와 등급으로 열리는가(밖으로 나가는 카드 길과 상관없이).
+    fn regular(&self, spec: &ToolSpec) -> bool {
         self.groups & spec.group.bit() != 0 && self.allows_grade(spec.grade, spec.human_only)
+    }
+
+    /// 사람 없는 실행에 밖으로 나가는 카드 길(결정 0078 A3-나 1절)로 열리는가.
+    fn outward(&self, spec: &ToolSpec) -> bool {
+        self.outward_cards()
+            && !spec.human_only
+            && spec.grade != Grade::Forbidden
+            && OUTWARD_CARD_TOOLS.contains(&spec.name)
+    }
+
+    /// 이 도구가 밖으로 나가는 카드 길로만 열렸는가: 갈래·등급으로는 없고 카드 길로만 받은 실행이다. 이때만 도구가
+    /// 문지기(자율 멈춤·거절 기억·카드 예산, [`crate::outward::admit`])를 지난다. 갈래·등급으로 원래 가진 실행(사용자가
+    /// 맡긴 후속 조치·작업)은 예전 승인 카드 길 그대로다.
+    pub fn outward_only(&self, tool: &str) -> bool {
+        spec(tool).is_some_and(|s| !self.regular(s) && self.outward(s) && self.allows_spec(s))
     }
 
     /// 등급과 사람 필요 여부만으로(나중의 기기 명령처럼 표에 없는 동작).
@@ -562,6 +850,41 @@ impl Policy {
     /// 열린 도구 이름(표 순서).
     pub fn tool_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         TOOLS.iter().filter(|t| self.allows_spec(t)).map(|t| t.name)
+    }
+}
+
+// ---- 묻기 카드에 고정하는 실행 범위(결정 0078 A3) ----
+
+impl Policy {
+    /// 카드에 고정할 범위. 이름으로 좁힌 실행(꿈의 통합)은 카드로 묻지 않는다(`None`).
+    pub fn to_json(self) -> Option<serde_json::Value> {
+        if self.narrowed() {
+            return None;
+        }
+        Some(serde_json::json!({
+            "groups": self.groups,
+            "max_grade": self.max_grade.map(Grade::as_str),
+            "human": self.human,
+            "script": self.script,
+            "outward": self.outward,
+        }))
+    }
+
+    /// 카드에 고정한 범위를 되살린다.
+    pub fn from_json(v: &serde_json::Value) -> Option<Policy> {
+        let groups = u32::try_from(v["groups"].as_u64()?).ok()?;
+        let max_grade = match v["max_grade"].as_str() {
+            Some(s) => Some(Grade::parse(s)?),
+            None => None,
+        };
+        Some(Policy {
+            groups,
+            max_grade,
+            human: v["human"].as_bool()?,
+            script: v["script"].as_bool().unwrap_or(false),
+            only: None,
+            outward: v["outward"].as_bool().unwrap_or(false),
+        })
     }
 }
 
@@ -619,6 +942,82 @@ mod tests {
                 t.name
             );
         }
+    }
+
+    /// 성질과 틀의 항목(결정 0078): 사람 없이 부를 수 있는 쓰기 도구는 틀의 항목이 있거나, 여기 적은 까닭으로 틀 밖이다.
+    #[test]
+    fn unattended_writes_are_covered_by_the_bounds() {
+        // 틀이 다루지 않는 쓰기(사람 없이도 부를 수 있다): 까닭을 함께 적는다.
+        let outside = [
+            // 정하기는 도구 안에서 사람이 대화 중인지 본다(결정 0060).
+            "profile_image",
+            // 작업 세션의 진행 알림이다(상태를 바꾸지 않는다).
+            "task_update",
+            // 늘 승인 카드다(개발 작업, 결정 0020).
+            "dev_push",
+            // 사람이 시작한 대화와 맡긴 작업에만 열린다(실행 종류가 정한다, 결정 0046·0047).
+            "image_generate",
+            "lib_install",
+            // 꿈의 통합 실행에만 열리고, 연산마다 도구 안에서 기억(주제·영역)·보관 항목으로 틀을 본다(결정 0079 B2-나).
+            "memory_consolidate",
+            // 꿈의 자기 평가 실행에만 열리고, 데몬 안의 교훈만 바꾼다(결정 0079 B3-가).
+            "lessons_submit",
+            // 카드를 청할 뿐 스스로는 아무것도 바꾸지 않는다(결정 0078 A3 2절). 허용은 사용자가 카드에서 한다.
+            "bounds_request",
+        ];
+        for t in TOOLS {
+            match t.item {
+                Some(item) => {
+                    assert_eq!(t.nature, item.spec().nature, "{}: 성질은 항목의 것", t.name);
+                }
+                None => {
+                    if t.grade != Read && !t.human_only {
+                        assert!(outside.contains(&t.name), "{}: 틀의 항목이 없다", t.name);
+                    }
+                    if t.grade == Read {
+                        assert_eq!(t.nature, Nature::Read, "{}", t.name);
+                    }
+                }
+            }
+            assert!(
+                !(t.nature == Nature::Read && t.grade != Read),
+                "{}: 쓰기 등급인데 읽기 성질",
+                t.name
+            );
+        }
+        for name in outside {
+            assert!(spec(name).is_some_and(|s| s.item.is_none()), "{name}");
+        }
+        let of = |name: &str| spec(name).map(|s| (s.item, s.nature)).unwrap();
+        assert_eq!(
+            of("memory_write"),
+            (Some(Item::MemoryTopic), Nature::OwnReversible)
+        );
+        assert_eq!(of("memory_delete"), (None, Nature::OwnHard));
+        assert_eq!(
+            of("calendar_delete"),
+            (Some(Item::CalendarDelete), Nature::OwnHard)
+        );
+        assert_eq!(of("mail_send"), (Some(Item::MailSend), Nature::Outward));
+        assert_eq!(
+            of("browser_open"),
+            (Some(Item::BrowseGranted), Nature::Read)
+        );
+        assert_eq!(
+            of("browser_login"),
+            (Some(Item::BrowseAct), Nature::Outward)
+        );
+        assert_eq!(of("addon_call"), (Some(Item::Addons), Nature::Outward));
+        assert_eq!(of("mail_read"), (None, Nature::Read));
+        assert_eq!(
+            of("agenda_add"),
+            (Some(Item::Agenda), Nature::OwnReversible)
+        );
+        assert_eq!(
+            of("agenda_update"),
+            (Some(Item::Agenda), Nature::OwnReversible)
+        );
+        assert_eq!(of("agenda_list"), (None, Nature::Read));
     }
 
     #[test]

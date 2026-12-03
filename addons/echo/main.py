@@ -51,14 +51,16 @@ class Buy:
             raise AddonError("bad_params", "qty는 1 이상")
         price = decimal.Decimal(str(addon.settings.get("price", "1000")))
         total = price * qty
+        # 5개까지가 정해 둔 한도다(시험용). 넘으면 카드를 청한다.
         return Proposal(
             title=f"{params['item']} {qty}개 사기(가짜)",
             lines=[f"값 {price}원 × {qty} = {total}원"],
             payload={"item": params["item"], "qty": qty, "total": str(total)},
+            confirm=qty > 5,
         )
 
     def commit(self, payload, ctx):
-        receipt = {"action": ctx.action, **payload}
+        receipt = {"action": ctx.action, "autonomous": ctx.autonomous, **payload}
         with open(addon.path("receipts.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(receipt, ensure_ascii=False) + "\n")
         return Result(text=f"샀다(가짜): {payload['item']} {payload['qty']}개", data=receipt)

@@ -40,6 +40,8 @@ pub struct AddonToolGrade {
     /// `read` | `write` | `money` | `off`.
     pub grade: String,
     pub unattended: bool,
+    /// 카드 없이 애드온의 한도 안에서 실행한다(쓰기·돈, 결정 0075).
+    pub autonomous: bool,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -78,6 +80,7 @@ fn grade_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AddonToolGrade> {
         decl_hash: r.get(2)?,
         grade: r.get(3)?,
         unattended: r.get::<_, i64>(4)? != 0,
+        autonomous: r.get::<_, i64>(6)? != 0,
         updated_at: parse_ts(&updated).unwrap_or_default(),
     })
 }
@@ -288,12 +291,13 @@ impl Store {
 
     pub fn addon_tool_grades(&self, id: &str) -> Result<Vec<AddonToolGrade>> {
         let mut stmt = self.conn.prepare(
-            "SELECT addon_id, name, decl_hash, grade, unattended, updated_at FROM addon_tool_grades WHERE addon_id = ?1 ORDER BY name",
+            "SELECT addon_id, name, decl_hash, grade, unattended, updated_at, autonomous FROM addon_tool_grades WHERE addon_id = ?1 ORDER BY name",
         )?;
         let rows = stmt.query_map([id], grade_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn addon_set_tool_grade(
         &self,
         id: &str,
@@ -301,14 +305,15 @@ impl Store {
         decl_hash: &str,
         grade: &str,
         unattended: bool,
+        autonomous: bool,
         now: DateTime<Utc>,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO addon_tool_grades (addon_id, name, decl_hash, grade, unattended, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO addon_tool_grades (addon_id, name, decl_hash, grade, unattended, updated_at, autonomous)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (addon_id, name) DO UPDATE SET decl_hash = excluded.decl_hash, grade = excluded.grade,
-                 unattended = excluded.unattended, updated_at = excluded.updated_at",
-            params![id, name, decl_hash, grade, unattended as i64, ts(now)],
+                 unattended = excluded.unattended, updated_at = excluded.updated_at, autonomous = excluded.autonomous",
+            params![id, name, decl_hash, grade, unattended as i64, ts(now), autonomous as i64],
         )?;
         Ok(())
     }
@@ -417,9 +422,9 @@ mod tests {
         s.addon_install("t", "1", "/1", "h", "{}", now()).unwrap();
         assert!(s.addon_set_enabled("t", true, now()).unwrap());
         assert!(s.addon_set_settings("t", r#"{"a":1}"#, now()).unwrap());
-        s.addon_set_tool_grade("t", "t.quote", "d1", "read", true, now())
+        s.addon_set_tool_grade("t", "t.quote", "d1", "read", true, false, now())
             .unwrap();
-        s.addon_set_tool_grade("t", "t.quote", "d2", "write", false, now())
+        s.addon_set_tool_grade("t", "t.quote", "d2", "write", false, true, now())
             .unwrap();
         let g = s.addon_tool_grades("t").unwrap();
         assert_eq!(g.len(), 1);
@@ -428,6 +433,7 @@ mod tests {
             ("write", "d2")
         );
         assert!(!g[0].unattended);
+        assert!(g[0].autonomous);
         let a = s.addon("t").unwrap().unwrap();
         assert!(a.enabled && a.settings.contains("\"a\""));
         let removed = s.addon_remove("t").unwrap();

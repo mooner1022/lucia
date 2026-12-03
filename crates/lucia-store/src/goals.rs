@@ -17,6 +17,38 @@ pub enum GoalStatus {
     Abandoned,
 }
 
+/// 목표의 종류(결정 0078 A4): 끝이 있는 목표, 또는 끝이 없는 맡은 구역.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+pub enum GoalKind {
+    #[default]
+    Goal,
+    Zone,
+}
+
+impl GoalKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Goal => "goal",
+            Self::Zone => "zone",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "goal" => Self::Goal,
+            "zone" => Self::Zone,
+            _ => return None,
+        })
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Goal => "목표",
+            Self::Zone => "맡은 구역",
+        }
+    }
+}
+
 impl GoalStatus {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -66,6 +98,10 @@ pub struct Goal {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub closed_at: Option<DateTime<Utc>>,
+    /// 종류(결정 0078 A4). 구역이면 `success`는 빈 글이다.
+    pub kind: GoalKind,
+    /// 구역의 덮어쓰기(날 JSON `{"<항목 id>":"<수준 id>"}`). 해석은 데몬의 틀이 한다.
+    pub overrides: String,
 }
 
 #[derive(Debug, Clone)]
@@ -78,6 +114,7 @@ pub struct NewGoal<'a> {
     pub review_every_hours: i64,
     pub next_review_at: DateTime<Utc>,
     pub conversation: Option<&'a str>,
+    pub kind: GoalKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -96,7 +133,7 @@ pub struct GoalChild {
 }
 
 const COLUMNS: &str = "id, title, purpose, success, deadline, status, interests, review_every_hours, \
-     next_review_at, conversation, created_at, updated_at, closed_at";
+     next_review_at, conversation, created_at, updated_at, closed_at, kind, overrides";
 
 type Raw = (
     String,
@@ -112,6 +149,8 @@ type Raw = (
     String,
     String,
     Option<String>,
+    String,
+    String,
 );
 
 fn raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<Raw> {
@@ -129,6 +168,8 @@ fn raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<Raw> {
         r.get(10)?,
         r.get(11)?,
         r.get(12)?,
+        r.get(13)?,
+        r.get(14)?,
     ))
 }
 
@@ -148,6 +189,9 @@ fn goal(r: Raw) -> Result<Goal> {
         created_at: parse_ts(&r.10)?,
         updated_at: parse_ts(&r.11)?,
         closed_at: parse_opt_ts(r.12)?,
+        kind: GoalKind::parse(&r.13)
+            .ok_or_else(|| StoreError::Corrupt(format!("목표 종류: {}", r.13)))?,
+        overrides: r.14,
     })
 }
 
@@ -171,7 +215,7 @@ impl Store {
         }
         self.conn.execute(
             &format!(
-                "INSERT INTO goals ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9, ?10, ?10, NULL)"
+                "INSERT INTO goals ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9, ?10, ?10, NULL, ?11, '{{}}')"
             ),
             params![
                 id,
@@ -183,7 +227,8 @@ impl Store {
                 g.review_every_hours,
                 ts(g.next_review_at),
                 g.conversation,
-                ts(now)
+                ts(now),
+                g.kind.as_str()
             ],
         )?;
         self.add_goal_log(id, "status", "목표를 만들었다", now)?;
@@ -251,6 +296,16 @@ impl Store {
                 next_review_at.map(ts),
                 ts(now)
             ],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// 구역의 덮어쓰기를 바꾼다(날 JSON, 해석은 데몬). 열린 구역만(`Ok(false)`).
+    pub fn set_goal_overrides(&self, id: &str, json: &str, now: DateTime<Utc>) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE goals SET overrides = ?2, updated_at = ?3
+             WHERE id = ?1 AND kind = 'zone' AND status IN ('active', 'waiting')",
+            params![id, json, ts(now)],
         )?;
         Ok(n > 0)
     }
@@ -390,6 +445,7 @@ mod tests {
             review_every_hours: 24,
             next_review_at: next,
             conversation: Some("dm"),
+            kind: GoalKind::Goal,
         }
     }
 
@@ -464,6 +520,39 @@ mod tests {
                 .update_goal("goal-a", Some("x"), None, None, None, None, None, now)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn a_zone_keeps_its_kind_and_overrides() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let zone = NewGoal {
+            success: "",
+            kind: GoalKind::Zone,
+            ..new_goal(now)
+        };
+        store.create_goal("zone-a", &zone, now).unwrap().unwrap();
+        store
+            .create_goal("goal-a", &new_goal(now), now)
+            .unwrap()
+            .unwrap();
+        let z = store.goal("zone-a").unwrap().unwrap();
+        assert_eq!((z.kind, z.success.as_str()), (GoalKind::Zone, ""));
+        assert_eq!(z.overrides, "{}");
+        assert!(
+            store
+                .set_goal_overrides("zone-a", r#"{"notes":"quiet"}"#, now)
+                .unwrap()
+        );
+        assert_eq!(
+            store.goal("zone-a").unwrap().unwrap().overrides,
+            r#"{"notes":"quiet"}"#
+        );
+        assert!(
+            !store.set_goal_overrides("goal-a", "{}", now).unwrap(),
+            "목표에는 덮어쓰기가 없다"
+        );
+        assert_eq!(store.goal("goal-a").unwrap().unwrap().kind, GoalKind::Goal);
     }
 
     #[test]

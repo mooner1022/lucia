@@ -680,6 +680,8 @@ pub struct BrowserTools {
     downloads: std::sync::OnceLock<Arc<crate::downloads::Downloads>>,
     /// 바깥 동작의 승인(결정 0059): 스크립트 실행과 파일 올리기가 쓴다.
     actions: std::sync::OnceLock<Arc<crate::actions::ActionGate>>,
+    /// 넘겨받기에 딸린 상태(결정 0080 C4: 연장 횟수, 끌기 시작점).
+    hand: hand::HandState,
 }
 
 /// 페이지에서 돌릴 스크립트의 길이 상한(문자).
@@ -778,6 +780,7 @@ impl BrowserTools {
             live: Mutex::default(),
             lease: Mutex::default(),
             handover: Mutex::default(),
+            hand: hand::HandState::default(),
             downloads: std::sync::OnceLock::new(),
             actions: std::sync::OnceLock::new(),
         }
@@ -821,6 +824,12 @@ impl BrowserTools {
         if !crate::delegation::caller().is_some_and(|c| c.human) {
             return Reply::Note(
                 "페이지에서 스크립트를 돌리는 것은 사람이 대화 중일 때만 한다.".into(),
+            );
+        }
+        // 로그인 레시피를 남기는 중 비밀번호를 넣은 화면에서는 돌리지 않는다(결정 0080 C2: 칸의 값을 읽지 못하게).
+        if self.logins.recipe_typing() {
+            return Reply::Note(
+                "로그인 레시피를 남기는 중이고 비밀번호를 넣은 화면이라 스크립트를 돌리지 않는다. login_recipe finish나 cancel 뒤에 한다.".into(),
             );
         }
         let code = code.trim();
@@ -982,7 +991,10 @@ impl BrowserTools {
             .map_err(|e| e.to_string())?;
         *self.handover.lock().expect("handover lock") = Some(std::time::Instant::now());
         *self.lease.lock().expect("lease lock") = None;
+        self.hand.reset();
         self.logins.set_handover(true);
+        // 끝날 때 로그인됐는지 가리려고 계정마다 쿠키 이름을 떠 둔다(결정 0080 C4).
+        self.logins.handover_began().await;
         let url = self
             .browser()
             .handover_tabs()
@@ -1013,6 +1025,9 @@ impl BrowserTools {
             .map(|t| t.url)
             .collect();
         self.logins.set_handover(false);
+        // 로그인됐는지 가린다(결정 0080, C4: 사용자가 시작한 넘겨받기도 열린 탭의 계정마다). 탭을 닫기 전에 본다.
+        self.hand.reset();
+        self.logins.handover_finished(&urls).await;
         let result = self.browser().set_handover(false).await;
         self.activity(
             "handover_end",
@@ -1032,10 +1047,15 @@ impl BrowserTools {
 
     pub async fn handover_tabs(&self) -> Result<Vec<super::Tab>, String> {
         self.require_handover()?;
-        self.browser()
+        let tabs = self
+            .browser()
             .handover_tabs()
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // 넘겨받는 동안 연 주소(로그인 주소를 연 계정은 끝날 때 가리지 못하면 묻는다, 결정 0080 C4).
+        let urls: Vec<String> = tabs.iter().map(|t| t.url.clone()).collect();
+        self.logins.handover_seen(&urls);
+        Ok(tabs)
     }
 
     pub async fn handover_frame(&self, tab: &str) -> Result<super::Frame, String> {
@@ -1047,11 +1067,7 @@ impl BrowserTools {
     }
 
     pub async fn handover_input(&self, tab: &str, input: &super::HandInput) -> Result<(), String> {
-        self.require_handover()?;
-        self.browser()
-            .handover_input(tab, input)
-            .await
-            .map_err(|e| e.to_string())
+        self.hand_input(tab, input).await
     }
 
     fn require_handover(&self) -> Result<(), String> {
@@ -1188,6 +1204,34 @@ impl BrowserTools {
         crate::delegation::caller().filter(crate::delegation::bounded)
     }
 
+    /// 로그인을 위임한 것이 이 계정에 닿는가(결정 0080): 위임한 호스트가 계정의 로그인 영역에 든다(로그인
+    /// 호스트, 사용자가 확인한 호스트, 로그인 호스트와 같은 등록 도메인의 호스트). 내용 호스트에 위임을 주고
+    /// 로그인은 옆 호스트에서 하는 사이트(통합 로그인)가 이렇게 이어진다. `touch`면 쓴 것으로 적는다.
+    fn login_grant(
+        &self,
+        site: &super::SiteProfile,
+        touch: bool,
+    ) -> Option<lucia_store::SiteGrant> {
+        let store = self.store.lock().expect("store lock");
+        let now = Utc::now();
+        let found = site
+            .hosts
+            .iter()
+            .map(|h| h.trim_start_matches("*."))
+            .find_map(|h| crate::delegation::grant_for(&store, h, now).filter(|g| g.login))
+            .or_else(|| {
+                store
+                    .site_grants()
+                    .ok()?
+                    .into_iter()
+                    .find(|g| g.login && g.active(now) && site.in_realm(&g.host))
+            });
+        if touch && let Some(g) = &found {
+            let _ = store.touch_site_grant(&g.id, now);
+        }
+        found
+    }
+
     /// 이 호스트를 덮는 위임(쓴 것으로 적는다).
     fn grant(&self, host: &str) -> Option<lucia_store::SiteGrant> {
         let store = self.store.lock().expect("store lock");
@@ -1201,6 +1245,14 @@ impl BrowserTools {
         let c = self.bounded()?;
         let host = crate::delegation::host_of(url)?;
         if self.grant(&host).is_some() {
+            return None;
+        }
+        // 한 번에 묻기(결정 0078 A3 2절): 이 실행의 작업에만 허용한 호스트는 위임된 것처럼 읽는다.
+        if crate::bounds_request::site_granted(
+            &self.store.lock().expect("store lock"),
+            &c.run,
+            &host,
+        ) {
             return None;
         }
         Some(crate::delegation::request_egress(
@@ -1807,6 +1859,23 @@ impl BrowserTools {
             ),
             None => now + self.cfg.approval_ttl,
         };
+        // 문지기(결정 0078 A3): 사람 없는 실행이면 거절 기억·같은 사이트의 기다리는 카드·카드 예산을 본다.
+        let kept = match crate::asks::keep(
+            &self.store.lock().expect("store lock"),
+            self.cfg.tz,
+            crate::bounds::Item::BrowseAct,
+            &host,
+            KIND_BROWSER_ACTION,
+            unattended.as_ref().map(|c| c.run.as_str()),
+            unattended.is_none(),
+            now,
+        ) {
+            Ok(kept) => kept,
+            Err(text) => return Reply::Note(format!("하지 않았다. {text}")),
+        };
+        let expires_at = kept
+            .as_ref()
+            .map_or(expires_at, |k| k.expires(expires_at, now));
         let created = self.store.lock().expect("store lock").create_approval(
             &NewApproval {
                 id: id.clone(),
@@ -1828,6 +1897,15 @@ impl BrowserTools {
         );
         if let Err(e) = created {
             return Reply::Note(format!("승인 요청을 만들지 못했다: {e}"));
+        }
+        if let Some(k) = &kept {
+            k.tag(&self.store.lock().expect("store lock"), &id, now);
+            if k.deferred {
+                return Reply::Note(format!(
+                    "승인이 필요한 동작이다({why}). {}",
+                    crate::asks::DEFERRED_TEXT
+                ));
+            }
         }
         self.activity(
             "browser_approval",
@@ -1895,17 +1973,7 @@ impl BrowserTools {
         // 사람 없는 실행(결정 0011·0028): 사람이 로그인을 위임한 사이트만. 아무 주소로나 비밀번호 입력 링크를
         // 보내 피싱 통로가 되지 않게 한다.
         if crate::delegation::caller().is_some_and(|c| !c.human) {
-            let host = site
-                .hosts
-                .first()
-                .map(|h| h.trim_start_matches("*.").to_owned())
-                .unwrap_or_default();
-            let delegated = crate::delegation::grant_for(
-                &self.store.lock().expect("store lock"),
-                &host,
-                Utc::now(),
-            )
-            .is_some_and(|g| g.login);
+            let delegated = self.login_grant(&site, false).is_some();
             if !delegated {
                 return Reply::Note(format!(
                     "사람 없는 실행에서는 사용자가 로그인을 위임한 사이트만 로그인한다. {} 로그인이 필요하다고 사용자에게 알린다.",
@@ -1934,17 +2002,12 @@ impl BrowserTools {
         let unattended = crate::delegation::caller().filter(|c| !c.human);
         {
             // 로그인을 위임한 사이트면 누가 불렀든(대화 중이어도) 저장된 로그인으로 묻지 않고 다시 로그인한다.
-            let host = site
-                .hosts
-                .first()
-                .map(|h| h.trim_start_matches("*.").to_owned())
-                .unwrap_or_default();
             // 권한 모드(결정 0040): 엄격이면 위임의 "로그인"을 쓰지 않고, 해제이고 사람이 대화 중이면 저장된 로그인을
             // 묻지 않고 쓴다.
             let mode = crate::security::mode_for_caller(&self.store.lock().expect("store lock"));
             let human = crate::delegation::caller().is_some_and(|c| c.human);
             let delegated =
-                mode != crate::security::Mode::Strict && self.grant(&host).is_some_and(|g| g.login);
+                mode != crate::security::Mode::Strict && self.login_grant(site, true).is_some();
             let open = mode == crate::security::Mode::Open && human;
             if (delegated || open) && self.logins.has_saved(&site.id) {
                 self.activity(
@@ -1969,6 +2032,9 @@ impl BrowserTools {
                     ),
                     Ok(super::logins::SavedLogin::NeedsCode(note)) => format!(
                         "{name} 로그인에 인증 코드가 필요하다. {note} 사용자가 코드를 넣으면 다시 해야 하므로, 그렇다고 보고한다."
+                    ),
+                    Ok(super::logins::SavedLogin::Waiting(note)) => format!(
+                        "{name}은(는) 아직 로그인되지 않았다: 다른 기기의 승인을 기다리는 중이다. {note} 데몬이 지켜보다 로그인되면 사용자에게 알린다. 그렇다고 보고하고, 알림 뒤 다시 한다."
                     ),
                     Err(e) => format!("{name}에 저장된 로그인으로 다시 로그인하지 못했다: {e}"),
                 };
@@ -2074,5 +2140,7 @@ impl BrowserActionExec for BrowserTools {
     }
 }
 
+mod hand;
+mod recipe;
 #[cfg(test)]
 mod tests;

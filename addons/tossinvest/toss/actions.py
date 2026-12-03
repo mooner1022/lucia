@@ -24,6 +24,7 @@ from . import book as B
 from . import util
 from .bookguard import BookGuard
 from .client import TossApiError
+from .reserve import FEE_FALLBACK_RATE, parts_text, reserve_krw
 from .util import (bad, ceil_int, country_of, fmt_krw, fmt_money, fmt_qty, get_bool, get_date, get_dec, get_str, get_symbol,
                    plain, to_dec)
 
@@ -88,11 +89,26 @@ class Actions:
                 raise
             return None
 
-    def _check_limits(self, est_krw, add_krw):
-        """설정 한도 확인. 돌려주는 것은 오늘 장부 합계. 넘으면 AddonError."""
+    @staticmethod
+    def _autonomous(ctx):
+        """이 호출이 카드 없이(사용자가 도구를 자율로 두었다) 도는가."""
+        return bool(getattr(ctx, "autonomous", False))
+
+    def _fee_rate(self, country):
+        """수수료율(소수 비율). /commissions를 못 받으면 넉넉한 대체 값(FEE_FALLBACK_RATE)을 쓴다. 돌려주는 것은 (율, 받았는가)."""
+        rate = self._optional(lambda: self.svc.commission_rate(country))
+        return (FEE_FALLBACK_RATE, False) if rate is None else (rate, True)
+
+    def _check_limits(self, est_krw, add_krw, auto=False):
+        """설정 한도 확인. 돌려주는 것은 오늘 장부 합계. 넘으면 AddonError. auto는 실행 단계의 재확인용이다: 카드 없이 실행되는
+        요청은 고액(1억 원 이상)을 설정과 상관없이 받지 않는다(준비 단계는 고액을 카드로 돌린다)."""
         s = self.svc.settings
         if est_krw >= HARD_MAX_KRW:
             raise AddonError("max_order_amount", "예상 금액 %s이 토스의 최대 주문가능금액(30억 원)을 넘는다" % fmt_krw(est_krw))
+        if est_krw >= HIGH_VALUE_KRW and auto:
+            raise AddonError(
+                "high_value_refused",
+                "예상 금액 %s은 1억 원 이상 고액 주문이다. 카드 없이(자율) 도는 주문은 고액 확인 플래그를 쓰지 않아 받지 않는다" % fmt_krw(est_krw))
         if est_krw >= HIGH_VALUE_KRW and not s.allow_high_value:
             raise AddonError(
                 "high_value_refused",
@@ -116,11 +132,12 @@ class Actions:
             return ceil_int(native * fx), fx
         return ceil_int(native), None
 
-    def _card(self, title, lines, payload):
+    def _card(self, title, lines, payload, confirm=False):
+        """confirm=True면 도구가 자율이어도 데몬이 승인 카드로 돌린다(루시아 몫 밖의 동작·고액 확인 플래그가 든 요청)."""
         text = json.dumps(payload, indent=2, ensure_ascii=False)
         if len(text) > PAYLOAD_PRETTY_MAX:
             raise AddonError("payload_too_large", "실행 내용이 카드에 다 보이기에는 길다(%d자)" % len(text))
-        return Proposal(title=title[:CARD_TITLE_MAX], lines=lines[:CARD_LINES_MAX], payload=payload)
+        return Proposal(title=title[:CARD_TITLE_MAX], lines=lines[:CARD_LINES_MAX], payload=payload, confirm=confirm)
 
     def _payload(self, method, path, body, acct, est_krw, book="owner", book_krw=0):
         """카드에 보이고 그대로 실행될 값. est_krw(하루 장부용)·book(lucia|owner)·book_krw(루시아 몫 예약)는 토스에 보내지 않는다."""
@@ -225,14 +242,20 @@ class Actions:
             ref_price = price if otype == "LIMIT" else self.svc.last_price(symbol)[0]
             native = qty * ref_price
         est_krw, fx = self._to_krw(native, cur)
+        auto = self._autonomous(ctx)
         today = self._check_limits(est_krw, est_krw)
+        # 고액 확인 플래그가 드는 주문은 자율이어도 카드로 간다(아래 _card의 confirm). 카드 없이는 플래그를 쓰지 않는다
         confirm = s.allow_high_value and est_krw >= CONFIRM_FROM_KRW
+        rate, rate_got = self._fee_rate(country)
         st = self.guard.fresh()  # 루시아 몫: 정산한 뒤의 장부
         book, book_krw = "owner", Decimal(0)
-        buy_line = None
+        buy_line, unresolved_line = None, None
         if side == "BUY":
-            buy_line = self.guard.buy_line(self.guard.check_buy(st, est_krw), est_krw)
-            book, book_krw = "lucia", est_krw
+            unresolved_line = self.guard.unresolved_gate(st, auto)  # 카드 없이는 여기서 거절
+            market = otype == "MARKET" and amount is None  # 금액 주문은 금액이 정해져 있어 가격 여유가 필요 없다
+            book_krw = reserve_krw(native, cur, fx, market, rate)  # 수수료·환율·시장가 여유를 얹은 예약 금액
+            buy_line = self.guard.buy_line(self.guard.check_buy(st, book_krw), book_krw, parts_text(cur, market, rate))
+            book = "lucia"
 
         lines = ["종목: %s · %s" % (label, info.get("market"))]
         if amount is not None:
@@ -248,6 +271,8 @@ class Actions:
         lines.append(self._limit_line(est_krw, today))
         if buy_line:
             lines.append(buy_line)
+        if unresolved_line:
+            lines.append(unresolved_line)
 
         if otype == "LIMIT" and amount is None:
             lim = self._optional(lambda: self.svc.client.get("/api/v1/price-limits", "MARKET_DATA", params={"symbol": symbol}))
@@ -290,8 +315,7 @@ class Actions:
                 if o.get("side") != side:
                     raise AddonError("opposite_pending_order_exists",
                                      "같은 종목에 반대 방향 미체결 주문(%s)이 있어 국내 주문은 거부된다. 먼저 취소한다" % o.get("orderId"))
-        rate = self._optional(lambda: self.svc.commission_rate(country))
-        if rate is not None:
+        if rate_got:
             lines.append("수수료 추정: 약 %s (수수료율 %s%%)" % (fmt_money(util.round2(native * rate), cur), plain(rate * 100)))
         warn = self._warning_line(symbol)
         if warn:
@@ -320,7 +344,9 @@ class Actions:
         else:
             desc = "%s주 시장가" % fmt_qty(qty)
         title = "%s %s %s" % (label, util.SIDE_KO[side], desc)
-        return self._card(title, lines, self._payload("POST", "/api/v1/orders", body, acct, est_krw, book, book_krw))
+        # 카드가 꼭 필요한 동작: 루시아 몫 밖(내 주식 매도)·고액 확인 플래그·결과 모름 예약이 남은 매수
+        return self._card(title, lines, self._payload("POST", "/api/v1/orders", body, acct, est_krw, book, book_krw),
+                          confirm=book == "owner" or bool(confirm) or bool(unresolved_line))
 
     def _open_order(self, order_id, acct):
         o = self.svc.client.get("/api/v1/orders/" + util.quote(order_id), "ORDER_HISTORY", account=acct) or {}
@@ -329,12 +355,13 @@ class Actions:
         return o
 
     def _order_native(self, o):
-        """주문의 (원래 금액, 통화). 지정가는 수량 × 가격, 금액 주문은 금액. 시장가는 모른다(None)."""
+        """주문의 (원래 금액, 통화). 지정가는 수량 × 가격, 금액 주문은 금액. 시장가 수량 주문은 모른다(None).
+        수량 × 가격을 먼저 본다: 실제 토스는 국내 지정가에도 orderAmount를 채운다(사양과 다르다, 2026-11-27 운영)."""
         cur = o.get("currency", "KRW")
-        if o.get("orderAmount"):
-            return to_dec(o["orderAmount"]), cur
         qty, price = to_dec(o.get("quantity")), to_dec(o.get("price"))
-        return (qty * price if qty is not None and price is not None else None), cur
+        if qty is not None and qty > 0 and price is not None:
+            return qty * price, cur
+        return to_dec(o.get("orderAmount")), cur
 
     def prepare_modify(self, params, ctx=None):
         s = self.svc.settings
@@ -372,8 +399,9 @@ class Actions:
         old_native, _ = self._order_native(o)
         old_krw = self._to_krw(old_native, cur)[0] if old_native is not None else Decimal(0)
         add = max(Decimal(0), est_krw - old_krw)  # 하루 장부에는 늘어난 만큼만 더한다
+        auto = self._autonomous(ctx)
         today = self._check_limits(est_krw, add)
-        confirm = s.allow_high_value and est_krw >= CONFIRM_FROM_KRW
+        confirm = s.allow_high_value and est_krw >= CONFIRM_FROM_KRW  # 고액 확인 플래그가 들면 자율이어도 카드로
 
         # 루시아 몫: 루시아가 낸 주문(장부에 있는 것)이면 예약·수량을 장부에서 확인하고, 아니면 내 주문이다.
         st = self.guard.fresh()
@@ -381,17 +409,23 @@ class Actions:
         if entry is not None and B.dec(entry["acct_qty"]) > 0:
             # 일부 체결된 루시아 몫 주문: 정정하면 새 주문 번호의 체결 기록·수량이 어떻게 이어지는지 문서에 없어 장부가 어긋날 수 있다
             raise AddonError("lucia_partial_modify", "일부 체결된 루시아 몫 주문(%s주 체결)은 정정하지 않는다. 취소하고 새로 낸다" % fmt_qty(entry["acct_qty"]))
-        book, book_krw, book_line = "owner", Decimal(0), None
+        book, book_krw, book_line, unresolved_line = "owner", Decimal(0), None, None
         if o.get("side") == "BUY":
             if entry is None:
                 if add > 0:
                     raise AddonError("lucia_untracked_buy", "이 매수 주문은 루시아가 낸 것이 아니라 금액을 늘릴 수 없다. 취소하고 새로 낸다")
             else:
-                need = max(Decimal(0), est_krw - B.dec(entry["reserved_krw"]))
+                rate, _ = self._fee_rate(country)
+                market = otype == "MARKET"
+                new_res = reserve_krw(native, cur, fx, market, rate)  # 정정 뒤 예약(수수료·여유 포함)
+                need = max(Decimal(0), new_res - B.dec(entry["reserved_krw"]))
+                if need > 0:
+                    unresolved_line = self.guard.unresolved_gate(st, auto)
                 avail = self.guard.check_buy(st, need)
-                book, book_krw = "lucia", est_krw
-                book_line = "루시아 가용 금액 %s → 정정 뒤 %s(예약 %s → %s)" % (
-                    fmt_krw(avail), fmt_krw(avail - need), fmt_krw(entry["reserved_krw"]), fmt_krw(est_krw))
+                book, book_krw = "lucia", new_res
+                book_line = "루시아 가용 금액 %s → 정정 뒤 %s(예약 %s → %s: %s 포함)" % (
+                    fmt_krw(avail), fmt_krw(avail - need), fmt_krw(entry["reserved_krw"]), fmt_krw(new_res),
+                    parts_text(cur, market, rate))
         elif entry is not None:
             _, book_line = self.guard.sell_attribution(st, o["symbol"], base_qty, False, None, exclude=entry["key"])
             book = "lucia"
@@ -417,6 +451,8 @@ class Actions:
             fmt_krw(s.max_order_krw), fmt_krw(add), fmt_krw(today + add), fmt_krw(s.daily_max_krw)))
         if book_line:
             lines.append(book_line)
+        if unresolved_line:
+            lines.append(unresolved_line)
         if otype == "LIMIT":
             lim = self._optional(lambda: self.svc.client.get("/api/v1/price-limits", "MARKET_DATA", params={"symbol": o["symbol"]}))
             if lim:
@@ -434,7 +470,8 @@ class Actions:
         if confirm:
             body["confirmHighValueOrder"] = True
         path = "/api/v1/orders/%s/modify" % util.quote(order_id)
-        return self._card("%s 주문 정정 → %s" % (label, new[4:]), lines, self._payload("POST", path, body, acct, add, book, book_krw))
+        return self._card("%s 주문 정정 → %s" % (label, new[4:]), lines, self._payload("POST", path, body, acct, add, book, book_krw),
+                          confirm=book == "owner" or bool(confirm) or bool(unresolved_line))
 
     def prepare_cancel(self, params, ctx=None):
         order_id = self._order_id(params)
@@ -452,7 +489,8 @@ class Actions:
         mine = B.find_by_order_id(self.svc.book.snapshot(), order_id) is not None  # 취소는 정산 없이 장부만 본다
         lines.append("루시아 몫 주문: 취소되면 예약·매도 수량 묶음이 풀린다" if mine else "내 주문(루시아 몫 아님)")
         path = "/api/v1/orders/%s/cancel" % util.quote(order_id)
-        return self._card("%s 주문 취소" % label, lines, self._payload("POST", path, {}, acct, 0, "lucia" if mine else "owner", 0))
+        return self._card("%s 주문 취소" % label, lines, self._payload("POST", path, {}, acct, 0, "lucia" if mine else "owner", 0),
+                          confirm=not mine)  # 루시아가 낸 주문이 아니면(내 주문) 카드로
 
     # ── 조건 주문 ─────────────────────────────────────────
 
@@ -509,17 +547,22 @@ class Actions:
         legs = [first] + ([second] if second else [])
         native = max(qty * (lg["order_price"] if lg["order_price"] is not None else lg["trigger"]) for lg in legs)
         est_krw, fx = self._to_krw(native, cur)
+        auto = self._autonomous(ctx)
         today = self._check_limits(est_krw, est_krw)  # 조건 주문은 등록할 때 센다(발동 여부와 무관, 취소해도 돌려주지 않는다)
-        confirm = s.allow_high_value and est_krw >= CONFIRM_FROM_KRW
+        confirm = s.allow_high_value and est_krw >= CONFIRM_FROM_KRW  # 고액 확인 플래그가 들면 자율이어도 카드로
 
         # 루시아 몫: 매수 조건은 원금에서 예약(발동할 때까지 묶는다), 매도 조건은 루시아 몫 수량 안에서만(내 주식은 from_owner)
         st = self.guard.fresh()
         buy_native = max((qty * (lg["order_price"] if lg["order_price"] is not None else lg["trigger"])
                           for lg in legs if lg["side"] == "BUY"), default=Decimal(0))
-        buy_krw = ceil_int(buy_native * fx) if fx else ceil_int(buy_native)
+        buy_krw, unresolved_line = Decimal(0), None
         book, book_line = "lucia", None
         if buy_native > 0:
-            book_line = self.guard.buy_line(self.guard.check_buy(st, buy_krw), buy_krw)
+            rate, _ = self._fee_rate(country)
+            market = otype == "MARKET"  # 시장가 조건은 감시가로 어림하므로 시장가 여유를 얹는다
+            buy_krw = reserve_krw(buy_native, cur, fx, market, rate)  # 수수료·환율·시장가 여유를 얹은 예약 금액
+            unresolved_line = self.guard.unresolved_gate(st, auto)
+            book_line = self.guard.buy_line(self.guard.check_buy(st, buy_krw), buy_krw, parts_text(cur, market, rate))
         if ctype in ("SINGLE", "OCO") and first["side"] == "SELL":
             actual = None
             if from_owner:
@@ -541,6 +584,8 @@ class Actions:
         lines.append(self._limit_line(est_krw, today))
         if book_line:
             lines.append(book_line)
+        if unresolved_line:
+            lines.append(unresolved_line)
         lines.append("발동하면 사람 확인 없이 주문이 나간다. 국내는 KRX 정규장에서만, 미국은 거래 가능한 모든 시간대에 발동한다")
         warn = self._warning_line(symbol)
         if warn:
@@ -561,7 +606,8 @@ class Actions:
         if confirm:
             body["confirmHighValueOrder"] = True
         title = "%s %s 조건 주문 %s주(만료 %s)" % (label, ctype, fmt_qty(qty), expire.isoformat())
-        return self._card(title, lines, self._payload("POST", "/api/v1/conditional-orders", body, acct, est_krw, book, buy_krw))
+        return self._card(title, lines, self._payload("POST", "/api/v1/conditional-orders", body, acct, est_krw, book, buy_krw),
+                          confirm=book == "owner" or bool(confirm) or bool(unresolved_line))
 
     def prepare_conditional_cancel(self, params, ctx=None):
         cid = get_str(params, "conditional_order_id")
@@ -576,7 +622,8 @@ class Actions:
         mine = B.find_cond(self.svc.book.snapshot(), cid) is not None
         lines.append("루시아 몫 조건 주문: 취소되면 예약·매도 수량 묶음이 풀린다" if mine else "내 조건 주문(루시아 몫 아님)")
         path = "/api/v1/conditional-orders/%s" % util.quote(cid)
-        return self._card("%s 조건 주문 취소" % label, lines, self._payload("DELETE", path, None, acct, 0, "lucia" if mine else "owner", 0))
+        return self._card("%s 조건 주문 취소" % label, lines, self._payload("DELETE", path, None, acct, 0, "lucia" if mine else "owner", 0),
+                          confirm=not mine)  # 루시아가 건 조건 주문이 아니면 카드로
 
     # ── 실행 ──────────────────────────────────────────────
 
@@ -668,8 +715,14 @@ class Actions:
         if prior:  # 같은 승인을 다시 실행하라고 해도 두 번 보내지 않는다
             return Result(text="이미 실행한 승인이다(결과 id %s). 다시 보내지 않았다" % prior.get("result_id"),
                           data={"duplicate": True, "result_id": prior.get("result_id")})
+        auto = self._autonomous(ctx)
+        if auto:  # 카드 없이 실행되는 호출은 루시아 몫 안의 동작만, 고액 확인 플래그 없이만
+            if p["book"] != "lucia":
+                raise AddonError("autonomous_out_of_book", "루시아 몫 밖의 동작(내 주식·내 주문)은 카드 없이 실행하지 않는다. 카드로 청한다")
+            if isinstance(p["body"], dict) and p["body"].get("confirmHighValueOrder"):
+                raise AddonError("high_value_refused", "고액 주문 확인 플래그가 든 요청은 카드 없이 실행하지 않는다")
         if p["est"] > 0:
-            self._check_limits(p["est"], p["est"])  # 카드를 여럿 올려 둔 뒤 잇달아 승인해도 한도를 넘지 않게 다시 본다
+            self._check_limits(p["est"], p["est"], auto)  # 카드를 여럿 올려 둔 뒤 잇달아 승인해도 한도를 넘지 않게 다시 본다
         if isinstance(p["body"], dict) and p["body"].get("confirmHighValueOrder") and not self.svc.settings.allow_high_value:
             # 카드를 올린 뒤 '고액 주문 허용'을 껐다. 정정은 est_krw가 늘어난 금액뿐이라 위의 확인으로는 걸리지 않는다
             raise AddonError("high_value_refused", "고액 주문 확인 플래그가 든 요청인데 설정의 '고액 주문 허용'이 꺼져 있어 실행하지 않는다")
@@ -681,7 +734,7 @@ class Actions:
         guard, tracked = self.guard, spec.kind not in ("order_cancel", "conditional_order_cancel")
         with self.svc.book.lock:  # 정산 → 원금 확인 → 전송 → 장부 기록을 한 덩이로(카드를 잇달아 승인해도 원금을 넘지 않게)
             if tracked:
-                guard.check_commit(spec.kind, p, body, guard.fresh())
+                guard.check_commit(spec.kind, p, body, guard.fresh(), auto)
             try:
                 result = self._send(spec, p, body, cid)
             except AddonError as e:
@@ -704,7 +757,7 @@ class Actions:
         return Result(text=text + lucia_note + note, data=data)
 
     def _book_unknown(self, spec, p, body):
-        """결과 모름: 루시아 몫 주문이면 예약만 번호 없이 잡아 둔다(정산이 나중에 그 주문을 찾거나 30분 뒤 푼다)."""
+        """결과 모름: 루시아 몫 주문이면 예약만 번호 없이 잡아 둔다(정산이 나중에 그 주문을 찾거나, 완전한 목록에 없음을 확인할 때까지 계속 잡아 둔다)."""
         try:
             if spec.kind == "order_place" and p["book"] == "lucia":
                 self.guard.record_place(body, None, p["book_krw"], unknown=True)

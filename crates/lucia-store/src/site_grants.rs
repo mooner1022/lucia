@@ -1,6 +1,6 @@
 //! 사이트 위임(결정 0028): 사람이 한 번 허용한 사이트를 사람 없는 실행이 다시 묻지 않고 쓴다.
 //!
-//! 허용은 그 호스트와 하위 도메인이다(공개 접미사 목록 없이, 사람이 고른 호스트 그대로). 만들기·넓히기는
+//! 허용은 그 호스트와 하위 도메인이다(사람이 고른 호스트 그대로. 공용 접미사 하나만 주는 것은 받지 않는다). 만들기·넓히기는
 //! 데몬이 사람의 카드 승인이나 관리 페이지에서만 부른다. 여기는 저장과 판단만 한다.
 
 use chrono::{DateTime, Duration, Utc};
@@ -54,7 +54,8 @@ pub fn covers(granted: &str, host: &str) -> bool {
 }
 
 /// 허용할 수 있는 호스트 이름인가(점이 있는 이름, 글자·숫자·하이픈·점만). 최상위 도메인 하나(`kr`)나
-/// 흔한 2단 접미사 하나(`ac.kr`, `co.kr`)만 주는 것은 받지 않는다(그 아래 모든 사이트가 열린다).
+/// 공용 접미사 하나(`ac.kr`, `co.uk`, `github.io`)만 주는 것은 받지 않는다(그 아래 모든 사이트가 열린다).
+/// 공용 접미사는 목록으로 가린다(결정 0080).
 pub fn valid_host(host: &str) -> std::result::Result<String, String> {
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     if h.is_empty() || h.len() > 253 {
@@ -72,16 +73,14 @@ pub fn valid_host(host: &str) -> std::result::Result<String, String> {
     if labels.len() < 2 {
         return Err(format!("점 있는 호스트여야 한다: {h}"));
     }
-    const SECOND_LEVEL: [&str; 12] = [
-        "ac", "co", "or", "go", "ne", "re", "pe", "com", "net", "org", "edu", "gov",
-    ];
-    if labels.len() == 2 && labels[1].len() == 2 && SECOND_LEVEL.contains(&labels[0]) {
+    if h.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Err("IP 주소는 허용하지 않는다".into());
+    }
+    // 공용 접미사 그 자체(`ac.kr`, `co.uk`, `github.io`)는 등록 도메인이 없다(결정 0080: 목록으로 가린다).
+    if crate::site_accounts::registrable_domain(&h).is_none() {
         return Err(format!(
             "{h}는 공용 접미사라 그 아래 사이트를 모두 열게 된다. 사이트 호스트를 준다"
         ));
-    }
-    if h.parse::<std::net::Ipv4Addr>().is_ok() {
-        return Err("IP 주소는 허용하지 않는다".into());
     }
     Ok(h)
 }
@@ -358,6 +357,9 @@ mod tests {
             "1.2.3.4",
             "exa mple.com",
             ".x.com",
+            "co.uk",
+            "com.au",
+            "github.io",
         ] {
             assert!(valid_host(bad).is_err(), "{bad}");
         }
@@ -366,6 +368,8 @@ mod tests {
             "lms.example.ac.kr",
             "example.ac.kr",
             "x.co.kr",
+            "me.github.io",
+            "example.co.uk",
         ] {
             assert!(valid_host(ok).is_ok(), "{ok}");
         }

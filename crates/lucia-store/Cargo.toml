@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 lucia-core.workspace = true
 chrono = { version = "0.4.45", features = ["serde"] }
+# 공용 접미사 목록(등록 도메인 판정, 결정 0080). 목록이 크레이트 안에 들어 있다.
+psl = "2.1"
 rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -1,10 +1,11 @@
 <script lang="ts">
   import type { PageData } from '../lib/types';
   import type { ExtraMemoryEntry, ExtraMemoryMissing } from '../lib/types.gen';
-  import { Confirm, Empty, Item, Items, KV, KVRow, Page, Section, Time } from '../ui';
+  import { Callout, Confirm, Empty, Item, Items, KV, KVRow, Page, PostButton, Section, Time } from '../ui';
   import { parseMemoryText, type Inline } from './MemoryEntryText';
 
-  // 기억 항목 하나: 내용(요약·세부 정보), 변경 기록(예전 개정으로 되돌리기), 지우기. 없는 항목이면 그 안내.
+  // 기억 항목 하나: 내용(요약·세부 정보), 변경 기록(예전 개정으로 되돌리기), 보관함으로·되살리기(결정 0079), 지우기.
+  // 없는 항목이면 그 안내.
   let { data }: { data: PageData<ExtraMemoryEntry | ExtraMemoryMissing> } = $props();
   const found = $derived.by(() => {
     const extra = data.extra;
@@ -22,6 +23,11 @@
   {@const entry = found.entry}
   <Page title={entry.title} desc={`${entry.ui.section_label} · [[${entry.slug}]]`} {back}>
     {#snippet actions()}
+      {#if entry.ui.archived}
+        <PostButton action={`/memory/${entry.slug}/unarchive`} icon="refresh">되살리기</PostButton>
+      {:else}
+        <PostButton action={`/memory/${entry.slug}/archive`} icon="archive">보관함으로</PostButton>
+      {/if}
       <Confirm
         action={`/memory/${entry.slug}/delete`}
         label="지우기"
@@ -32,6 +38,9 @@
     {/snippet}
 
     <Section id="entry" title="내용" icon="memory">
+      {#if entry.ui.archived}
+        <Callout tone="info" title="보관함에 있는 항목입니다">Lucia의 색인에 실리지 않습니다. Lucia가 찾거나 읽을 수는 있습니다.</Callout>
+      {/if}
       <KV>
         <KVRow label="마지막 업데이트"><Time at={entry.updated_at} /></KVRow>
         <KVRow label="요약">{entry.summary}</KVRow>

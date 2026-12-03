@@ -286,6 +286,27 @@ async function apiLogin(ctx) {
 
 // ---------- 화면 도구 ----------
 /** 앱이 그릴 것을 다 그릴 때까지(제목이 생기고 진행 막대가 사라질 때). */
+/**
+ * 다루려는 것을 화면에 보이게 한다. 타일(Board·Tile)의 닫힌 "자세히" 창 안에 든 것이면 사람이 하듯 그 타일을 눌러 창을 연다.
+ * 다른 타일의 창이 열려 있으면 먼저 닫는다(열린 창은 바깥을 누르지 못하게 막는다).
+ */
+async function show(locator) {
+  const target = locator.first();
+  const closed = await target
+    .evaluate((el) => {
+      for (const d of document.querySelectorAll('dialog[data-tile][open]')) if (!d.contains(el)) d.close();
+      const own = el.closest('dialog[data-tile]');
+      return !!own && !own.open;
+    })
+    .catch(() => false);
+  if (closed) {
+    const face = target.locator('xpath=ancestor::dialog[@data-tile][1]/preceding-sibling::button[1]');
+    await face.scrollIntoViewIfNeeded();
+    await face.click();
+  }
+  await target.scrollIntoViewIfNeeded();
+}
+
 async function settled(ctx) {
   await ctx.page.locator('main#main h1').first().waitFor();
   await ctx.page.locator('[role=progressbar]').waitFor({ state: 'detached' }).catch(() => {});
@@ -706,7 +727,7 @@ async function runViewport(vp) {
         await open(ctx, spec.page);
         const form = page.locator(`form[action="${spec.action}"]`);
         const box = form.locator(`input[type=checkbox][name=${spec.field}]`);
-        await box.scrollIntoViewIfNeeded();
+        await show(box);
         // 끈 채로 보낸다: 필드가 없어야 한다.
         await box.setChecked(false);
         let mark = ctx.reqs.length;
@@ -720,7 +741,7 @@ async function runViewport(vp) {
         await open(ctx, spec.page);
         const again = page.locator(`form[action="${spec.action}"]`);
         const box2 = again.locator(`input[type=checkbox][name=${spec.field}]`);
-        await box2.scrollIntoViewIfNeeded();
+        await show(box2);
         await box2.setChecked(false);
         await box2.setChecked(true);
         const value = await box2.evaluate((el) => el.value);
@@ -761,13 +782,13 @@ async function runViewport(vp) {
       const csrf = await csrfOf(ctx);
       const confirmForm = page.locator('form[action^="/routines/"][action$="/remove"]').first();
       const action = await confirmForm.getAttribute('action');
-      const dialog = confirmForm.locator('xpath=ancestor::dialog');
+      const dialog = confirmForm.locator('xpath=ancestor::dialog[1]');
       const opener = dialog.locator('xpath=preceding-sibling::button[1]');
       const state = () =>
         dialog.evaluate((d) => ({ open: d.open, modal: d.matches(':modal'), focusIn: d.contains(document.activeElement), focus: document.activeElement?.tagName }));
       const mark = ctx.reqs.length;
       const openIt = async () => {
-        await opener.scrollIntoViewIfNeeded();
+        await show(opener);
         await opener.click();
         await until(async () => (await state()).open, '첫 단추를 눌러도 묻는 창이 열리지 않는다');
       };
@@ -937,7 +958,7 @@ async function runViewport(vp) {
         await open(ctx, '/start');
         const csrf = await csrfOf(ctx);
         const confirmForm = page.locator('form[action="/profile/avatar/remove"]');
-        const dialog = confirmForm.locator('xpath=ancestor::dialog');
+        const dialog = confirmForm.locator('xpath=ancestor::dialog[1]');
         const mark = ctx.reqs.length;
         await page.getByRole('button', { name: '그림 지우기' }).first().click();
         await until(() => dialog.evaluate((d) => d.open), '"그림 지우기"를 눌러도 묻는 창이 열리지 않는다');
@@ -1044,7 +1065,7 @@ async function runViewport(vp) {
         // toss.orders는 확인 전인 도구다: 등급을 고르기 전에는 보내지지 않는다.
         const form = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.orders"])');
         const grade = form.locator('select[name=grade]');
-        await grade.scrollIntoViewIfNeeded();
+        await show(grade);
         eq(await grade.inputValue(), '', '확인 전인 도구의 미리 고른 등급');
         let mark = ctx.reqs.length;
         await form.getByRole('button', { name: '등급 저장' }).click();
@@ -1062,15 +1083,74 @@ async function runViewport(vp) {
         eq(body.get('csrf'), csrf, '보낸 csrf');
         eq(body.get('back'), '/addons', '보낸 back');
         await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        // 읽기 도구에는 자율 상자가 없다(애드온이 한도를 선언한 쓰기·돈 도구에만 있다).
+        eq(await form.locator('input[type=checkbox][name=autonomous]').count(), 0, '읽기 도구의 자율 상자 수');
         // 이미 등급이 있는 도구: 지금 등급이 미리 골라져 있고, 끈 체크 상자는 본문에 들어가지 않는다.
         await open(ctx, '/addons');
         const known = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.accounts"])');
+        await show(known);
         eq(await known.locator('select[name=grade]').inputValue(), 'read', '확정한 도구의 미리 고른 등급');
         mark = ctx.reqs.length;
         await known.getByRole('button', { name: '등급 저장' }).click();
         const again = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/tool'));
         eq(again.get('grade'), 'read', '다시 보낸 grade');
         ok(!again.has('unattended'), '끈 체크 상자의 unattended가 본문에 들어 있다');
+        ok(!again.has('autonomous'), '자율 상자가 없는 도구의 autonomous가 본문에 들어 있다');
+        // 자율로 둘 수 있는 돈 도구(toss.order_cancel, 확인 전): 자율 상자를 켜 보낸다.
+        await open(ctx, '/addons');
+        const money = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.order_cancel"])');
+        await show(money);
+        const auto = money.locator('input[type=checkbox][name=autonomous]');
+        eq(await auto.count(), 1, '자율로 둘 수 있는 도구의 자율 상자 수');
+        ok(!(await auto.isChecked()), '꺼 둔 도구의 자율 상자가 켜져 있다');
+        await money.locator('select[name=grade]').selectOption('money');
+        await auto.check();
+        await money.locator('input[type=checkbox][name=unattended]').check();
+        mark = ctx.reqs.length;
+        await money.getByRole('button', { name: '등급 저장' }).click();
+        const autonomous = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/tool'));
+        eq(autonomous.get('tool'), 'toss.order_cancel', '보낸 tool');
+        eq(autonomous.get('grade'), 'money', '보낸 grade');
+        eq(autonomous.get('autonomous'), 'on', '보낸 autonomous');
+        eq(autonomous.get('unattended'), 'on', '보낸 unattended');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
+        // 이미 자율인 도구(toss.order_place): 상자가 켜져 있고, 끄고 보내면 본문에 autonomous가 없다.
+        await open(ctx, '/addons');
+        const on = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.order_place"])');
+        await show(on);
+        ok(await on.locator('input[type=checkbox][name=autonomous]').isChecked(), '자율인 도구의 자율 상자가 꺼져 있다');
+        await on.locator('input[type=checkbox][name=autonomous]').uncheck();
+        mark = ctx.reqs.length;
+        await on.getByRole('button', { name: '등급 저장' }).click();
+        const off = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/tool'));
+        eq(off.get('grade'), 'money', '다시 보낸 grade');
+        ok(!off.has('autonomous'), '끈 자율 상자의 autonomous가 본문에 들어 있다');
+      });
+    });
+    await step(ctx, '8f2 애드온: 돈 동작 하루 상한 폼(/addons/toss/limit)', { m: false }, async () => {
+      await withSet('full', async () => {
+        await open(ctx, '/addons');
+        const csrf = await csrfOf(ctx);
+        const form = page.locator('form[action="/addons/toss/limit"]');
+        const input = form.locator('input[name=money_daily_max]');
+        await show(input);
+        eq(await input.inputValue(), '5', '지금 상한');
+        eq(await input.getAttribute('min'), '1', 'min');
+        eq(await input.getAttribute('max'), '500', 'max');
+        // 범위 밖은 브라우저가 막는다.
+        let mark = ctx.reqs.length;
+        await input.fill('501');
+        await form.getByRole('button', { name: '상한 저장' }).click();
+        await sleep(700);
+        eq(postsTo(ctx, mark, '/addons/toss/limit').length, 0, '범위 밖인데 POST가 갔다');
+        await input.fill('42');
+        mark = ctx.reqs.length;
+        await form.getByRole('button', { name: '상한 저장' }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/toss/limit'));
+        eq(body.get('money_daily_max'), '42', '보낸 money_daily_max');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        eq(body.get('back'), '/addons', '보낸 back');
+        await expectFlash(ctx, { tone: 'bad', text: ADDONS_OFF });
       });
     });
     await step(ctx, '8g 애드온: 지우기 묻는 창(확인 칸·체크 상자, /addons/toss/remove)', {}, async () => {
@@ -1078,10 +1158,10 @@ async function runViewport(vp) {
         await open(ctx, '/addons');
         const csrf = await csrfOf(ctx);
         const form = page.locator('form[action="/addons/toss/remove"]');
-        const dialog = form.locator('xpath=ancestor::dialog');
+        const dialog = form.locator('xpath=ancestor::dialog[1]');
         const opener = dialog.locator('xpath=preceding-sibling::button[1]');
         const isOpen = () => dialog.evaluate((d) => d.open);
-        await opener.scrollIntoViewIfNeeded();
+        await show(opener);
         await opener.click();
         await until(isOpen, '지우기를 눌러도 묻는 창이 열리지 않는다');
         let mark = ctx.reqs.length;
@@ -1106,6 +1186,7 @@ async function runViewport(vp) {
       await withSet('full', async () => {
         await open(ctx, '/addons');
         const save = page.locator('form[action="/addons/toss/secret"]:has(input[name=name][value=app_key]):has(input[type=password])');
+        await show(save);
         await save.locator('input[type=password][name=value]').fill('sk-flow-test');
         let mark = ctx.reqs.length;
         await save.getByRole('button', { name: '저장' }).click();
@@ -1117,8 +1198,8 @@ async function runViewport(vp) {
         // 지우기(묻는 창): name과 clear=1.
         await open(ctx, '/addons');
         const clear = page.locator('form[action="/addons/toss/secret"]:has(input[name=clear])').first();
-        const dialog = clear.locator('xpath=ancestor::dialog');
-        await dialog.locator('xpath=preceding-sibling::button[1]').scrollIntoViewIfNeeded();
+        const dialog = clear.locator('xpath=ancestor::dialog[1]');
+        await show(dialog.locator('xpath=preceding-sibling::button[1]'));
         await dialog.locator('xpath=preceding-sibling::button[1]').click();
         mark = ctx.reqs.length;
         await dialog.getByRole('button', { name: '지우기' }).click();
@@ -1130,7 +1211,7 @@ async function runViewport(vp) {
         // 설치 확인(업데이트 검토): 판과 accept가 숨은 값으로 간다.
         await open(ctx, '/addons');
         const accept = page.locator('form[action="/addons/papers/confirm"]:has(input[name=accept][value="1"])');
-        await accept.scrollIntoViewIfNeeded();
+        await show(accept);
         mark = ctx.reqs.length;
         await accept.getByRole('button').click();
         body = bodyOf(await exactlyOnePost(ctx, mark, '/addons/papers/confirm'));
@@ -1140,7 +1221,1060 @@ async function runViewport(vp) {
       });
     });
 
+    // ===== 8i~8k. 자율(결정 0078)과 의제 =====
+    // 이 단계들은 시험 데이터 대신 실제 처리기가 임시 저장소로 답하는 묶음(`live`)을 쓴다: 쓴 것이 화면에 다시 보여야 하기 때문이다.
+    // 저장소는 단계와 화면 크기가 함께 쓰므로, 단계마다 원래대로 돌려 둔다(중간에 실패해도 finally가 돌려 놓는다).
+    const LIVE = { Accept: 'application/json', 'x-fixture-set': 'live' };
+    const liveGet = async (path) => (await ctx.context.request.get(`${ctx.base}${path}`, { headers: LIVE })).json();
+    const livePost = async (path, form) => ctx.context.request.post(`${ctx.base}${path}`, { form: { csrf: await csrfOf(ctx), ...form }, headers: LIVE, maxRedirects: 0 });
+    const hasBadge = (scope, text) => scope.locator('.badge').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) });
+
+    await step(ctx, '8h2 로그인: 2단계 수단 저장(고르기·발신자)·TOTP 비밀(암호 칸)·지우기', { m: false }, async () => {
+      // 시험 데이터 서버에는 브라우저가 없어 처리기가 "브라우저가 꺼져 있다"로 답한다. 폼이 보내는 값만 본다.
+      const LOGINS_OFF = '브라우저가 꺼져 있다';
+      await withSet('full', async () => {
+        await open(ctx, '/logins');
+        const csrf = await csrfOf(ctx);
+        const order = page.locator('section#login-factors form[action="/logins/www.example.com/factors"]');
+        await show(order);
+        await order.locator('select[name=order]').selectOption('mail');
+        await order.locator('input[name=mail_sender]').fill('@bank.example');
+        let mark = ctx.reqs.length;
+        await order.getByRole('button', { name: '수단 저장' }).click();
+        let body = bodyOf(await exactlyOnePost(ctx, mark, '/logins/www.example.com/factors'));
+        eq(body.get('order'), 'mail', '보낸 order');
+        eq(body.get('mail_sender'), '@bank.example', '보낸 mail_sender');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        await expectFlash(ctx, { tone: 'bad', text: LOGINS_OFF });
+        // TOTP 비밀: 암호 칸, 쓰기만.
+        await open(ctx, '/logins');
+        const totp = page.locator('section#login-factors form[action="/logins/quasarzone/totp"]');
+        const secret = totp.locator('input[type=password][name=secret]');
+        await show(totp);
+        eq(await secret.inputValue(), '', 'TOTP 칸이 비어 있지 않다');
+        await secret.fill('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+        mark = ctx.reqs.length;
+        await totp.getByRole('button', { name: '넣기' }).click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, '/logins/quasarzone/totp'));
+        eq(body.get('secret'), 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', '보낸 secret');
+        await expectFlash(ctx, { tone: 'bad', text: LOGINS_OFF });
+        // 지우기(묻는 창): 들어 있는 계정에만.
+        await open(ctx, '/logins');
+        ok(!(await page.locator('form[action="/logins/quasarzone/totp/remove"]').count()), 'TOTP가 없는 계정에 지우기가 있다');
+        const remove = page.locator('form[action="/logins/www.example.com/totp/remove"]');
+        const dialog = remove.locator('xpath=ancestor::dialog[1]');
+        await show(dialog.locator('xpath=preceding-sibling::button[1]'));
+        await dialog.locator('xpath=preceding-sibling::button[1]').click();
+        mark = ctx.reqs.length;
+        await dialog.getByRole('button', { name: '지우기' }).click();
+        await exactlyOnePost(ctx, mark, '/logins/www.example.com/totp/remove');
+        await expectFlash(ctx, { tone: 'bad', text: LOGINS_OFF });
+      });
+    });
+    await step(ctx, '8i 자율: 자율 멈춤 → 멈춤 안내 → 다시 켜기(/autonomy/pause)', {}, async () => {
+      await withSet('live', async () => {
+        try {
+          await open(ctx, '/autonomy');
+          eq(await h1Of(ctx), '자율', '제목');
+          const csrf = await csrfOf(ctx);
+          const pause = page.locator('section#pause');
+          eq(await pause.getByText('자율이 멈춰 있습니다').count(), 0, '처음부터 멈춰 있는 데몬이다');
+          eq(await hasBadge(pause, '켜짐').count(), 1, '켜짐 배지 수');
+          let mark = ctx.reqs.length;
+          await pause.getByRole('button', { name: '자율 멈춤' }).click();
+          const stop = await exactlyOnePost(ctx, mark, '/autonomy/pause');
+          eq(bodyOf(stop).get('on'), '1', '보낸 on');
+          eq(bodyOf(stop).get('csrf'), csrf, '보낸 csrf');
+          eq(bodyOf(stop).get('back'), '/autonomy', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: '자율을 멈췄습니다.' });
+          // 멈춤 안내와 [다시 켜기]가 서고 [자율 멈춤]은 사라진다. 문서를 새로 열어도 그대로다(저장소에 적혔다).
+          await open(ctx, '/autonomy');
+          await pause.getByText('자율이 멈춰 있습니다').waitFor();
+          eq(await hasBadge(pause, '멈춤').count(), 1, '멈춤 배지 수');
+          eq(await pause.getByRole('button', { name: '자율 멈춤' }).count(), 0, '멈춘 뒤에도 [자율 멈춤]이 있다');
+          mark = ctx.reqs.length;
+          await pause.getByRole('button', { name: '다시 켜기' }).click();
+          const resume = await exactlyOnePost(ctx, mark, '/autonomy/pause');
+          eq(bodyOf(resume).get('on'), '0', '보낸 on');
+          await expectFlash(ctx, { tone: 'ok', text: '자율을 다시 켰습니다.' });
+          await open(ctx, '/autonomy');
+          await pause.getByRole('button', { name: '자율 멈춤' }).waitFor();
+          eq(await pause.getByText('자율이 멈춰 있습니다').count(), 0, '다시 켠 뒤에도 멈춤 안내가 있다');
+          eq(await hasBadge(pause, '켜짐').count(), 1, '다시 켠 뒤의 켜짐 배지 수');
+        } finally {
+          await livePost('/autonomy/pause', { on: '0' }).catch(() => {});
+        }
+      });
+    });
+
+    await step(ctx, '8j 자율: 틀 한 항목의 수준 고르기 → 새로 열어 보기 → 되돌리기(/autonomy/bounds)', {}, async () => {
+      await withSet('live', async () => {
+        let pick = null;
+        try {
+          await open(ctx, '/autonomy');
+          const csrf = await csrfOf(ctx);
+          const bounds = page.locator('section#bounds');
+          // 고를 수 있는 수준이 둘 이상인 첫 항목.
+          const forms = bounds.locator('form[action="/autonomy/bounds"]');
+          const count = await forms.count();
+          for (let i = 0; i < count && !pick; i++) {
+            const form = forms.nth(i);
+            const options = await form.locator('select[name=level] option').evaluateAll((list) => list.map((o) => ({ value: o.value, label: (o.textContent ?? '').trim() })));
+            if (options.length < 2) continue;
+            pick = { item: await form.locator('input[name=item]').inputValue(), current: await form.locator('select[name=level]').inputValue(), options };
+          }
+          ok(pick, '수준을 고를 수 있는 항목이 없다');
+          const target = pick.options.find((o) => o.value !== pick.current);
+          const original = pick.options.find((o) => o.value === pick.current);
+          ok(target && original, `고르는 수준의 목록이 이상하다: ${JSON.stringify(pick)}`);
+          const formOf = () => bounds.locator(`form[action="/autonomy/bounds"]:has(input[name=item][value="${pick.item}"])`);
+          const rowOf = () => bounds.locator('tbody tr').filter({ has: page.locator(`form[action="/autonomy/bounds"] input[name=item][value="${pick.item}"]`) });
+          await show(formOf());
+          ok((await rowOf().innerText()).includes(original.label), `고치기 전 줄에 지금 수준 "${original.label}"이 없다`);
+          let mark = ctx.reqs.length;
+          await formOf().locator('select[name=level]').selectOption(target.value);
+          await formOf().getByRole('button', { name: '저장' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/bounds'));
+          eq(post.get('item'), pick.item, '보낸 item');
+          eq(post.get('level'), target.value, '보낸 level');
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/autonomy', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: '바꿨습니다.' });
+          // 문서를 새로 열어도 새 수준이다(저장소에 적혔다): 고르기 값과 줄의 "지금 수준"이 함께 바뀐다.
+          await open(ctx, '/autonomy');
+          await show(formOf());
+          eq(await formOf().locator('select[name=level]').inputValue(), target.value, '새로 연 뒤 고르기의 값');
+          ok((await rowOf().innerText()).includes(target.label), `새로 연 뒤 줄에 새 수준 "${target.label}"이 없다`);
+          // 원래 수준으로 돌려 놓는다.
+          mark = ctx.reqs.length;
+          await formOf().locator('select[name=level]').selectOption(original.value);
+          await formOf().getByRole('button', { name: '저장' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/bounds'));
+          eq(post.get('level'), original.value, '되돌리며 보낸 level');
+          await expectFlash(ctx, { tone: 'ok', text: '바꿨습니다.' });
+          await open(ctx, '/autonomy');
+          await show(formOf());
+          eq(await formOf().locator('select[name=level]').inputValue(), original.value, '되돌린 뒤 고르기의 값');
+          ok((await rowOf().innerText()).includes(original.label), `되돌린 뒤 줄에 원래 수준 "${original.label}"이 없다`);
+        } finally {
+          if (pick) await livePost('/autonomy/bounds', { item: pick.item, level: pick.current }).catch(() => {});
+        }
+      });
+    });
+
+    await step(ctx, '8k 의제: 넣기 → 순서 바꾸기 → 끝·접기 → 닫힌 의제 → 지우기(/autonomy/agenda…)', {}, async () => {
+      await withSet('live', async () => {
+        const A = '플로우 의제 가';
+        const B = '플로우 의제 나';
+        try {
+          await open(ctx, '/autonomy');
+          const csrf = await csrfOf(ctx);
+          const agenda = page.locator('section#agenda');
+          // 열린 의제의 줄(닫힌 의제 상자 안의 줄은 뺀다)과 그 제목들.
+          const titles = () => agenda.evaluate((el) => [...el.querySelectorAll('li')].filter((li) => !li.closest('details')).map((li) => (li.querySelector('.title > span:last-child')?.textContent ?? '').trim()));
+          const rowOf = (title) => agenda.locator('li:not(details li)').filter({ hasText: title });
+          const closedBox = () => agenda.locator('details').filter({ has: page.locator('summary', { hasText: '닫힌 의제' }) });
+          // 열린 의제는 타일이다: 자세한 글과 단추는 타일을 눌러 연 창 안에 있다.
+          const openRow = (title) => show(rowOf(title).locator('dialog[data-tile] > .box > .body'));
+          await show(agenda);
+          ok((await agenda.innerText()).includes('아직 의제가 없습니다. Lucia가 뒤에서 챙기기로 한 일이 여기에 쌓입니다.'), '빈 안내가 없다(저장소에 남은 의제가 있다)');
+          ok((await agenda.innerText()).includes('0 / 30'), '머리말에 0 / 30이 없다');
+          eq(await closedBox().count(), 0, '닫힌 의제 상자가 처음부터 있다');
+          // 이름 없이는 보내지 못한다(필수 칸).
+          let mark = ctx.reqs.length;
+          await agenda.getByRole('button', { name: '의제에 넣기' }).click();
+          await sleep(700);
+          eq(postsTo(ctx, mark, '/autonomy/agenda').length, 0, '하려는 일이 비었는데 POST가 갔다');
+          // 넣기: 셋을 채워 보낸다.
+          await agenda.getByLabel('하려는 일').fill(A);
+          await agenda.getByLabel('다음 걸음').fill('첫걸음을 정한다');
+          await agenda.getByLabel('까닭').fill('흐름 시험이다');
+          mark = ctx.reqs.length;
+          await agenda.getByRole('button', { name: '의제에 넣기' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/agenda'));
+          eq(post.get('title'), A, '보낸 title');
+          eq(post.get('next_step'), '첫걸음을 정한다', '보낸 next_step');
+          eq(post.get('why'), '흐름 시험이다', '보낸 why');
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/autonomy', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: `의제에 넣었습니다: ${A}.` });
+          // 줄이 서고(사용자가 넣음, 다음 걸음·까닭), 머리말이 1 / 30이 되고, 넣은 칸은 비워진다.
+          await rowOf(A).waitFor();
+          await openRow(A);
+          const text = await rowOf(A).innerText();
+          for (const part of ['다음 걸음: 첫걸음을 정한다', '까닭: 흐름 시험이다', '사용자']) ok(text.includes(part), `넣은 줄에 "${part}"이 없다: ${text}`);
+          ok((await agenda.innerText()).includes('1 / 30'), '넣은 뒤 머리말이 1 / 30이 아니다');
+          eq(await agenda.getByLabel('하려는 일').inputValue(), '', '넣은 뒤 하려는 일 칸이 비워지지 않았다');
+          // 하나뿐이면 올리거나 내릴 수 없다. 둘째를 넣으면 첫째는 [아래로]만, 둘째는 [위로]만 갖는다.
+          eq(await rowOf(A).getByRole('button', { name: '위로' }).count() + (await rowOf(A).getByRole('button', { name: '아래로' }).count()), 0, '하나뿐인 의제에 순서 단추가 있다');
+          await show(agenda.getByLabel('하려는 일'));
+          await agenda.getByLabel('하려는 일').fill(B);
+          mark = ctx.reqs.length;
+          await agenda.getByRole('button', { name: '의제에 넣기' }).click();
+          await exactlyOnePost(ctx, mark, '/autonomy/agenda');
+          await expectFlash(ctx, { tone: 'ok', text: `의제에 넣었습니다: ${B}.` });
+          await rowOf(B).waitFor();
+          eq(JSON.stringify(await titles()), JSON.stringify([A, B]), '넣은 차례');
+          await openRow(A);
+          eq(await rowOf(A).getByRole('button', { name: '위로' }).count(), 0, '맨 위 의제에 [위로]가 있다');
+          eq(await rowOf(A).getByRole('button', { name: '아래로' }).count(), 1, '맨 위 의제의 [아래로] 수');
+          await openRow(B);
+          eq(await rowOf(B).getByRole('button', { name: '위로' }).count(), 1, '맨 아래 의제의 [위로] 수');
+          eq(await rowOf(B).getByRole('button', { name: '아래로' }).count(), 0, '맨 아래 의제에 [아래로]가 있다');
+          // 새로 열어도 둘 다 있다. 둘째를 위로 올린다.
+          await open(ctx, '/autonomy');
+          eq(JSON.stringify(await titles()), JSON.stringify([A, B]), '새로 연 뒤의 차례');
+          const moveAction = await rowOf(B).locator('form[action$="/move"]').first().getAttribute('action');
+          await openRow(B);
+          mark = ctx.reqs.length;
+          await rowOf(B).getByRole('button', { name: '위로' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, moveAction));
+          eq(post.get('dir'), 'up', '보낸 dir');
+          await expectFlash(ctx, { tone: 'ok', text: '의제 순서를 바꿨습니다.' });
+          await until(async () => JSON.stringify(await titles()) === JSON.stringify([B, A]), '올린 뒤 차례가 [나, 가]가 되지 않는다');
+          await open(ctx, '/autonomy');
+          eq(JSON.stringify(await titles()), JSON.stringify([B, A]), '새로 연 뒤 올린 차례');
+          // [끝]: 가를 끝으로 닫는다 → 열린 줄에서 사라지고 닫힌 의제 상자에 "끝"으로 선다.
+          const doneAction = await rowOf(A).locator('form[action$="/done"]').getAttribute('action');
+          await openRow(A);
+          mark = ctx.reqs.length;
+          await rowOf(A).getByRole('button', { name: '끝', exact: true }).click();
+          await exactlyOnePost(ctx, mark, doneAction);
+          await expectFlash(ctx, { tone: 'ok', text: `의제를 끝으로 닫았습니다: ${A}.` });
+          await closedBox().waitFor();
+          eq(await rowOf(A).count(), 0, '끝낸 의제가 열린 목록에 남아 있다');
+          ok((await agenda.innerText()).includes('1 / 30'), '끝낸 뒤 머리말이 1 / 30이 아니다');
+          await closedBox().locator('summary').click();
+          const closedA = closedBox().locator('li').filter({ hasText: A });
+          await closedA.waitFor({ state: 'visible' });
+          ok((await closedA.innerText()).includes('끝'), '닫힌 의제에 "끝"이 없다');
+          // [접기]: 나를 접는다 → 닫힌 의제 상자에 "접음"으로 선다. 열린 의제는 없어져 빈 안내가 돌아온다.
+          const dropAction = await rowOf(B).locator('form[action$="/drop"]').getAttribute('action');
+          await openRow(B);
+          mark = ctx.reqs.length;
+          await rowOf(B).getByRole('button', { name: '접기' }).click();
+          await exactlyOnePost(ctx, mark, dropAction);
+          await expectFlash(ctx, { tone: 'ok', text: `의제를 접었습니다: ${B}.` });
+          await closedBox().locator('li').filter({ hasText: B }).waitFor({ state: 'attached' });
+          if (!(await closedBox().evaluate((el) => el.open))) await closedBox().locator('summary').click();
+          ok((await closedBox().locator('li').filter({ hasText: B }).innerText()).includes('접음'), '닫힌 의제에 "접음"이 없다');
+          ok((await agenda.innerText()).includes('아직 의제가 없습니다.'), '열린 의제가 없는데 빈 안내가 없다');
+          // 새로 열어도 닫힌 의제는 최근에 닫은 것부터 있다.
+          await open(ctx, '/autonomy');
+          await closedBox().locator('summary').click();
+          eq(await closedBox().locator('li').count(), 2, '새로 연 뒤 닫힌 의제 수');
+          // [지우기]: 둘을 지우면 상자가 사라진다.
+          for (const title of [A, B]) {
+            // 화면이 새로 그려지면 접힌 상자는 접힌 채로 돌아온다: 지울 때마다 연다.
+            if (!(await closedBox().evaluate((el) => el.open))) await closedBox().locator('summary').click();
+            const row = closedBox().locator('li').filter({ hasText: title });
+            const action = await row.locator('form').getAttribute('action');
+            ok(/^\/autonomy\/agenda\/[^/]+\/delete$/.test(action), `지우기 폼의 주소가 이상하다: ${action}`);
+            mark = ctx.reqs.length;
+            await row.getByRole('button', { name: '지우기' }).click();
+            await exactlyOnePost(ctx, mark, action);
+            await expectFlash(ctx, { tone: 'ok', text: `닫힌 의제를 지웠습니다: ${title}.` });
+            await until(async () => (await row.count()) === 0, `지운 "${title}"가 닫힌 의제에 남아 있다`);
+          }
+          await until(async () => (await closedBox().count()) === 0, '다 지웠는데 닫힌 의제 상자가 남아 있다');
+          await open(ctx, '/autonomy');
+          ok((await agenda.innerText()).includes('0 / 30'), '다 지운 뒤 머리말이 0 / 30이 아니다');
+          eq(await closedBox().count(), 0, '새로 연 뒤 닫힌 의제 상자가 있다');
+        } finally {
+          // 남은 것을 모두 닫아 지운다(다음 화면 크기의 단계가 빈 저장소에서 시작하게).
+          try {
+            const left = (await liveGet('/autonomy')).extra.agenda;
+            for (const a of left.open) await livePost(`/autonomy/agenda/${a.id}/done`, {});
+            const closed = (await liveGet('/autonomy')).extra.agenda.closed;
+            for (const a of closed) await livePost(`/autonomy/agenda/${a.id}/delete`, {});
+          } catch {
+            // 정리를 못 해도 단계의 결과는 그대로다.
+          }
+        }
+      });
+    });
+
+    await step(ctx, '8l 숙고: 설정 저장 → 새로 열어 보기 → 되돌리기(/autonomy/ponder/settings)', {}, async () => {
+      await withSet('live', async () => {
+        const KEYS = ['mode', 'session', 'talk', 'daily_turns', 'turn_usd', 'batch_minutes', 'gap_minutes', 'afternoon', 'model'];
+        const settingsOf = async () => (await liveGet('/autonomy')).extra.ponder.settings;
+        let original = null;
+        try {
+          const before = await settingsOf();
+          original = Object.fromEntries(KEYS.map((k) => [k, String(before[k])]));
+          await open(ctx, '/autonomy');
+          const csrf = await csrfOf(ctx);
+          const ponder = page.locator('section#ponder');
+          const form = ponder.locator('form[action="/autonomy/ponder/settings"]');
+          await show(ponder);
+          // 켜짐·꺼짐 배지와 [지금 한 번 깨우기]는 데몬의 지금 상태와 같다. 이 단계는 모드를 건드리지 않는다(실제 턴을 깨우지 않는다).
+          const on = (await liveGet('/autonomy')).extra.ponder.on;
+          eq(await hasBadge(ponder, on ? '켜짐' : '꺼짐').count(), 1, '켜짐·꺼짐 배지 수');
+          eq(await ponder.locator('form[action="/autonomy/ponder/wake"]').count(), on ? 1 : 0, '지금 한 번 깨우기 폼 수');
+          // 처음 값이 폼에 채워져 있다.
+          for (const k of KEYS) eq(await form.locator(`[name=${k}]`).inputValue(), original[k], `처음 ${k} 칸`);
+          // 하루 턴 상한과 말 걸기 성향만 바꾼다.
+          const turns = String(Number(original.daily_turns) === 41 ? 42 : 41);
+          const talk = await form.locator('select[name=talk] option').evaluateAll((list, current) => list.map((o) => o.value).find((v) => v !== current), original.talk);
+          ok(talk, '다른 말 걸기 성향이 없다');
+          await show(form);
+          await form.locator('input[name=daily_turns]').fill(turns);
+          await form.locator('select[name=talk]').selectOption(talk);
+          let mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/ponder/settings'));
+          eq(post.get('daily_turns'), turns, '보낸 daily_turns');
+          eq(post.get('talk'), talk, '보낸 talk');
+          for (const k of KEYS.filter((k) => k !== 'daily_turns' && k !== 'talk')) eq(post.get(k), original[k], `고치지 않은 칸 ${k}이 함께 가야 한다`);
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/autonomy', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: '숙고 값을 저장했습니다. 다음 확인부터 씁니다.' });
+          // 저장소에 적혔다: 데몬이 새 값을 내고, 문서를 새로 열어도 폼과 머리말과 "말 걸기" 이름표가 새 값이다.
+          const saved = await settingsOf();
+          eq(String(saved.daily_turns), turns, '저장소의 daily_turns');
+          eq(saved.talk, talk, '저장소의 talk');
+          await open(ctx, '/autonomy');
+          await show(form);
+          eq(await form.locator('input[name=daily_turns]').inputValue(), turns, '새로 연 뒤 daily_turns 칸');
+          eq(await form.locator('select[name=talk]').inputValue(), talk, '새로 연 뒤 talk 칸');
+          ok((await ponder.innerText()).includes(`/ ${turns}`), '새로 연 뒤 머리말에 새 하루 상한이 없다');
+          ok((await ponder.innerText()).includes(saved.talk_label), '새로 연 뒤 "말 걸기" 이름표가 새 값이 아니다');
+          // 원래 값으로 돌려 놓는다.
+          await form.locator('input[name=daily_turns]').fill(original.daily_turns);
+          await form.locator('select[name=talk]').selectOption(original.talk);
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/ponder/settings'));
+          eq(post.get('daily_turns'), original.daily_turns, '되돌리며 보낸 daily_turns');
+          eq(post.get('talk'), original.talk, '되돌리며 보낸 talk');
+          await expectFlash(ctx, { tone: 'ok', text: '숙고 값을 저장했습니다. 다음 확인부터 씁니다.' });
+          await open(ctx, '/autonomy');
+          await show(form);
+          eq(await form.locator('input[name=daily_turns]').inputValue(), original.daily_turns, '되돌린 뒤 daily_turns 칸');
+          eq(await form.locator('select[name=talk]').inputValue(), original.talk, '되돌린 뒤 talk 칸');
+        } finally {
+          // 중간에 실패해도 원래 값으로 돌려 놓는다. 거절된 저장도 리다이렉트로 답하므로 저장소를 다시 읽어 확인한다.
+          if (original) {
+            await livePost('/autonomy/ponder/settings', original).catch(() => {});
+            const now = await settingsOf().catch(() => null);
+            const off = KEYS.filter((k) => !now || String(now[k]) !== original[k]);
+            if (off.length > 0) fail(`숙고 값을 원래대로 돌리지 못했다: ${off.join(', ')}`);
+          }
+        }
+      });
+    });
+
+    await step(ctx, '8m 꿈: 설정 저장 → 새로 열어 보기 → 되돌리기(/dreams/settings)', {}, async () => {
+      await withSet('live', async () => {
+        // 체크 칸은 꺼지면 오지 않는다: 폼은 숨은 칸 model_stages=1과 함께 보내고, 데몬은 그때만 오지 않은 되새김·통합을 끈 것으로 읽는다.
+        const settingsOf = async () => (await liveGet('/dreams')).extra;
+        const summaryOf = (x) => JSON.stringify([x.enabled, x.cleanup, x.reflect, x.consolidate, x.evaluate, String(x.night_usd), String(x.max_ops), x.model, String(x.keep_revisions), ...x.kept.map((k) => String(k.days))]);
+        const formOf = (x) => ({
+          ...(x.enabled ? { enabled: '1' } : {}),
+          ...(x.cleanup ? { cleanup: '1' } : {}),
+          ...(x.reflect ? { reflect: '1' } : {}),
+          ...(x.consolidate ? { consolidate: '1' } : {}),
+          model_stages: '1',
+          // 자기 평가는 숨은 칸 evaluate_stage와 함께 간다(model_stages와 따로). 켜면 값 on.
+          evaluate_stage: '1',
+          ...(x.evaluate ? { evaluate: 'on' } : {}),
+          night_usd: String(x.night_usd),
+          max_ops: String(x.max_ops),
+          model: x.model,
+          keep_revisions: String(x.keep_revisions),
+          ...Object.fromEntries(x.kept.map((k) => [k.name, String(k.days)])),
+        });
+        let original = null;
+        try {
+          const before = await settingsOf();
+          original = formOf(before);
+          await open(ctx, '/dreams');
+          const csrf = await csrfOf(ctx);
+          const form = page.locator('section#dream-settings form[action="/dreams/settings"]');
+          await show(form);
+          // 처음 값이 폼에 채워져 있다. 숨은 칸은 하나다.
+          eq(JSON.stringify(await form.locator('input[name=model_stages]').evaluateAll((l) => l.map((i) => i.type + ':' + i.value))), JSON.stringify(['hidden:1']), '숨은 칸 model_stages');
+          eq(JSON.stringify(await form.locator('input[name=evaluate_stage]').evaluateAll((l) => l.map((i) => i.type + ':' + i.value))), JSON.stringify(['hidden:1']), '숨은 칸 evaluate_stage');
+          eq(await form.locator('input[name=evaluate]').isChecked(), before.evaluate, '처음 evaluate 칸');
+          eq(await form.locator('input[name=reflect]').isChecked(), before.reflect, '처음 reflect 칸');
+          eq(await form.locator('input[name=consolidate]').isChecked(), before.consolidate, '처음 consolidate 칸');
+          eq(await form.locator('input[name=night_usd]').inputValue(), String(before.night_usd), '처음 night_usd 칸');
+          eq(await form.locator('input[name=max_ops]').inputValue(), String(before.max_ops), '처음 max_ops 칸');
+          eq(await form.locator('input[name=model]').inputValue(), before.model, '처음 model 칸');
+          // 되새김 스위치, 밤 예산(소수), 연산 상한을 바꾼다.
+          const ops = String(before.max_ops === 7 ? 8 : 7);
+          const usd = String(before.night_usd === 1.5 ? 1.25 : 1.5);
+          await form.locator('input[name=reflect]').setChecked(!before.reflect);
+          await form.locator('input[name=evaluate]').setChecked(!before.evaluate);
+          await form.locator('input[name=night_usd]').fill(usd);
+          await form.locator('input[name=max_ops]').fill(ops);
+          let mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/dreams/settings'));
+          eq(post.get('model_stages'), '1', '보낸 model_stages');
+          eq(post.get('evaluate_stage'), '1', '보낸 evaluate_stage');
+          eq(post.get('evaluate'), before.evaluate ? null : 'on', '보낸 evaluate(꺼진 칸은 오지 않는다)');
+          eq(post.get('reflect'), before.reflect ? null : '1', '보낸 reflect(꺼진 칸은 오지 않는다)');
+          eq(post.get('night_usd'), usd, '보낸 night_usd');
+          eq(post.get('max_ops'), ops, '보낸 max_ops');
+          for (const k of Object.keys(original).filter((k) => !['reflect', 'evaluate', 'night_usd', 'max_ops'].includes(k))) eq(post.get(k), original[k], `고치지 않은 칸 ${k}이 함께 가야 한다`);
+          for (const k of ['enabled', 'cleanup', 'consolidate']) eq(post.has(k), k in original, `보낸 ${k} 칸의 유무`);
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/dreams', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
+          // 저장소에 적혔다: 고친 것만 바뀌고(숨은 칸이 있어도 되새김 말고는 그대로), 문서를 새로 열어도 폼이 새 값이다.
+          const saved = await settingsOf();
+          eq(saved.reflect, !before.reflect, '저장소의 reflect');
+          eq(saved.consolidate, before.consolidate, '저장소의 consolidate(건드리지 않은 스위치)');
+          eq(saved.evaluate, !before.evaluate, '저장소의 evaluate');
+          eq(String(saved.night_usd), usd, '저장소의 night_usd');
+          eq(String(saved.max_ops), ops, '저장소의 max_ops');
+          await open(ctx, '/dreams');
+          await show(form);
+          eq(await form.locator('input[name=reflect]').isChecked(), !before.reflect, '새로 연 뒤 reflect 칸');
+          eq(await form.locator('input[name=evaluate]').isChecked(), !before.evaluate, '새로 연 뒤 evaluate 칸');
+          eq(await form.locator('input[name=consolidate]').isChecked(), before.consolidate, '새로 연 뒤 consolidate 칸');
+          eq(await form.locator('input[name=night_usd]').inputValue(), usd, '새로 연 뒤 night_usd 칸');
+          eq(await form.locator('input[name=max_ops]').inputValue(), ops, '새로 연 뒤 max_ops 칸');
+          // 원래 값으로 돌려 놓는다.
+          await form.locator('input[name=reflect]').setChecked(before.reflect);
+          await form.locator('input[name=evaluate]').setChecked(before.evaluate);
+          await form.locator('input[name=night_usd]').fill(String(before.night_usd));
+          await form.locator('input[name=max_ops]').fill(String(before.max_ops));
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, '/dreams/settings'));
+          eq(post.get('reflect'), before.reflect ? '1' : null, '되돌리며 보낸 reflect');
+          eq(post.get('evaluate'), before.evaluate ? 'on' : null, '되돌리며 보낸 evaluate');
+          eq(post.get('night_usd'), String(before.night_usd), '되돌리며 보낸 night_usd');
+          eq(post.get('max_ops'), String(before.max_ops), '되돌리며 보낸 max_ops');
+          await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
+          eq(summaryOf(await settingsOf()), summaryOf(before), '되돌린 뒤의 저장소');
+          await open(ctx, '/dreams');
+          await show(form);
+          eq(await form.locator('input[name=reflect]').isChecked(), before.reflect, '되돌린 뒤 reflect 칸');
+          eq(await form.locator('input[name=evaluate]').isChecked(), before.evaluate, '되돌린 뒤 evaluate 칸');
+          eq(await form.locator('input[name=night_usd]').inputValue(), String(before.night_usd), '되돌린 뒤 night_usd 칸');
+          eq(await form.locator('input[name=max_ops]').inputValue(), String(before.max_ops), '되돌린 뒤 max_ops 칸');
+        } finally {
+          // 중간에 실패해도 원래 값으로 돌려 놓는다. 거절된 저장도 리다이렉트로 답하므로 저장소를 다시 읽어 확인한다.
+          if (original) {
+            await livePost('/dreams/settings', original).catch(() => {});
+            const now = await settingsOf().catch(() => null);
+            const same = now && JSON.stringify(formOf(now)) === JSON.stringify(original);
+            if (!same) fail('꿈 설정을 원래대로 돌리지 못했다');
+          }
+        }
+      });
+    });
+
+    await step(ctx, '8n 꿈의 연산: [되돌리기]·[적용]·[버리기|닫기]·[이 밤을 통째로 되돌리기]가 맞는 주소로 간다(/dreams/ops/…, /dreams/{night}/undo)', {}, async () => {
+      // 시험 서버의 저장소는 비어 있어 이 연산과 밤이 없다: 처리기는 오류 안내로 답한다(왕복은 맞다). 쓰기는 일어나지 않는다.
+      const response = await ctx.context.request.get(`${ctx.base}/dreams`, { headers: { Accept: 'application/json' } });
+      ok(response.ok(), `꿈 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+      const x = (await response.json()).extra;
+      const undoOp = x.nights.flatMap((n) => n.ops).find((o) => o.undoable);
+      const held = x.waiting.find((w) => w.apply_action);
+      const ask = x.waiting.find((w) => !w.apply_action);
+      const night = x.nights.find((n) => n.can_undo);
+      ok(undoOp && held && ask && night, '시험 데이터에 되돌릴 연산, 보류, 물어보기, 되돌릴 밤이 모두 있어야 한다');
+      await open(ctx, '/dreams');
+      const csrf = await csrfOf(ctx);
+      const press = async (scope, action, name, text) => {
+        const form = page.locator(scope).locator(`form[action="${action}"]`);
+        await show(form);
+        const mark = ctx.reqs.length;
+        await form.getByRole('button', { name, exact: true }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, action));
+        eq(body.get('csrf'), csrf, `${action}로 보낸 csrf`);
+        eq(body.get('back'), '/dreams', `${action}로 보낸 back`);
+        await expectFlash(ctx, { tone: 'bad', text });
+      };
+      // 보류에는 [적용]·[버리기], 물어보기에는 [닫기]만 있다.
+      const waiting = page.locator('section#dream-waiting');
+      eq(await waiting.locator(`form[action="/dreams/ops/${ask.id}/apply"]`).count(), 0, '물어보기의 [적용] 폼 수');
+      await show(waiting.locator(`form[action="${ask.dismiss_action}"]`));
+      eq(await waiting.locator(`form[action="${ask.dismiss_action}"]`).getByRole('button', { name: ask.dismiss_label, exact: true }).count(), 1, '물어보기의 [닫기]');
+      await press('section#dream-waiting', held.apply_action, '적용', '적용하지 못했습니다');
+      await press('section#dream-waiting', held.dismiss_action, held.dismiss_label, '바꾸지 못했습니다');
+      await press('section#dream-waiting', ask.dismiss_action, ask.dismiss_label, '바꾸지 못했습니다');
+      // 연산 줄의 [되돌리기]. 접힌 밤은 먼저 펼친다.
+      const nightBox = (n) => page.locator('section#dream-ops details').filter({ hasText: `${n.night} 밤` }).first();
+      const unfold = async (n) => {
+        const box = nightBox(n);
+        if (!(await box.evaluate((d) => d.open))) await box.locator('summary').click();
+        await show(box);
+      };
+      await unfold(x.nights.find((n) => n.ops.some((o) => o.undoable)));
+      await press('section#dream-ops', undoOp.undo_action, '되돌리기', '되돌리지 못했습니다');
+      // 밤 통째로: 첫 단추는 묻는 창을 열 뿐이고, 닫으면 보내지 않으며, 창 안의 확인이 보낸다.
+      await unfold(night);
+      const dialog = page.locator(`dialog:has(form[action="${night.undo_action}"])`);
+      const openIt = async () => {
+        const opener = nightBox(night).getByRole('button', { name: '이 밤을 통째로 되돌리기', exact: true });
+        await show(opener);
+        await opener.click();
+        await until(async () => dialog.evaluate((d) => d.open), '[이 밤을 통째로 되돌리기]를 눌러도 묻는 창이 열리지 않는다');
+      };
+      const mark = ctx.reqs.length;
+      await openIt();
+      ok((await dialog.innerText()).includes(x.undo_note), '묻는 창에 되돌리기 설명이 없다');
+      await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+      await until(async () => !(await dialog.evaluate((d) => d.open)), '"닫기"로 묻는 창이 닫히지 않는다');
+      await sleep(500);
+      eq(postsTo(ctx, mark, night.undo_action).length, 0, '묻는 창만 열고 닫았는데 POST가 갔다');
+      await openIt();
+      await dialog.getByRole('button', { name: '되돌리기', exact: true }).click();
+      const body = bodyOf(await exactlyOnePost(ctx, mark, night.undo_action, `${night.undo_action}(확인)`));
+      eq(body.get('csrf'), csrf, '밤 되돌리기로 보낸 csrf');
+      eq(body.get('back'), '/dreams', '밤 되돌리기로 보낸 back');
+      await expectFlash(ctx, { tone: 'bad', text: '되돌리지 못했습니다' });
+      ok(!(await page.locator('dialog[open]').count()), '확인한 뒤에도 열린 창이 남았다');
+    });
+
+    await step(ctx, '8o 꿈의 교훈: [고치기]·[고정|고정 풀기]·[내리기]·[되살리기]·[교훈 더하기]가 맞는 주소로 간다(/dreams/lessons/…)', {}, async () => {
+      // 시험 서버의 저장소는 비어 있어 이 교훈이 없다: 처리기는 오류 안내로 답한다(왕복은 맞다). 쓰기는 일어나지 않는다.
+      // [교훈 더하기]는 빈 글(공백 하나)로 보내 거절당한다.
+      const response = await ctx.context.request.get(`${ctx.base}/dreams`, { headers: { Accept: 'application/json' } });
+      ok(response.ok(), `꿈 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+      const x = (await response.json()).extra;
+      const pinned = x.lessons.find((l) => l.pinned);
+      const plain = x.lessons.find((l) => !l.pinned && l.runs.length > 0);
+      const retired = x.lessons_retired[0];
+      ok(pinned && plain && retired, '시험 데이터에 고정한 교훈, 고정하지 않은 교훈, 내린 교훈이 모두 있어야 한다');
+      await open(ctx, '/dreams');
+      const csrf = await csrfOf(ctx);
+      const lessons = page.locator('section#dream-lessons');
+      const rowOf = (action) => lessons.locator('li').filter({ has: page.locator(`form[action="${action}"]`) }).first();
+      const unfold = async (scope, summary) => {
+        const box = scope.locator('details').filter({ has: page.locator('summary', { hasText: summary }) }).first();
+        // 접힌 상자가 타일의 창 안이면 그 창을 열고, 밖이면 열려 있던 다른 창을 닫는다.
+        await show(box.locator('summary').first());
+        if (!(await box.evaluate((d) => d.open))) await box.locator('summary').first().click();
+        await show(box);
+      };
+      const sent = async (action, name, scope, text) => {
+        const form = scope.locator(`form[action="${action}"]`);
+        await show(form);
+        const mark = ctx.reqs.length;
+        await form.getByRole('button', { name, exact: true }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, action));
+        eq(body.get('csrf'), csrf, `${action}로 보낸 csrf`);
+        eq(body.get('back'), '/dreams', `${action}로 보낸 back`);
+        await expectFlash(ctx, { tone: 'bad', text });
+        return body;
+      };
+      // 줄의 단추: 고정이면 [고정 풀기], 아니면 [고정]. 둘 다 [내리기]가 있다.
+      eq(await rowOf(pinned.edit_action).locator('form[action$="/pin"]').count(), 0, '고정한 교훈의 [고정] 폼 수');
+      eq(await rowOf(plain.edit_action).locator('form[action$="/unpin"]').count(), 0, '고정하지 않은 교훈의 [고정 풀기] 폼 수');
+      await sent(pinned.pin_action, pinned.pin_label, rowOf(pinned.edit_action), '교훈을 바꾸지 못했습니다');
+      await sent(plain.pin_action, plain.pin_label, rowOf(plain.edit_action), '교훈을 바꾸지 못했습니다');
+      await sent(plain.retire_action, '내리기', rowOf(plain.edit_action), '교훈을 바꾸지 못했습니다');
+      // [고치기]: 접힌 폼을 펴면 지금 값이 채워져 있고, 그대로 보내면 글·낱말·켜 둔 실행 종류만 간다.
+      await unfold(rowOf(plain.edit_action), '고치기');
+      const edit = lessons.locator(`form[action="${plain.edit_action}"]`);
+      eq(await edit.locator('textarea[name=text]').inputValue(), plain.text, '고치기 폼의 처음 글');
+      eq(await edit.locator('input[name=words]').inputValue(), plain.words_value, '고치기 폼의 처음 낱말');
+      for (const r of x.lesson_runs) eq(await edit.locator(`input[name=${r.name}]`).isChecked(), plain.runs.includes(r.value), `고치기 폼의 ${r.name} 칸`);
+      const editBody = await sent(plain.edit_action, '고치기', lessons, '교훈을 고치지 못했습니다');
+      eq(editBody.get('text'), plain.text, '고치며 보낸 text');
+      eq(editBody.get('words'), plain.words_value, '고치며 보낸 words');
+      for (const r of x.lesson_runs) eq(editBody.get(r.name), plain.runs.includes(r.value) ? 'on' : null, `고치며 보낸 ${r.name}(꺼진 칸은 오지 않는다)`);
+      // 내린 교훈의 [되살리기].
+      await unfold(lessons, '내린 교훈');
+      await sent(retired.restore_action, '되살리기', lessons, '교훈을 바꾸지 못했습니다');
+      // [교훈 더하기]: 빈 칸의 폼. 공백만 보내 거절당하게 하고, 낱말과 켠 실행 종류가 맞는 칸 이름으로 가는지 본다.
+      await unfold(lessons, '교훈 더하기');
+      const add = lessons.locator(`form[action="${x.lesson_add_action}"]`);
+      eq(await add.locator('textarea[name=text]').inputValue(), '', '더하기 폼의 처음 글');
+      eq(await add.locator('input[type=checkbox]:checked').count(), 0, '더하기 폼에서 켜진 실행 종류 수');
+      await add.locator('textarea[name=text]').fill(' ');
+      await add.locator('input[name=words]').fill('택배, 배송');
+      await add.locator('input[name=run_chat]').setChecked(true);
+      await add.locator('input[name=run_think]').setChecked(true);
+      const addBody = await sent(x.lesson_add_action, '교훈 더하기', lessons, '교훈을 더하지 못했습니다');
+      eq(addBody.get('words'), '택배, 배송', '더하며 보낸 words');
+      eq(JSON.stringify(x.lesson_runs.filter((r) => addBody.get(r.name) === 'on').map((r) => r.value)), JSON.stringify(['chat', 'think']), '더하며 보낸 실행 종류');
+      eq(x.lesson_runs.filter((r) => addBody.has(r.name) && addBody.get(r.name) !== 'on').length, 0, '꺼진 실행 종류는 오지 않는다');
+    });
+
+    // ===== 8q. 로그인 레시피(결정 0080 C2) =====
+    await step(ctx, '8q 로그인 레시피: [다시 써 보기]·[레시피 지우기](묻는 창)가 맞는 주소로 간다(/logins/{id}/recipe/…)', { m: false }, async () => {
+      await withSet('healthy', async () => {
+        await open(ctx, '/logins');
+        const csrf = await csrfOf(ctx);
+        const id = 'www.example.com';
+        const retry = page.locator(`form[action="/logins/${id}/recipe/retry"]`);
+        await show(retry);
+        let mark = ctx.reqs.length;
+        await retry.getByRole('button', { name: '다시 써 보기' }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, `/logins/${id}/recipe/retry`));
+        eq(body.get('csrf'), csrf, '다시 써 보기로 보낸 csrf');
+        await expectFlash(ctx, { tone: 'bad', text: '브라우저가 꺼져 있다' });
+        // 지우기: 묻는 창에서 확인해야 보낸다.
+        await open(ctx, '/logins');
+        const form = page.locator(`form[action="/logins/${id}/recipe/delete"]`);
+        const dialog = form.locator('xpath=ancestor::dialog[1]');
+        const opener = dialog.locator('xpath=preceding-sibling::button[1]');
+        await show(opener);
+        await opener.click();
+        await until(() => dialog.evaluate((d) => d.open), '레시피 지우기를 눌러도 묻는 창이 열리지 않는다');
+        mark = ctx.reqs.length;
+        await dialog.getByRole('button', { name: '지우기' }).click();
+        const sent = bodyOf(await exactlyOnePost(ctx, mark, `/logins/${id}/recipe/delete`));
+        eq(sent.get('csrf'), csrf, '레시피 지우기로 보낸 csrf');
+        await expectFlash(ctx, { tone: 'bad', text: '브라우저가 꺼져 있다' });
+        ok(!(await page.locator('dialog[open]').count()), '확인한 뒤에도 열린 창이 남았다');
+      });
+    });
+
+    // ===== 8u. 로그인 수단·승인 대기(결정 0080 C4-가) =====
+    await step(ctx, '8u 로그인 수단: 승인 기다리는 계정의 남은 시간 글, 수단 고르기가 맞는 주소로 간다(/logins/{id}/via), 수단으로 쓰이는 계정은 고르기가 없다', {}, async () => {
+      // 시험 데이터 서버에는 브라우저가 없어 처리기가 "브라우저가 꺼져 있다"로 답한다. 폼이 보내는 값만 본다.
+      await withSet('healthy', async () => {
+        const response = await ctx.context.request.get(`${ctx.base}/logins`, { headers: { Accept: 'application/json' } });
+        ok(response.ok(), `로그인 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+        const x = (await response.json()).extra;
+        const waiting = x.accounts.find((a) => a.login_via.waiting);
+        const locked = x.accounts.find((a) => a.login_via.via_locked_text);
+        const viaOf = x.accounts.find((a) => a.login_via.via);
+        const free = x.accounts.find((a) => !a.login_via.via && !a.login_via.via_locked_text && a.login_via.via_choices.length > 1);
+        ok(waiting && locked && viaOf && free, '시험 데이터에 승인을 기다리는 계정, 수단으로 쓰이는 계정, 다른 계정으로 로그인하는 계정, 고를 수 있는 계정이 모두 있어야 한다');
+        await open(ctx, '/logins');
+        const csrf = await csrfOf(ctx);
+        const via = page.locator('section#login-via');
+        await show(via);
+        ok(await via.getByText(x.via_warning).first().isVisible(), '다른 계정으로 로그인할 때의 경고 글이 보이지 않는다');
+        // 승인을 기다리는 계정: 남은 시간 글이 계정 줄과 로그인 수단 구역에 보인다.
+        ok((await page.getByText(waiting.login_via.waiting_text).count()) >= 2, `승인 기다리는 글(${waiting.login_via.waiting_text})이 계정 줄과 로그인 수단 구역에 모두 보여야 한다`);
+        // 수단으로 쓰이는 계정: 까닭이 보이고 고르기는 없다.
+        eq(await page.locator(`form[action="/logins/${locked.id}/via"]`).count(), 0, '수단으로 쓰이는 계정의 고르기 폼 수');
+        await show(via.getByText(locked.login_via.via_locked_text));
+        ok(await via.getByText(locked.login_via.via_locked_text).isVisible(), '수단으로 쓰이는 계정의 까닭이 보이지 않는다');
+        // 고르기: 다른 계정으로 로그인하게 정한다.
+        const pick = via.locator(`form[action="/logins/${free.id}/via"]`);
+        await show(pick);
+        await pick.locator('select[name=via]').selectOption(viaOf.login_via.via);
+        let mark = ctx.reqs.length;
+        await pick.getByRole('button', { name: '수단 저장' }).click();
+        let body = bodyOf(await exactlyOnePost(ctx, mark, `/logins/${free.id}/via`));
+        eq(body.get('via'), viaOf.login_via.via, '보낸 via');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        await expectFlash(ctx, { tone: 'bad', text: '브라우저가 꺼져 있다' });
+        // 되돌리기: 아이디·비밀번호는 빈 값으로 간다.
+        await open(ctx, '/logins');
+        const back = page.locator(`section#login-via form[action="/logins/${viaOf.id}/via"]`);
+        await show(back);
+        eq(await back.locator('select[name=via]').inputValue(), viaOf.login_via.via, '지금 수단이 골라져 있어야 한다');
+        await back.locator('select[name=via]').selectOption('');
+        mark = ctx.reqs.length;
+        await back.getByRole('button', { name: '수단 저장' }).click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, `/logins/${viaOf.id}/via`));
+        eq(body.get('via'), '', '아이디·비밀번호로 돌릴 때 보낸 via');
+        await expectFlash(ctx, { tone: 'bad', text: '브라우저가 꺼져 있다' });
+      });
+    });
+
+    await step(ctx, '8r 꿈의 제안: [진행]·[넘기기]·[확인]이 맞는 주소로 간다(/dreams/suggestions/…)', {}, async () => {
+      // 시험 서버의 저장소는 비어 있어 이 제안이 없다: 처리기는 오류 안내로 답한다(왕복은 맞다). 쓰기는 일어나지 않는다.
+      // 구조 제안은 [진행]이 없고 [확인]만 있다(같은 skip 주소).
+      const response = await ctx.context.request.get(`${ctx.base}/dreams`, { headers: { Accept: 'application/json' } });
+      ok(response.ok(), `꿈 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+      const x = (await response.json()).extra;
+      const plain = x.suggestions.find((s) => s.apply_action);
+      const structure = x.suggestions.find((s) => !s.apply_action);
+      ok(plain && structure, '시험 데이터에 진행할 수 있는 제안과 구조 제안이 모두 있어야 한다');
+      ok(x.waiting_total >= x.suggestions.length, `확인이 필요한 것의 수(${x.waiting_total})가 열린 제안 수(${x.suggestions.length})보다 적다`);
+      await open(ctx, '/dreams');
+      const csrf = await csrfOf(ctx);
+      const waiting = page.locator('section#dream-waiting');
+      eq(await waiting.locator('form[action^="/dreams/suggestions/"][action$="/apply"]').count(), x.suggestions.filter((s) => s.apply_action).length, '[진행] 폼 수');
+      eq(await waiting.locator(`form[action="/dreams/suggestions/${structure.id}/apply"]`).count(), 0, '구조 제안의 [진행] 폼 수');
+      const sent = async (action, name, text) => {
+        const form = waiting.locator(`form[action="${action}"]`);
+        await show(form);
+        const mark = ctx.reqs.length;
+        await form.getByRole('button', { name, exact: true }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, action));
+        eq(body.get('csrf'), csrf, `${action}로 보낸 csrf`);
+        eq(body.get('back'), '/dreams', `${action}로 보낸 back`);
+        await expectFlash(ctx, { tone: 'bad', text });
+      };
+      await sent(plain.skip_action, plain.skip_label, '바꾸지 못했습니다');
+      await sent(plain.apply_action, plain.apply_label, '진행하지 못했습니다');
+      await sent(structure.skip_action, structure.skip_label, '바꾸지 못했습니다');
+    });
+
     // ===== 9. GET 찾기 폼 =====
+    await step(ctx, '8p 묻기: 카드 예산 저장 → 새로 열어 보기 → 되돌리기(/autonomy/asks/budget), 기다리는 묻기의 단추는 데몬 자료와 같다', {}, async () => {
+      await withSet('live', async () => {
+        const asksOf = async () => (await liveGet('/autonomy')).extra.asks;
+        let original = null;
+        try {
+          const before = await asksOf();
+          original = { per_run: String(before.form.per_run), per_day: String(before.form.per_day) };
+          await open(ctx, '/autonomy');
+          const csrf = await csrfOf(ctx);
+          const own = page.locator('section#asks');
+          const form = own.locator('form[action="/autonomy/asks/budget"]');
+          await show(own);
+          // 머리말은 데몬의 오늘 글이고, 기다리는 묻기마다 [이번만]·[안 됨](와 always인 줄의 셋째 단추)이 있다.
+          ok((await own.innerText()).includes(before.today_label), '머리말에 오늘 올린 카드 수 글이 없다');
+          eq(await own.locator('form[action$="/once"]').count(), before.pending.length, '[이번만] 폼 수');
+          eq(await own.locator('form[action$="/deny"]').count(), before.pending.length, '[안 됨] 폼 수');
+          eq(await own.locator('form[action$="/always"]').count(), before.pending.filter((r) => r.always).length, '셋째 단추 폼 수');
+          eq(await own.locator('form[action*="/asks/refusals/"]').count(), before.refusals.filter((r) => r.can_clear).length, '[지우기] 폼 수');
+          // 처음 값이 폼에 채워져 있다.
+          eq(await form.locator('input[name=per_run]').inputValue(), original.per_run, '처음 per_run 칸');
+          eq(await form.locator('input[name=per_day]').inputValue(), original.per_day, '처음 per_day 칸');
+          // 두 칸을 모두 다른 값으로 바꾼다(범위 안: 실행 1~20, 하루 1~50).
+          const run = String(Number(original.per_run) === 7 ? 8 : 7);
+          const day = String(Number(original.per_day) === 12 ? 13 : 12);
+          await show(form);
+          await form.locator('input[name=per_run]').fill(run);
+          await form.locator('input[name=per_day]').fill(day);
+          let mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/asks/budget'));
+          eq(post.get('per_run'), run, '보낸 per_run');
+          eq(post.get('per_day'), day, '보낸 per_day');
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/autonomy', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: `카드 예산을 실행 하나에 ${run}장, 하루 ${day}장으로 정했습니다.` });
+          // 저장소에 적혔다: 데몬이 새 값을 내고, 문서를 새로 열어도 폼이 새 값이다.
+          const saved = await asksOf();
+          eq(String(saved.form.per_run), run, '저장소의 per_run');
+          eq(String(saved.form.per_day), day, '저장소의 per_day');
+          await open(ctx, '/autonomy');
+          await show(form);
+          eq(await form.locator('input[name=per_run]').inputValue(), run, '새로 연 뒤 per_run 칸');
+          eq(await form.locator('input[name=per_day]').inputValue(), day, '새로 연 뒤 per_day 칸');
+          ok((await own.innerText()).includes(saved.today_label), '새로 연 뒤 머리말의 오늘 글이 데몬 글과 다르다');
+          // 원래 값으로 돌려 놓는다.
+          await form.locator('input[name=per_run]').fill(original.per_run);
+          await form.locator('input[name=per_day]').fill(original.per_day);
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/asks/budget'));
+          eq(post.get('per_run'), original.per_run, '되돌리며 보낸 per_run');
+          eq(post.get('per_day'), original.per_day, '되돌리며 보낸 per_day');
+          await open(ctx, '/autonomy');
+          await show(form);
+          eq(await form.locator('input[name=per_run]').inputValue(), original.per_run, '되돌린 뒤 per_run 칸');
+          eq(await form.locator('input[name=per_day]').inputValue(), original.per_day, '되돌린 뒤 per_day 칸');
+        } finally {
+          // 중간에 실패해도 원래 값으로 돌려 놓는다. 거절된 저장도 리다이렉트로 답하므로 저장소를 다시 읽어 확인한다.
+          if (original) {
+            await livePost('/autonomy/asks/budget', original).catch(() => {});
+            const now = await asksOf().catch(() => null);
+            if (!now || String(now.form.per_run) !== original.per_run || String(now.form.per_day) !== original.per_day) fail('카드 예산을 원래대로 돌리지 못했다');
+          }
+        }
+      });
+    });
+
+    // ===== 8s. 맡은 구역과 자동 좁히기(결정 0078 A4): 덮어쓰기·점검·그만 맡기기·만들기·좁히기 폼이 맞는 값을 보낸다 =====
+    await step(ctx, '8s 맡은 구역: 덮어쓰기 저장·[지금 점검]·[그만 맡기기](묻는 창)·구역 맡기기·자동 좁히기가 맞는 주소와 값으로 간다(/autonomy/zones…, /autonomy/narrow)', {}, async () => {
+      // 시험 데이터 서버의 저장소에는 화면 자료의 구역이 없을 수 있어 처리기의 답(안내 글)은 보지 않는다. 폼이 보내는 값만 본다.
+      await withSet('healthy', async () => {
+        const response = await ctx.context.request.get(`${ctx.base}/autonomy`, { headers: { Accept: 'application/json' } });
+        ok(response.ok(), `자율 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+        const x = (await response.json()).extra;
+        const zone = x.zones.items.find((z) => z.override_form.length > 0);
+        ok(zone, '시험 데이터에 덮어쓰기를 고칠 수 있는 구역이 있어야 한다');
+        await open(ctx, '/autonomy');
+        const csrf = await csrfOf(ctx);
+        const own = page.locator('section#zones');
+        await show(own);
+        ok((await own.innerText()).includes(zone.title), '구역 이름이 보이지 않는다');
+        // 덮어쓰기: 첫 항목을 다른 선택지로 바꿔 보낸다. 나머지 항목은 지금 값 그대로 함께 간다.
+        const row = zone.override_form[0];
+        const next = row.choices.find((c) => !c.selected);
+        ok(next, '덮어쓰기 항목에 고를 다른 선택지가 있어야 한다');
+        await show(own.locator('summary', { hasText: '덮어쓰기 고치기' }));
+        await own.locator('summary', { hasText: '덮어쓰기 고치기' }).first().click();
+        const form = own.locator(`form[action="/autonomy/zones/${zone.id}/overrides"]`);
+        await show(form);
+        await form.locator(`select[name="${row.item}"]`).selectOption(next.id);
+        let mark = ctx.reqs.length;
+        await form.getByRole('button', { name: '덮어쓰기 저장' }).click();
+        let body = bodyOf(await exactlyOnePost(ctx, mark, `/autonomy/zones/${zone.id}/overrides`));
+        eq(body.get(row.item), next.id, '보낸 덮어쓰기 값');
+        for (const other of zone.override_form.slice(1)) eq(body.get(other.item), other.choices.find((c) => c.selected)?.id ?? '', `함께 보낸 ${other.item}`);
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        // [지금 점검]·[그만 맡기기]: 묻는 창의 문구는 데몬 글이고, 창 안의 단추가 보낸다.
+        for (const [verb, label, confirm, question] of [
+          ['review', '지금 점검', '점검', zone.review_question],
+          ['close', '그만 맡기기', '그만 맡기기', zone.close_question],
+        ]) {
+          await open(ctx, '/autonomy');
+          const send = page.locator(`form[action="/autonomy/zones/${zone.id}/${verb}"]`);
+          eq(await send.count(), 1, `[${label}] 폼 수`);
+          const dialog = send.locator('xpath=ancestor::dialog[1]');
+          await show(dialog.locator('xpath=preceding-sibling::button[1]'));
+          await page.locator('section#zones').getByRole('button', { name: label, exact: true }).first().click();
+          await dialog.waitFor({ state: 'visible' });
+          ok((await dialog.innerText()).includes(question), `[${label}] 묻는 창의 문구가 데몬 글과 다르다`);
+          mark = ctx.reqs.length;
+          await dialog.getByRole('button', { name: confirm, exact: true }).click();
+          body = bodyOf(await exactlyOnePost(ctx, mark, `/autonomy/zones/${zone.id}/${verb}`));
+          eq(body.get('csrf'), csrf, `[${label}]가 보낸 csrf`);
+        }
+        // 구역 맡기기: 이름·목적·관심사·점검 주기.
+        await open(ctx, '/autonomy');
+        const create = page.locator('form[action="/autonomy/zones"]');
+        await show(create);
+        eq(await create.locator('input[name=review_every_hours]').inputValue(), String(x.zones.create.review_default), '점검 주기 칸의 기본값');
+        await create.locator('input[name=title]').fill('qz 시험 구역');
+        await create.locator('input[name=purpose]').fill('qz 목적');
+        await create.locator('textarea[name=interests]').fill('qz 하나\nqz 둘');
+        mark = ctx.reqs.length;
+        await create.getByRole('button', { name: '구역 맡기기' }).click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/zones'));
+        eq([body.get('title'), body.get('purpose'), body.get('interests').replace(/\r/g, ''), body.get('review_every_hours'), body.get('csrf')].join('|'), `qz 시험 구역|qz 목적|qz 하나\nqz 둘|${x.zones.create.review_default}|${csrf}`, '구역 맡기기가 보낸 값');
+        // 자동 좁히기: 지금 값이 채워져 있고 그대로 보낸다.
+        await open(ctx, '/autonomy');
+        const narrow = page.locator('form[action="/autonomy/narrow"]');
+        await show(narrow);
+        mark = ctx.reqs.length;
+        await narrow.getByRole('button', { name: '저장' }).click();
+        body = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/narrow'));
+        eq([body.get('on'), body.get('undos'), body.get('days'), body.get('csrf')].join('|'), `${x.narrow.on ? '1' : '0'}|${x.narrow.undos}|${x.narrow.days}|${csrf}`, '자동 좁히기가 보낸 값');
+      });
+    });
+
+    await step(ctx, '8t 꿈의 내일 준비·꿈 끝의 압축 스위치 저장(/dreams/settings) → 새로 열어 보기 → 되돌리기, 생각의 문지기 줄은 그 줄의 라벨 글을 쓴다(/thinking/{id}/label)', {}, async () => {
+      // (가) 꿈 설정: 숨은 칸 tomorrow_stage·compact_stage와 함께 체크 칸 tomorrow·compact(켜면 on)가 간다. 숨은 칸이 있을 때만 오지 않은 칸을 끈 것으로 읽는다.
+      await withSet('live', async () => {
+        const settingsOf = async () => (await liveGet('/dreams')).extra;
+        const formOf = (x) => ({
+          ...(x.enabled ? { enabled: '1' } : {}),
+          ...(x.cleanup ? { cleanup: '1' } : {}),
+          ...(x.reflect ? { reflect: '1' } : {}),
+          ...(x.consolidate ? { consolidate: '1' } : {}),
+          model_stages: '1',
+          evaluate_stage: '1',
+          ...(x.evaluate ? { evaluate: 'on' } : {}),
+          tomorrow_stage: '1',
+          ...(x.tomorrow ? { tomorrow: 'on' } : {}),
+          compact_stage: '1',
+          ...(x.compact ? { compact: 'on' } : {}),
+          night_usd: String(x.night_usd),
+          max_ops: String(x.max_ops),
+          model: x.model,
+          keep_revisions: String(x.keep_revisions),
+          ...Object.fromEntries(x.kept.map((k) => [k.name, String(k.days)])),
+        });
+        let original = null;
+        try {
+          const before = await settingsOf();
+          original = formOf(before);
+          ok(typeof before.tomorrow === 'boolean' && typeof before.compact === 'boolean', '꿈 자료에 tomorrow·compact 칸이 없다');
+          await open(ctx, '/dreams');
+          const csrf = await csrfOf(ctx);
+          const form = page.locator('section#dream-settings form[action="/dreams/settings"]');
+          await show(form);
+          // 처음 값이 폼에 채워져 있고, 숨은 칸은 각각 하나다.
+          for (const name of ['tomorrow_stage', 'compact_stage']) {
+            eq(JSON.stringify(await form.locator(`input[name=${name}]`).evaluateAll((l) => l.map((i) => i.type + ':' + i.value))), JSON.stringify(['hidden:1']), `숨은 칸 ${name}`);
+          }
+          eq(await form.locator('input[name=tomorrow]').isChecked(), before.tomorrow, '처음 tomorrow 칸');
+          eq(await form.locator('input[name=compact]').isChecked(), before.compact, '처음 compact 칸');
+          // 두 스위치를 모두 뒤집어 저장한다.
+          await form.locator('input[name=tomorrow]').setChecked(!before.tomorrow);
+          await form.locator('input[name=compact]').setChecked(!before.compact);
+          let mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          let post = bodyOf(await exactlyOnePost(ctx, mark, '/dreams/settings'));
+          eq(post.get('tomorrow_stage'), '1', '보낸 tomorrow_stage');
+          eq(post.get('compact_stage'), '1', '보낸 compact_stage');
+          eq(post.get('tomorrow'), before.tomorrow ? null : 'on', '보낸 tomorrow(꺼진 칸은 오지 않는다)');
+          eq(post.get('compact'), before.compact ? null : 'on', '보낸 compact(꺼진 칸은 오지 않는다)');
+          eq(post.get('csrf'), csrf, '보낸 csrf');
+          eq(post.get('back'), '/dreams', '보낸 back');
+          await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
+          // 저장소에 적혔다: 둘만 바뀌고 다른 스위치는 그대로, 문서를 새로 열어도 폼이 새 값이다.
+          const saved = await settingsOf();
+          eq(saved.tomorrow, !before.tomorrow, '저장소의 tomorrow');
+          eq(saved.compact, !before.compact, '저장소의 compact');
+          eq(saved.evaluate, before.evaluate, '저장소의 evaluate(건드리지 않은 스위치)');
+          eq(saved.reflect, before.reflect, '저장소의 reflect(건드리지 않은 스위치)');
+          await open(ctx, '/dreams');
+          await show(form);
+          eq(await form.locator('input[name=tomorrow]').isChecked(), !before.tomorrow, '새로 연 뒤 tomorrow 칸');
+          eq(await form.locator('input[name=compact]').isChecked(), !before.compact, '새로 연 뒤 compact 칸');
+          // 원래 값으로 돌려 놓는다.
+          await form.locator('input[name=tomorrow]').setChecked(before.tomorrow);
+          await form.locator('input[name=compact]').setChecked(before.compact);
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '저장' }).click();
+          post = bodyOf(await exactlyOnePost(ctx, mark, '/dreams/settings'));
+          eq(post.get('tomorrow'), before.tomorrow ? 'on' : null, '되돌리며 보낸 tomorrow');
+          eq(post.get('compact'), before.compact ? 'on' : null, '되돌리며 보낸 compact');
+          await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
+          eq(JSON.stringify(formOf(await settingsOf())), JSON.stringify(original), '되돌린 뒤의 저장소');
+          await open(ctx, '/dreams');
+          await show(form);
+          eq(await form.locator('input[name=tomorrow]').isChecked(), before.tomorrow, '되돌린 뒤 tomorrow 칸');
+          eq(await form.locator('input[name=compact]').isChecked(), before.compact, '되돌린 뒤 compact 칸');
+        } finally {
+          // 중간에 실패해도 원래 값으로 돌려 놓는다. 거절된 저장도 리다이렉트로 답하므로 저장소를 다시 읽어 확인한다.
+          if (original) {
+            await livePost('/dreams/settings', original).catch(() => {});
+            const now = await settingsOf().catch(() => null);
+            if (!now || JSON.stringify(formOf(now)) !== JSON.stringify(original)) fail('꿈 설정을 원래대로 돌리지 못했다');
+          }
+        }
+      });
+      // (나) 생각: 줄마다 데몬이 준 라벨 글(문지기 줄은 "깨웠어야 했다 / 깨울 일이 아니었다 / 괜찮다")이 단추 글이고, 키는 같다.
+      // 시험 서버의 저장소는 비어 있어 이 생각이 없다: 처리기는 오류 안내로 답한다(왕복은 맞다). 쓰기는 일어나지 않는다.
+      await withSet('full', async () => {
+        const response = await ctx.context.request.get(`${ctx.base}/thinking`, { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } });
+        ok(response.ok(), `생각 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+        const x = (await response.json()).extra;
+        const gate = x.thoughts.find((t) => t.mode === 'gate');
+        const other = x.thoughts.find((t) => t.mode !== 'gate');
+        ok(gate && other, '시험 데이터에 문지기 줄과 다른 줄이 모두 있어야 한다');
+        await open(ctx, '/thinking');
+        const csrf = await csrfOf(ctx);
+        const row = (t) => page.locator(`section#thinking-log li[id="thought-${t.id}"]`);
+        const labelsOf = async (t) => row(t).locator(`form[action="/thinking/${t.id}/label"] button`).allTextContents();
+        eq(JSON.stringify((await labelsOf(gate)).slice(0, 3).map((s) => s.trim())), JSON.stringify(gate.labels.map((l) => l.label)), '문지기 줄의 라벨 단추 글');
+        eq(JSON.stringify(gate.labels.map((l) => l.label)), JSON.stringify(['깨웠어야 했다', '깨울 일이 아니었다', '괜찮다']), '데몬이 문지기 줄에 준 글');
+        eq(JSON.stringify((await labelsOf(other)).slice(0, 3).map((s) => s.trim())), JSON.stringify(x.labels.map((l) => l.label)), '다른 줄의 라벨 단추 글');
+        // 첫 단추: 글이 달라도 키는 should_say로 간다.
+        const form = row(gate).locator(`form[action="/thinking/${gate.id}/label"]`).first();
+        await show(form);
+        const mark = ctx.reqs.length;
+        await form.getByRole('button', { name: gate.labels[0].label, exact: true }).click();
+        const body = bodyOf(await exactlyOnePost(ctx, mark, `/thinking/${gate.id}/label`));
+        eq(body.get('label'), 'should_say', '보낸 label(키)');
+        eq(body.get('csrf'), csrf, '보낸 csrf');
+        await expectFlash(ctx, { tone: 'bad', text: '없는 생각입니다.' });
+      });
+    });
+
+    // ===== 8v. 넘겨받기(결정 0080 C4): 누르기 방식 고르기·끌기 대기·저장된 값 넣기·연장·순서 남기기 =====
+    // 시험 서버는 같은 화면 자료(handover/active: 누르기, handover/auto: 끌기를 시작한 뒤)를 줄 뿐이라 보내는 값과 자리만 본다.
+    await step(ctx, '8v 넘겨받기: 방식 고르기·끌기 표지와 [그만두기]·값 넣기·[연장]·레시피 남기기가 맞는 값을 보낸다(/browser/handover/…)', {}, async () => {
+      const jsonOf = async (path) => {
+        const response = await ctx.context.request.get(`${ctx.base}${path}`, { headers: { Accept: 'application/json' } });
+        ok(response.ok(), `${path} 화면 데이터를 못 받았다(HTTP ${response.status()})`);
+        return (await response.json()).extra;
+      };
+      const activeUrl = '/browser/handover?tab=qz-tab-one';
+      const autoUrl = '/browser/handover?tab=qz-tab-one&auto=1';
+      const active = await jsonOf(activeUrl);
+      const auto = await jsonOf(autoUrl);
+      ok(active.drag === null && active.fill?.buttons?.length >= 3 && active.record.choices.length >= 2, '시험 데이터(active)에 값 넣기 단추 셋과 레시피 계정 선택지가 있어야 한다');
+      ok(auto.drag && auto.mode === 'drag' && auto.record.on && !auto.extend.can, '시험 데이터(auto)는 끌기를 시작한 뒤, 레시피를 남기는 중, 연장할 수 없는 상태여야 한다');
+      const csrf = await csrfOf(ctx);
+      const act = '/browser/handover/act';
+      // 눌러서 한 번 보내고 값을 돌려준다. 보낸 뒤에는 시험 서버가 어느 주소로 돌려보내도 다시 연다.
+      const send = async (locator, path, what) => {
+        await show(locator);
+        const mark = ctx.reqs.length;
+        await locator.click();
+        return bodyOf(await exactlyOnePost(ctx, mark, path, what));
+      };
+
+      // --- 누르기를 고른 화면 ---
+      await open(ctx, activeUrl);
+      const modes = page.locator('nav[aria-label="누르기 방식"] a');
+      eq(await modes.count(), active.modes.length, '누르기 방식 링크 수');
+      for (const [i, m] of active.modes.entries()) {
+        eq(await modes.nth(i).innerText(), m.label, `누르기 방식 ${i + 1}번 이름`);
+        eq(await modes.nth(i).getAttribute('href'), `/browser/handover?tab=qz-tab-one&mode=${m.key}`, `${m.label} 링크 주소`);
+        eq(await modes.nth(i).getAttribute('aria-current'), m.selected ? 'page' : null, `${m.label}의 aria-current`);
+      }
+      ok((await page.locator('main#main').innerText()).includes(active.mode_hint), '고른 방식의 안내 글이 보이지 않는다');
+      // 방식 링크는 문서를 다시 받지 않고 주소만 옮긴다.
+      let marker = await setMarker(ctx);
+      let mark = ctx.reqs.length;
+      await modes.nth(3).click();
+      await until(() => pathOf(ctx).includes('mode=drag'), '끌기 링크를 눌러도 주소가 바뀌지 않는다');
+      await settled(ctx);
+      await expectNoDocumentLoad(ctx, mark, marker, '방식 링크');
+
+      await open(ctx, activeUrl);
+      for (const [key, label] of [['left', '←'], ['right', '→'], ['home', 'Home'], ['end', 'End']]) {
+        const body = await send(page.getByRole('button', { name: label, exact: true }), act, `${label} 키`);
+        eq([body.get('kind'), body.get('key'), body.get('tab'), body.get('csrf')].join('|'), `key|${key}|qz-tab-one|${csrf}`, `${label} 키로 보낸 값`);
+        await open(ctx, activeUrl);
+      }
+      for (const b of active.fill.buttons) {
+        const body = await send(page.getByRole('button', { name: b.label, exact: true }), act, b.label);
+        eq([body.get('kind'), body.get('fill'), body.get('tab'), body.get('csrf')].join('|'), `fill|${b.kind}|qz-tab-one|${csrf}`, `${b.label}로 보낸 값`);
+        ok(![...body.keys()].some((k) => ['at.x', 'at.y', 'text', 'password', 'username', 'code'].includes(k)), `${b.label}가 좌표나 값을 보냈다: ${[...body.keys()]}`);
+        await open(ctx, activeUrl);
+      }
+      ok((await page.locator('main#main').innerText()).includes(active.fill.note), '값 넣기 안내 글이 보이지 않는다');
+      {
+        const body = await send(page.getByRole('button', { name: active.extend.label, exact: true }), '/browser/handover/extend', '[연장]');
+        eq(body.get('csrf'), csrf, '[연장]으로 보낸 csrf');
+        await open(ctx, activeUrl);
+      }
+      {
+        const form = page.locator('form[action="/browser/handover/record"]');
+        eq(await form.count(), 1, '레시피 켜기 폼 수');
+        const second = active.record.choices[1].id;
+        await form.locator('select[name=account]').selectOption(second);
+        const body = await send(form.getByRole('button', { name: '켜기', exact: true }), '/browser/handover/record', '레시피 [켜기]');
+        eq([body.get('account'), body.get('on'), body.get('tab'), body.get('csrf')].join('|'), `${second}|1|qz-tab-one|${csrf}`, '레시피 켜기로 보낸 값');
+      }
+
+      // --- 끌기를 시작한 뒤(시작점을 이미 눌렀다) ---
+      await open(ctx, autoUrl);
+      eq(await page.locator('nav[aria-label="누르기 방식"] a[aria-current="page"]').innerText(), '끌기', '고른 방식');
+      for (const m of auto.modes) eq(await page.locator(`nav[aria-label="누르기 방식"] a:has-text("${m.label}")`).first().getAttribute('href'), `/browser/handover?tab=qz-tab-one&mode=${m.key}&auto=1`, `${m.label} 링크는 자동 새로 고침을 이어 간다`);
+      ok((await page.locator('[role=status]').filter({ hasText: auto.drag.hint }).count()) >= 1, '끝점을 누르라는 안내가 보이지 않는다');
+      eq(await page.getByRole('button', { name: active.extend.label, exact: true }).count(), 0, '연장할 수 없는데 [연장]이 있다');
+      ok((await page.locator('main#main').innerText()).includes(auto.extend.note), '연장 안내 글이 보이지 않는다');
+      eq(await page.getByRole('button', { name: '아이디 넣기', exact: true }).count(), 1, '아이디 넣기 단추 수');
+      eq(await page.getByRole('button', { name: '인증 코드 넣기', exact: true }).count(), 0, '데몬이 주지 않은 인증 코드 넣기가 보인다');
+      // 시작점 표지는 그림 위의 그 자리(원래 좌표 → 보이는 크기)에 놓인다.
+      const image = page.locator('form[action="/browser/handover/act"] input[type=image][name=at]');
+      const pin = page.locator('.pin');
+      await pin.waitFor({ state: 'attached' });
+      eq(await pin.getAttribute('aria-hidden'), 'true', '시작점 표지의 aria-hidden');
+      await show(image);
+      const spot = await page.evaluate(() => {
+        const r = document.querySelector('input[type=image][name=at]').getBoundingClientRect();
+        const p = document.querySelector('.pin').getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width, height: r.height, px: p.left + p.width / 2, py: p.top + p.height / 2 };
+      });
+      near(spot.px - spot.left, (spot.width * auto.drag.x) / 1365, 3, '시작점 표지의 가로 자리(그림 폭 비례)');
+      near(spot.py - spot.top, (spot.height * auto.drag.y) / 800, 3, '시작점 표지의 세로 자리(그림 높이 비례)');
+      {
+        const body = await send(page.getByRole('button', { name: '그만두기', exact: true }), act, '[그만두기]');
+        eq([body.get('kind'), body.get('tab'), body.get('mode'), body.get('csrf')].join('|'), `drag_cancel|qz-tab-one|drag|${csrf}`, '[그만두기]로 보낸 값');
+        await open(ctx, autoUrl);
+      }
+      {
+        // 끝점 누르기: kind=drag와 좌표, 돌아올 화면이 같은 방식을 잇도록 mode.
+        await show(image);
+        const box = await image.boundingBox();
+        const x = Math.round(box.x + box.width * 0.6);
+        const y = Math.round(box.y + box.height * 0.5);
+        mark = ctx.reqs.length;
+        if (ctx.vp.mobile) await page.touchscreen.tap(x, y);
+        else await page.mouse.click(x, y);
+        const body = bodyOf(await exactlyOnePost(ctx, mark, act, '끝점 누르기'));
+        eq([body.get('kind'), body.get('mode'), body.get('tab')].join('|'), 'drag|drag|qz-tab-one', '끌기 누르기로 보낸 kind|mode|tab');
+        near(Number(body.get('at.x')), 1365 * 0.6, 3 + Math.ceil(1365 / box.width), '끝점 at.x');
+        near(Number(body.get('at.y')), 800 * 0.5, 3 + Math.ceil(1365 / box.width), '끝점 at.y');
+        await open(ctx, autoUrl);
+      }
+      {
+        // 레시피를 남기는 중: 계정과 적은 내용이 보이고 [끄기]는 on 없이 계정만 보낸다.
+        const text = await page.locator('section#handover-record').innerText();
+        for (const note of [auto.record.account_name, ...auto.record.notes]) ok(text.includes(note), `레시피 구역에 "${note}"가 없다`);
+        eq(await page.locator('form[action="/browser/handover/record"] select').count(), 0, '켜져 있는데 계정 고르기가 있다');
+        const body = await send(page.getByRole('button', { name: '끄기', exact: true }), '/browser/handover/record', '레시피 [끄기]');
+        eq([body.get('account'), body.has('on'), body.get('tab'), body.get('csrf')].join('|'), `${auto.record.account}|false|qz-tab-one|${csrf}`, '레시피 끄기로 보낸 값');
+      }
+    });
+
     await step(ctx, '9 찾기 폼(GET, /memory?q=)', { m: false }, async () => {
       await open(ctx, '/memory');
       const marker = await setMarker(ctx);
@@ -1223,7 +2357,7 @@ async function runViewport(vp) {
       }), await image.evaluate((el) => el.src));
       eq(JSON.stringify(natural), JSON.stringify({ w: 1365, h: 800 }), '시험 서버가 주는 그림의 원래 크기');
       const clickAt = async (fx, fy, name) => {
-        await image.scrollIntoViewIfNeeded();
+        await show(image);
         await until(async () => (await rectOf()).width > 0, '그림 자리를 잴 수 없다');
         const r = await rectOf();
         // 정수 좌표를 눌러, 반올림이 기대값을 흔들지 않게 한다.

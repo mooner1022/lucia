@@ -37,6 +37,13 @@ pub fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// [`escape`]를 한 번 되돌린다. 모델이 도구가 가려서 준 글을 그대로 옮겨 적은 것을 저장하기 전에 쓴다.
+pub fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// 바이트 상한까지 자른다(문자 경계 유지).
 fn clip(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
@@ -670,6 +677,7 @@ mod tests {
             revision: 1,
             created_at: Utc.with_ymd_and_hms(2026, 11, 16, 0, 0, 0).unwrap(),
             updated_at: Utc.with_ymd_and_hms(2026, 11, 16, 3, 0, 0).unwrap(),
+            archived_at: None,
         }
     }
 

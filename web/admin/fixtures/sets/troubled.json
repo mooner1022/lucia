@@ -55,6 +55,22 @@
         {
           "key": "down",
           "label": "↓"
+        },
+        {
+          "key": "left",
+          "label": "←"
+        },
+        {
+          "key": "right",
+          "label": "→"
+        },
+        {
+          "key": "home",
+          "label": "Home"
+        },
+        {
+          "key": "end",
+          "label": "End"
         }
       ],
       "handover_max_secs": 900
@@ -246,6 +262,20 @@
         "tab_label": "생각"
       },
       {
+        "key": "autonomy",
+        "label": "자율",
+        "nav_label": "자율",
+        "path": "/autonomy",
+        "tab_label": "자율"
+      },
+      {
+        "key": "dreams",
+        "label": "꿈",
+        "nav_label": "꿈",
+        "path": "/dreams",
+        "tab_label": "꿈"
+      },
+      {
         "key": "connections",
         "label": "연결",
         "nav_label": "연결",
@@ -265,6 +295,13 @@
         "nav_label": "브라우저",
         "path": "/browser",
         "tab_label": "브라우저"
+      },
+      {
+        "key": "logins",
+        "label": "로그인",
+        "nav_label": "로그인",
+        "path": "/logins",
+        "tab_label": "로그인"
       },
       {
         "key": "safety",
@@ -324,7 +361,9 @@
             "캘린더: 참석자가 없는 내 일정도 만들거나 고칠 때 카드로 묻는다",
             "나가는 글 검사: 대화 중에도 \"막기\"로 본다(사용자 자료가 실린 글·주소는 묻는다)",
             "반복 루틴: 새로 만들거나 고치면 모두 승인 카드를 거친다",
-            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)"
+            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)",
+            "사람 없는 실행의 그 밖의 쓰기(상황판·후속 조치·책상 메모·파일·목표): 틀의 모든 항목이 묻기 이하로 내려가 묻기 카드로 묻는다(승인하면 데몬이 그대로 한다. [앞으로 이런 건 알아서]는 나오지 않는다)",
+            "사람 없는 실행의 밖으로 나가는 일(메일 보내기, 일정 지우기·참석자 있는 일정, Discord 글, 안드로이드 기기 동작): 엄격에서도 하나하나 카드로만 청한다(자율 멈춤이면 카드도 올리지 않는다)"
           ],
           "keeps": [],
           "key": "strict",
@@ -616,6 +655,7 @@
             "Traceback (most recent call last):",
             "KeyError: 'api_key'"
           ],
+          "money_daily_max": 20,
           "pid": null,
           "previous": null,
           "review": null,
@@ -649,6 +689,10 @@
           "state_label": "멈춤(실패)",
           "tools": [
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "지금 날씨를 읽는다.",
               "effect": "read",
@@ -684,6 +728,7 @@
           "last_exit": null,
           "last_ok": null,
           "log": [],
+          "money_daily_max": 20,
           "pid": null,
           "previous": null,
           "review": {
@@ -801,6 +846,24 @@
         }
       }
     ],
+    "archived_memories": [
+      {
+        "archived_at": "2026-11-16T09:30:00Z",
+        "body": "- 숙소: 해운대\n- 기차: KTX 오전",
+        "created_at": "2026-11-16T00:00:00Z",
+        "revision": 12,
+        "section": "Topic",
+        "slug": "old-trip",
+        "summary": "10월 부산 여행의 숙소와 기차표",
+        "title": "지난 여행 준비",
+        "ui": {
+          "archived": true,
+          "section_key": "topic",
+          "section_label": "주제"
+        },
+        "updated_at": "2026-11-16T00:30:00Z"
+      }
+    ],
     "backup": {
       "cron": "0 4 * * *",
       "enabled": true,
@@ -828,18 +891,154 @@
       "sandbox": "lucia-browser",
       "sites": [
         {
+          "approval_left": null,
+          "builtin": true,
+          "factors": {
+            "factors": [],
+            "mail_sender": "",
+            "totp": false
+          },
           "id": "quasarzone",
+          "label": "",
+          "last_login_at": "2026-11-16T08:30:00Z",
+          "login_host": "quasarzone.com",
+          "marked": true,
           "name": "퀘이사존",
           "origin": "https://quasarzone.com",
+          "realm": [],
+          "realm_domain": null,
+          "recipe": {
+            "approved_at": "2026-11-13T10:30:00Z",
+            "fail_count": 0,
+            "last_fail_at": null,
+            "last_fail_note": "",
+            "last_ok_at": "2026-11-16T08:30:00Z",
+            "lines": [
+              "① https://quasarzone.com/login 을(를) 연다",
+              "② 아이디를 넣는다(이름 없는 입력칸)",
+              "③ 비밀번호를 넣는다(이름 없는 비밀번호 칸)",
+              "④ ‘로그인’을(를) 누른다",
+              "⑤ 보이는 비밀번호 칸이 사라지면 로그인된 것으로 본다"
+            ],
+            "source": "builtin",
+            "state": "approved"
+          },
           "saved": true,
-          "username": "me"
+          "state": "ok",
+          "state_at": "2026-11-16T08:30:00Z",
+          "state_note": "",
+          "username": "me",
+          "via": null
         },
         {
+          "approval_left": 160,
+          "builtin": false,
+          "factors": {
+            "factors": [
+              "totp",
+              "mail"
+            ],
+            "mail_sender": "@mail.example.com",
+            "totp": true
+          },
           "id": "www.example.com",
-          "name": "www.example.com",
+          "label": "학교",
+          "last_login_at": null,
+          "login_host": "www.example.com",
+          "marked": false,
+          "name": "학교",
           "origin": "https://www.example.com",
+          "realm": [
+            "lms.example.org"
+          ],
+          "realm_domain": "example.com",
+          "recipe": {
+            "approved_at": "2026-11-15T10:30:00Z",
+            "fail_count": 2,
+            "last_fail_at": "2026-11-16T10:00:00Z",
+            "last_fail_note": "로그인 레시피의 2번째 단계가 맞지 않았다: ‘학교 선택’: 요소가 보이지 않는다",
+            "last_ok_at": null,
+            "lines": [
+              "① https://www.example.com/login 을(를) 연다",
+              "② ‘학교 선택’을(를) 누른다",
+              "③ 비밀번호를 넣는다(로그인 폼)",
+              "④ 쿠키 ‘SESSION’이(가) 있으면 로그인된 것이다"
+            ],
+            "source": "lucia",
+            "state": "needs_check"
+          },
           "saved": false,
-          "username": "me2"
+          "state": "needs_human",
+          "state_at": "2026-11-16T10:00:00Z",
+          "state_note": "추가 보안 확인",
+          "username": "me2",
+          "via": null
+        },
+        {
+          "approval_left": null,
+          "builtin": false,
+          "factors": {
+            "factors": [],
+            "mail_sender": "",
+            "totp": false
+          },
+          "id": "accounts.kakao.com",
+          "label": "카카오",
+          "last_login_at": "2026-11-16T05:30:00Z",
+          "login_host": "accounts.kakao.com",
+          "marked": true,
+          "name": "카카오",
+          "origin": "https://accounts.kakao.com",
+          "realm": [],
+          "realm_domain": "kakao.com",
+          "recipe": null,
+          "saved": true,
+          "state": "ok",
+          "state_at": "2026-11-16T05:30:00Z",
+          "state_note": "",
+          "username": "me@example.com",
+          "via": null
+        },
+        {
+          "approval_left": null,
+          "builtin": false,
+          "factors": {
+            "factors": [],
+            "mail_sender": "",
+            "totp": false
+          },
+          "id": "shop.example.net",
+          "label": "쇼핑",
+          "last_login_at": "2026-11-16T09:30:00Z",
+          "login_host": "shop.example.net",
+          "marked": true,
+          "name": "쇼핑",
+          "origin": "https://shop.example.net",
+          "realm": [
+            "kauth.kakao.com"
+          ],
+          "realm_domain": "example.net",
+          "recipe": {
+            "approved_at": "2026-11-14T10:30:00Z",
+            "fail_count": 0,
+            "last_fail_at": null,
+            "last_fail_note": "",
+            "last_ok_at": "2026-11-16T09:30:00Z",
+            "lines": [
+              "① https://shop.example.net/login 을(를) 연다",
+              "② ‘카카오로 로그인’을(를) 누른다",
+              "③ ‘동의하고 계속하기’을(를) 누른다(처음에만 나오는 화면: 5초 안에 보이지 않으면 건너뛴다)",
+              "④ 쿠키 ‘SHOP_SESSION’이(가) 있으면 로그인된 것이다"
+            ],
+            "source": "lucia",
+            "state": "approved"
+          },
+          "saved": true,
+          "state": "ok",
+          "state_at": "2026-11-16T09:30:00Z",
+          "state_note": "",
+          "username": null,
+          "via": "accounts.kakao.com"
         }
       ]
     },
@@ -1069,6 +1268,7 @@
     "last_remember": null,
     "memories": [
       {
+        "archived_at": null,
         "body": "- 말투: 존댓말\n- 메일 규칙은 [[mail-rules]] 참고",
         "created_at": "2026-11-16T00:00:00Z",
         "revision": 7,
@@ -1077,12 +1277,14 @@
         "summary": "존댓말, 간결하게. 새 메일은 me@example.com로",
         "title": "선호",
         "ui": {
+          "archived": false,
           "section_key": "me",
           "section_label": "나"
         },
         "updated_at": "2026-11-16T10:10:00Z"
       },
       {
+        "archived_at": null,
         "body": "# 휴대\n- 갤럭시 Z 폴드 7\n일반 문단",
         "created_at": "2026-11-16T00:00:00Z",
         "revision": 9,
@@ -1091,6 +1293,7 @@
         "summary": "태블릿과 휴대폰",
         "title": "기기 <b>",
         "ui": {
+          "archived": false,
           "section_key": "topic",
           "section_label": "주제"
         },

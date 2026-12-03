@@ -47,7 +47,8 @@ pub fn allowed_tools(profile: RunProfile, web_search: bool) -> Vec<String> {
         .map(|t| format!("mcp__{MCP_SERVER_NAME}__{t}"))
         .collect();
     // 도구 찾기·부르기(결정 0022): 보고 말고도 쓸 도구가 있는 실행. 찾은 도구는 서버가 실행 범위로 다시 본다.
-    if grants.tool_names().any(|t| t != "report_result") {
+    // 이름으로 좁힌 실행(꿈의 통합)은 열린 도구만 바로 본다.
+    if !grants.narrowed() && grants.tool_names().any(|t| t != "report_result") {
         for t in [crate::tools::SEARCH_TOOL, crate::tools::CALL_TOOL] {
             tools.push(format!("mcp__{MCP_SERVER_NAME}__{t}"));
         }
@@ -111,6 +112,10 @@ pub struct ClaudeAgentRunner {
     pub timeout: Duration,
     /// 작업 세션 실행의 시간 제한(결정 0014: 조사·여러 사이트 확인은 채팅보다 길다).
     pub task_timeout: Duration,
+    /// 스스로 만든 작업(조용한 작업, 결정 0078 A2-다)의 실행 한 번의 시간 제한(`sandbox.self_task_timeout_secs`).
+    pub self_task_timeout: Duration,
+    /// 숙고 턴(결정 0078 A2-라)의 실행 한 번의 시간 제한(`sandbox.ponder_timeout_secs`).
+    pub ponder_timeout: Duration,
     /// 내장 웹 검색을 열지(`sandbox.web_search`).
     pub web_search: bool,
     /// 사람이 대화 중인 실행의 시간 제한(결정 0059: 쉘로 하는 긴 일을 끊지 않게 따로 둔다).
@@ -119,7 +124,13 @@ pub struct ClaudeAgentRunner {
     pub native: Option<NativeTools>,
     /// Code mode(결정 0070): 실행 맥락을 적고, 실행이 끝나면 그 실행의 포그라운드 프로그램을 멈춘다.
     pub repl: Option<Arc<crate::repl::Repl>>,
+    /// 도는 실행이 어느 샌드박스에 있는지(실행 ID → 샌드박스). 임시 샌드박스에서 도는 실행(결정 0020)을
+    /// 멈출 때 그 샌드박스에서 끝내려고 적어 둔다.
+    pub running: RunSandboxes,
 }
+
+/// 도는 실행의 샌드박스 이름.
+pub type RunSandboxes = Arc<Mutex<HashMap<String, String>>>;
 
 /// 첫 시도에서 API 응답 머리를 기다리는 시간(밀리초) [제안]. 공식 문서(env-vars, errors): 설정하지 않으면 직접 API는
 /// 180초 + 요청 본문 32KB마다 1초, 설정하면 10초~30분. 긴 생각은 머리 뒤의 본문이라 이 시간과 상관없다.
@@ -132,6 +143,14 @@ impl ClaudeAgentRunner {
         self.native
             .as_ref()
             .filter(|_| request.profile == RunProfile::Chat && request.target.is_none())
+    }
+
+    /// 이 실행이 도는 샌드박스: 임시 샌드박스를 받았으면 그것, 아니면 상주 샌드박스.
+    fn sandbox_for<'a>(&'a self, request: &'a AgentRequest) -> &'a str {
+        request
+            .target
+            .as_ref()
+            .map_or(self.sandbox.as_str(), |t| t.sandbox.as_str())
     }
 
     /// 이 실행에 여는 Claude Code 내장 도구.
@@ -160,6 +179,10 @@ impl ClaudeAgentRunner {
             ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
             // 2분 넘은 MCP 호출이 백그라운드로 넘어가 -p에서 결과를 잃지 않게(문서, PoC P6).
             ("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0"),
+            // 쉘 명령을 뒤로 넘기지 않게(결정 0076). `claude -p`는 뒤로 넘긴 명령이 끝날 때까지(최대 2시간) 결과를
+            // 낸 뒤에도 닫히지 않아, 그동안 대화가 "입력 중"으로 막힌다(2026-12-01 운영). 이 값이면 Bash의
+            // `run_in_background`가 없어지고, 시간 한도에 닿은 명령은 뒤로 넘어가지 않고 멈춘다(공식 문서 env-vars).
+            ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
             // API가 응답 머리를 주지 않을 때 첫 시도를 기다리는 시간(2026-11-19 실측: 기본으로 186초를 기다린 뒤에야
             // 다시 보냈다). 공식 문서의 CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS. 다시 보낼 때의 대기는 Claude Code가 정한다.
             ("CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS", FIRST_BYTE_TIMEOUT_MS),
@@ -241,7 +264,11 @@ impl ClaudeAgentRunner {
                 .extend(["--max-budget-usd".to_owned(), format!("{budget:.2}")]);
         }
         cmd.timeout = match request.profile {
-            RunProfile::Task | RunProfile::TaskLimited | RunProfile::Dev => self.task_timeout,
+            RunProfile::Task | RunProfile::Dev => self.task_timeout,
+            // 스스로 만든 작업(사람 없이 시작한 작업)은 짧게 둔다(결정 0078 A2-다).
+            RunProfile::TaskLimited => self.self_task_timeout,
+            // 숙고는 짧은 한 턴이다(긴 일은 조용한 작업으로 넘긴다, 결정 0078 A2-라).
+            RunProfile::Ponder => self.ponder_timeout,
             // 사람이 보고 있는 대화는 길게 둔다(멈추려면 "그만", 결정 0051). 정기 실행은 예전 상한 그대로다:
             // 멈춘 브리핑이 줄을 오래 막지 않게.
             RunProfile::Chat => self.chat_timeout,
@@ -296,8 +323,16 @@ impl AgentRunner for ClaudeAgentRunner {
         if let Some(repl) = &self.repl {
             repl.stop_run(run_id);
         }
+        // 그 실행이 도는 샌드박스에서 끝낸다(임시 샌드박스의 실행을 상주 샌드박스에서 찾지 않게).
+        let sandbox = self
+            .running
+            .lock()
+            .expect("running lock")
+            .get(run_id)
+            .cloned()
+            .unwrap_or_else(|| self.sandbox.clone());
         match self.tokens.token_of(run_id) {
-            Some(token) => self.kill_in_vm(&token).await == "끝냄",
+            Some(token) => self.kill_in_vm(&sandbox, &token).await == "끝냄",
             None => false,
         }
     }
@@ -305,6 +340,11 @@ impl AgentRunner for ClaudeAgentRunner {
     async fn run(&self, request: AgentRequest) -> AgentResponse {
         let run = RunId(request.run_id.clone());
         let token = self.tokens.issue_with(run.clone(), request.grants());
+        let sandbox = self.sandbox_for(&request).to_owned();
+        self.running
+            .lock()
+            .expect("running lock")
+            .insert(request.run_id.clone(), sandbox.clone());
         // 쉘의 인터넷 통행증(결정 0058·0059): 내장 도구를 여는 실행에만, 나가는 글 검사가 "막기"가 아닐 때
         // (프록시는 TLS 안을 보지 못한다). 실행이 끝나면 거두고 열린 연결도 끊는다.
         let pass = self.native_for(&request).and_then(|native| {
@@ -395,6 +435,14 @@ impl AgentRunner for ClaudeAgentRunner {
             }
             _ => Vec::new(),
         };
+        // 결과를 낸 뒤에도 닫히지 않은 실행(결정 0076): 호스트의 sbx exec는 끝냈지만 VM 안의 claude와 그것이
+        // 띄운 명령은 남는다. 실행별 토큰으로 골라 끝낸다. 결과는 이미 받았으므로 실행은 보통대로 닫는다.
+        if let Ok(out) = &result
+            && out.held_open
+        {
+            let cleanup = self.kill_in_vm(&sandbox, &token).await;
+            tracing::warn!(run = %request.run_id, %cleanup, "결과를 낸 뒤에도 실행이 닫히지 않아 끝냈다");
+        }
         self.tokens.revoke(&token);
         // 쉘이 나간 곳을 활동 기록에 남기고 통행증을 거둔다.
         if let (Some((pass, _)), Some(native)) = (pass, self.native.as_ref()) {
@@ -426,6 +474,10 @@ impl AgentRunner for ClaudeAgentRunner {
                 );
             }
         }
+        self.running
+            .lock()
+            .expect("running lock")
+            .remove(&request.run_id);
         let reports = self.inbox.take(&run);
         match result {
             Ok(out) => {
@@ -463,7 +515,7 @@ impl AgentRunner for ClaudeAgentRunner {
                 // 호스트의 sbx exec를 끝내도 VM 안 claude는 끝까지 돈다(2026-11-16 실측: 시간 초과 7초 뒤까지
                 // 실행해 토큰을 쓰고 세션에 턴을 남겼다). 실행마다 다른 토큰이 명령줄에 있으므로 그것으로 골라 끝낸다.
                 let cleanup = if matches!(err, lucia_runner::RunError::Timeout(_)) {
-                    self.kill_in_vm(&token).await
+                    self.kill_in_vm(&sandbox, &token).await
                 } else {
                     "정리 안 함".into()
                 };
@@ -511,9 +563,12 @@ impl ClaudeAgentRunner {
 
     /// VM 안에서 이 실행의 claude와 그것이 띄운 프로세스(쉘 명령, 결정 0059)를 끝낸다. 명령줄의 실행별 토큰으로
     /// claude를 고르고, 그 자식들을 따라 내려가 함께 끝낸다. 스스로 떨어져 나간 프로세스(setsid 등)는 남을 수 있다.
-    async fn kill_in_vm(&self, token: &str) -> String {
+    ///
+    /// `sandbox`는 그 실행이 도는 샌드박스다. 예전에는 늘 상주 샌드박스에서 찾아, 임시 샌드박스의 실행은 시간 초과나
+    /// 멈추기에도 VM 안에서 끝까지 돌았다.
+    async fn kill_in_vm(&self, sandbox: &str, token: &str) -> String {
         let output = tokio::process::Command::new(&self.sbx)
-            .args(["exec", &self.sandbox, "sh", "-c", &kill_tree_script(token)])
+            .args(["exec", sandbox, "sh", "-c", &kill_tree_script(token)])
             .output()
             .await;
         match output.map(|o| o.status.code()) {
@@ -661,11 +716,89 @@ mod tests {
             inbox: r.inbox.clone(),
             timeout: r.timeout,
             task_timeout: r.task_timeout,
+            self_task_timeout: r.self_task_timeout,
+            ponder_timeout: r.ponder_timeout,
             web_search: r.web_search,
             chat_timeout: r.chat_timeout,
             native: None,
             repl: None,
+            running: RunSandboxes::default(),
         }
+    }
+
+    /// 멈추기는 그 실행이 도는 샌드박스에서 끝낸다. 임시 샌드박스에서 도는 실행(개발 작업)을 상주 샌드박스에서
+    /// 찾던 결함이 있었다: 시간 초과나 멈추기에도 VM 안에서 끝까지 돌았다.
+    #[tokio::test]
+    async fn stop_kills_the_run_in_its_own_sandbox() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucia-kill-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (log, sbx) = (dir.join("args"), dir.join("sbx"));
+        // 가짜 sbx: 받은 앞의 두 인자(exec, 샌드박스 이름)를 적고 "끝냄"(0)으로 끝난다.
+        std::fs::write(
+            &sbx,
+            format!("#!/bin/sh\necho \"$1 $2\" >> '{}'\nexit 0\n", log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&sbx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runner = ClaudeAgentRunner {
+            sbx: sbx.clone(),
+            sandbox: "lucia".into(),
+            workdir: "/work".into(),
+            plugin_dir: None,
+            character_file: None,
+            mcp_url: "http://host.docker.internal:47810/mcp".into(),
+            tokens: RunTokens::default(),
+            inbox: ReportInbox::default(),
+            timeout: Duration::from_secs(30),
+            task_timeout: Duration::from_secs(30),
+            self_task_timeout: Duration::from_secs(30),
+            ponder_timeout: Duration::from_secs(30),
+            web_search: false,
+            chat_timeout: Duration::from_secs(30),
+            native: None,
+            repl: None,
+            running: RunSandboxes::default(),
+        };
+        // 임시 샌드박스에서 도는 실행과 상주 샌드박스에서 도는 실행.
+        runner.tokens.issue(RunId("dev-run".into()));
+        runner.tokens.issue(RunId("chat-run".into()));
+        runner
+            .running
+            .lock()
+            .unwrap()
+            .insert("dev-run".into(), "lucia-task-ab12cd34".into());
+        assert!(runner.stop("dev-run").await);
+        assert!(runner.stop("chat-run").await);
+        assert!(
+            !runner.stop("없는 실행").await,
+            "토큰이 없으면 끝내지 않는다"
+        );
+        let seen = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            seen.lines().collect::<Vec<_>>(),
+            ["exec lucia-task-ab12cd34", "exec lucia"]
+        );
+        // 요청이 임시 샌드박스를 받았으면 그 이름이다.
+        let mut request = AgentRequest {
+            run_id: "r".into(),
+            session: SessionStart::New(uuid::Uuid::nil()),
+            model: "sonnet".into(),
+            prompt: "q".into(),
+            blocks: Vec::new(),
+            events: None,
+            profile: RunProfile::Dev,
+            target: None,
+            budget_usd: None,
+            code_mode: false,
+        };
+        assert_eq!(runner.sandbox_for(&request), "lucia");
+        request.target = Some(crate::agent::RunTarget {
+            sandbox: "lucia-task-ab12cd34".into(),
+            workdir: "/work".into(),
+        });
+        assert_eq!(runner.sandbox_for(&request), "lucia-task-ab12cd34");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn fixture(name: &str) -> RunOutput {
@@ -683,6 +816,7 @@ mod tests {
             parse_errors: vec![],
             exit_code: Some(0),
             stderr: String::new(),
+            held_open: false,
         }
     }
 
@@ -706,6 +840,7 @@ mod tests {
             parse_errors: vec![],
             exit_code: Some(1),
             stderr: "Error: bypassPermissions not supported in restricted mode\n".into(),
+            held_open: false,
         };
         let (_, error) = summarize(&out);
         assert!(error.unwrap().contains("restricted mode"));
@@ -754,7 +889,9 @@ mod tests {
             tokens: RunTokens::default(),
             inbox: ReportInbox::default(),
             timeout: Duration::from_secs(30),
-            task_timeout: Duration::from_secs(30),
+            task_timeout: Duration::from_secs(1800),
+            self_task_timeout: Duration::from_secs(900),
+            ponder_timeout: Duration::from_secs(120),
             web_search: true,
             chat_timeout: Duration::from_secs(3600),
             native: Some(NativeTools {
@@ -763,6 +900,7 @@ mod tests {
                 store: Arc::new(Mutex::new(lucia_store::Store::open_in_memory().unwrap())),
             }),
             repl: None,
+            running: RunSandboxes::default(),
         };
         let request = AgentRequest {
             run_id: "r".into(),
@@ -780,6 +918,8 @@ mod tests {
         let joined = args.join(" ");
         assert!(joined.starts_with("exec -i -w /work -e CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"));
         for must in [
+            // 결정 0076: 어느 실행이든 쉘 명령을 뒤로 넘기지 않는다(뒤로 넘기면 claude -p가 닫히지 않는다).
+            "-e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 ",
             "--restricted",
             "--strict-mcp-config",
             "--permission-prompts none",
@@ -807,6 +947,21 @@ mod tests {
         assert_eq!(
             runner.command(&request, "tok", None).timeout,
             Duration::from_secs(30)
+        );
+        // 맡긴 작업은 작업 시간 제한, 스스로 만든 작업(결정 0078 A2-다)은 그보다 짧은 따로 정한 제한이다.
+        let mut task_req = request.clone();
+        task_req.profile = RunProfile::Task;
+        assert_eq!(
+            runner.command(&task_req, "tok", None).timeout,
+            Duration::from_secs(1800)
+        );
+        task_req.profile = RunProfile::TaskLimited;
+        task_req.budget_usd = Some(0.5);
+        let quiet = runner.command(&task_req, "tok", None);
+        assert_eq!(quiet.timeout, Duration::from_secs(900));
+        assert!(
+            quiet.args().join(" ").contains("--max-budget-usd 0.50"),
+            "비용 한도를 실행에 싣는다"
         );
         // 결정 0059: 사람이 대화 중인 실행에는 쉘과 파일 도구를 열고, 훅에 알리고, 쉘에만 통행증을 준다.
         // 시간 제한은 따로 길게 둔다.
@@ -841,6 +996,7 @@ mod tests {
             "-e LUCIA_APPROVAL_URL=http://host.docker.internal:47810/approval ",
             "-e LUCIA_RUN_TOKEN=tok ",
             "-e LUCIA_PROXY=http://lucia:pass@host.docker.internal:47812 ",
+            "-e CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 ",
             "--restricted",
             "--permission-prompts none",
         ] {
@@ -875,10 +1031,9 @@ mod tests {
         let allowed: Vec<&str> = args[i + 1].split(',').collect();
         assert!(allowed.contains(&"mcp__lucia__mail_read"));
         assert!(allowed.contains(&"WebSearch"));
-        assert!(
-            !allowed.contains(&"mcp__lucia__mail_send"),
-            "백그라운드 실행은 발송을 요청할 수 없다"
-        );
+        // 결정 0078 A3-나 1절: 백그라운드 실행도 발송을 청할 수 있지만 카드로만(도구가 본다).
+        assert!(allowed.contains(&"mcp__lucia__mail_send"));
+        assert!(!allowed.contains(&"mcp__lucia__browser_click"));
         assert!(
             allowed_tools(RunProfile::Chat, false).contains(&"mcp__lucia__mail_send".to_owned())
         );
@@ -971,6 +1126,8 @@ mod tests {
                 || t.contains("__note_")
                 // 상황판 도구(결정 0071)도 기억 갈래다.
                 || t.contains("__situation_")
+                // 의제 도구(결정 0078 A2-나)도 기억 갈래다.
+                || t.contains("__agenda_")
                 || t.ends_with("report_result")
                 || t.ends_with("__tool_search")
                 || t.ends_with("__tool_call")),
@@ -990,6 +1147,83 @@ mod tests {
         }
     }
 
+    /// 숙고(결정 0078 A2-라)는 사람 없는 실행이다: 내장 도구는 웹 검색만, 쉘 환경·통행증·승인 창구가 없고(출구
+    /// 프록시 주소를 받아도), 시간 제한은 따로 짧게, 턴 비용 상한을 싣는다. 도구는 숙고 범위(브라우저·코드 없음).
+    #[test]
+    fn ponder_runs_are_unattended_short_and_capped() {
+        let runner = ClaudeAgentRunner {
+            sbx: "sbx".into(),
+            sandbox: "lucia".into(),
+            workdir: "/work".into(),
+            plugin_dir: Some("/opt/lucia/plugin".into()),
+            character_file: Some("/opt/lucia/character/character.md".into()),
+            mcp_url: "http://host.docker.internal:47810/mcp".into(),
+            tokens: RunTokens::default(),
+            inbox: ReportInbox::default(),
+            timeout: Duration::from_secs(30),
+            task_timeout: Duration::from_secs(1800),
+            self_task_timeout: Duration::from_secs(900),
+            ponder_timeout: Duration::from_secs(120),
+            web_search: true,
+            chat_timeout: Duration::from_secs(3600),
+            native: Some(NativeTools {
+                env_file: Some("/opt/lucia/plugin/env/bash-env.sh".into()),
+                net: None,
+                store: Arc::new(Mutex::new(lucia_store::Store::open_in_memory().unwrap())),
+            }),
+            repl: None,
+            running: RunSandboxes::default(),
+        };
+        let request = AgentRequest {
+            run_id: "ponder-r".into(),
+            session: SessionStart::Resume(uuid::Uuid::nil()),
+            model: "sonnet".into(),
+            prompt: "q".into(),
+            blocks: Vec::new(),
+            events: None,
+            profile: RunProfile::Ponder,
+            target: None,
+            budget_usd: Some(0.15),
+            code_mode: false,
+        };
+        let cmd = runner.command(
+            &request,
+            "tok",
+            Some("http://lucia:pass@host.docker.internal:47812"),
+        );
+        assert_eq!(cmd.timeout, Duration::from_secs(120));
+        let args = cmd.args();
+        let joined = args.join(" ");
+        assert!(joined.contains("--max-budget-usd 0.15"), "{joined}");
+        let i = args.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(args[i + 1], "WebSearch");
+        assert!(
+            joined.contains("-e LUCIA_BUILTIN_TOOLS=WebSearch ")
+                && !joined.contains("CLAUDE_ENV_FILE")
+                && !joined.contains("LUCIA_PROXY")
+                && !joined.contains("LUCIA_RUN_TOKEN"),
+            "{joined}"
+        );
+        let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+        let allowed: Vec<&str> = args[i + 1].split(',').collect();
+        for must in [
+            "mcp__lucia__ponder_next",
+            "mcp__lucia__task_start",
+            "WebSearch",
+        ] {
+            assert!(allowed.contains(&must), "{must}");
+        }
+        for never in [
+            "Bash",
+            "Write",
+            "mcp__lucia__browser_open",
+            "mcp__lucia__code_run",
+            "mcp__lucia__approval_request",
+        ] {
+            assert!(!allowed.contains(&never), "{never}");
+        }
+    }
+
     #[test]
     fn detects_missing_session_shape() {
         let line = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"x","total_cost_usd":0}"#;
@@ -999,6 +1233,7 @@ mod tests {
             exit_code: Some(1),
             stderr: "  ✓ sandbox lucia — started\nNo conversation found with session ID: x\n"
                 .into(),
+            held_open: false,
         };
         assert!(is_missing_session(&out));
         let other = RunOutput {

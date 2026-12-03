@@ -55,6 +55,22 @@
         {
           "key": "down",
           "label": "↓"
+        },
+        {
+          "key": "left",
+          "label": "←"
+        },
+        {
+          "key": "right",
+          "label": "→"
+        },
+        {
+          "key": "home",
+          "label": "Home"
+        },
+        {
+          "key": "end",
+          "label": "End"
         }
       ],
       "handover_max_secs": 900
@@ -246,6 +262,20 @@
         "tab_label": "생각"
       },
       {
+        "key": "autonomy",
+        "label": "자율",
+        "nav_label": "자율",
+        "path": "/autonomy",
+        "tab_label": "자율"
+      },
+      {
+        "key": "dreams",
+        "label": "꿈",
+        "nav_label": "꿈",
+        "path": "/dreams",
+        "tab_label": "꿈"
+      },
+      {
         "key": "connections",
         "label": "연결",
         "nav_label": "연결",
@@ -265,6 +295,13 @@
         "nav_label": "브라우저",
         "path": "/browser",
         "tab_label": "브라우저"
+      },
+      {
+        "key": "logins",
+        "label": "로그인",
+        "nav_label": "로그인",
+        "path": "/logins",
+        "tab_label": "로그인"
       },
       {
         "key": "safety",
@@ -324,7 +361,9 @@
             "캘린더: 참석자가 없는 내 일정도 만들거나 고칠 때 카드로 묻는다",
             "나가는 글 검사: 대화 중에도 \"막기\"로 본다(사용자 자료가 실린 글·주소는 묻는다)",
             "반복 루틴: 새로 만들거나 고치면 모두 승인 카드를 거친다",
-            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)"
+            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)",
+            "사람 없는 실행의 그 밖의 쓰기(상황판·후속 조치·책상 메모·파일·목표): 틀의 모든 항목이 묻기 이하로 내려가 묻기 카드로 묻는다(승인하면 데몬이 그대로 한다. [앞으로 이런 건 알아서]는 나오지 않는다)",
+            "사람 없는 실행의 밖으로 나가는 일(메일 보내기, 일정 지우기·참석자 있는 일정, Discord 글, 안드로이드 기기 동작): 엄격에서도 하나하나 카드로만 청한다(자율 멈춤이면 카드도 올리지 않는다)"
           ],
           "keeps": [],
           "key": "strict",
@@ -699,6 +738,22 @@
                 "name": "toss.memo",
                 "params": "{\n  \"properties\": {\n    \"symbol\": {\n      \"description\": \"종목 코드\",\n      \"type\": \"string\"\n    },\n    \"text\": {\n      \"description\": \"메모\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"symbol\",\n    \"text\"\n  ],\n  \"type\": \"object\"\n}",
                 "private": true
+              },
+              {
+                "description": "qz-addon-toss-watchlist",
+                "effect": "write",
+                "effect_label": "쓰기(바깥에 남는다)",
+                "name": "toss.watchlist",
+                "params": "{\n  \"properties\": {\n    \"action\": {\n      \"description\": \"add 또는 remove\",\n      \"type\": \"string\"\n    },\n    \"symbol\": {\n      \"description\": \"종목 코드\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"symbol\",\n    \"action\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
+              },
+              {
+                "description": "qz-addon-toss-modify",
+                "effect": "money",
+                "effect_label": "돈·계정",
+                "name": "toss.order_modify",
+                "params": "{\n  \"properties\": {\n    \"order_id\": {\n      \"description\": \"주문 번호\",\n      \"type\": \"string\"\n    },\n    \"price\": {\n      \"description\": \"새 가격\",\n      \"type\": \"string\"\n    },\n    \"quantity\": {\n      \"description\": \"새 수량\",\n      \"type\": \"string\"\n    }\n  },\n  \"required\": [\n    \"order_id\"\n  ],\n  \"type\": \"object\"\n}",
+                "private": true
               }
             ],
             "version": "1.4.0"
@@ -718,6 +773,7 @@
             "qz-addon-toss-log-3 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             "qz-addon-toss-log-4"
           ],
+          "money_daily_max": 5,
           "pid": null,
           "previous": "1.3.2",
           "review": null,
@@ -838,6 +894,10 @@
           "state_label": "멈춤",
           "tools": [
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-toss-accounts",
               "effect": "read",
@@ -860,6 +920,10 @@
               "unattended": false
             },
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-toss-holdings",
               "effect": "read",
@@ -882,6 +946,10 @@
               "unattended": true
             },
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-toss-quote",
               "effect": "read",
@@ -904,6 +972,10 @@
               "unattended": true
             },
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-toss-orders",
               "effect": "read",
@@ -926,6 +998,10 @@
               "unattended": false
             },
             {
+              "autonomous": true,
+              "autonomy_held": true,
+              "autonomy_paused": true,
+              "can_autonomous": true,
               "changed": false,
               "description": "qz-addon-toss-place",
               "effect": "money",
@@ -948,6 +1024,10 @@
               "unattended": false
             },
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": true,
               "changed": true,
               "description": "qz-addon-toss-cancel",
               "effect": "money",
@@ -970,6 +1050,10 @@
               "unattended": false
             },
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-toss-memo",
               "effect": "write",
@@ -998,6 +1082,66 @@
               "private": false,
               "served": false,
               "unattended": false
+            },
+            {
+              "autonomous": true,
+              "autonomy_held": true,
+              "autonomy_paused": true,
+              "can_autonomous": true,
+              "changed": false,
+              "description": "qz-addon-toss-watchlist",
+              "effect": "write",
+              "effect_label": "쓰기(바깥에 남는다)",
+              "grade": "write",
+              "grade_label": "쓰기(카드)",
+              "grades": [
+                [
+                  "read",
+                  "읽기"
+                ],
+                [
+                  "write",
+                  "쓰기(카드)"
+                ],
+                [
+                  "money",
+                  "돈·계정(늘 카드)"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.watchlist",
+              "private": true,
+              "served": false,
+              "unattended": true
+            },
+            {
+              "autonomous": true,
+              "autonomy_held": true,
+              "autonomy_paused": true,
+              "can_autonomous": true,
+              "changed": false,
+              "description": "qz-addon-toss-modify",
+              "effect": "money",
+              "effect_label": "돈·계정",
+              "grade": "money",
+              "grade_label": "돈·계정(늘 카드)",
+              "grades": [
+                [
+                  "money",
+                  "돈·계정(늘 카드)"
+                ],
+                [
+                  "off",
+                  "끔"
+                ]
+              ],
+              "name": "toss.order_modify",
+              "private": true,
+              "served": false,
+              "unattended": false
             }
           ]
         },
@@ -1013,6 +1157,7 @@
           "last_exit": null,
           "last_ok": null,
           "log": [],
+          "money_daily_max": 20,
           "pid": null,
           "previous": null,
           "review": {
@@ -1115,6 +1260,7 @@
             "qz-addon-weather-log-1",
             "qz-addon-weather-log-2"
           ],
+          "money_daily_max": 20,
           "pid": null,
           "previous": null,
           "review": null,
@@ -1148,6 +1294,10 @@
           "state_label": "멈춤(실패)",
           "tools": [
             {
+              "autonomous": false,
+              "autonomy_held": false,
+              "autonomy_paused": false,
+              "can_autonomous": false,
               "changed": false,
               "description": "qz-addon-weather-now",
               "effect": "read",
@@ -1294,6 +1444,24 @@
           "status": "실패",
           "tone": "bad"
         }
+      }
+    ],
+    "archived_memories": [
+      {
+        "archived_at": "2026-11-16T09:30:00Z",
+        "body": "- 숙소: 해운대\n- 기차: KTX 오전",
+        "created_at": "2026-11-16T00:00:00Z",
+        "revision": 12,
+        "section": "Topic",
+        "slug": "old-trip",
+        "summary": "10월 부산 여행의 숙소와 기차표",
+        "title": "지난 여행 준비",
+        "ui": {
+          "archived": true,
+          "section_key": "topic",
+          "section_label": "주제"
+        },
+        "updated_at": "2026-11-16T00:30:00Z"
       }
     ],
     "backup": {
@@ -2114,7 +2282,9 @@
           "deadline": "2026-11-19T10:30:00Z",
           "id": "qz-goal-a",
           "interests": "qz-goal-a-interests",
+          "kind": "Goal",
           "next_review_at": "2026-11-16T15:30:00Z",
+          "overrides": "{}",
           "purpose": "qz-goal-a-purpose",
           "review_every_hours": 24,
           "status": "Active",
@@ -2130,8 +2300,10 @@
           }
         ],
         "ui": {
+          "kind_label": "목표",
           "open": true,
-          "status_label": "진행 중"
+          "status_label": "진행 중",
+          "zone": false
         }
       },
       {
@@ -2143,7 +2315,9 @@
           "deadline": null,
           "id": "qz-goal-b",
           "interests": "",
+          "kind": "Goal",
           "next_review_at": null,
+          "overrides": "{}",
           "purpose": "",
           "review_every_hours": 24,
           "status": "Waiting",
@@ -2153,8 +2327,43 @@
         },
         "log": [],
         "ui": {
+          "kind_label": "목표",
           "open": true,
-          "status_label": "사람 차례"
+          "status_label": "사람 차례",
+          "zone": false
+        }
+      },
+      {
+        "children": [],
+        "goal": {
+          "closed_at": null,
+          "conversation": null,
+          "created_at": "2026-11-15T04:30:00Z",
+          "deadline": null,
+          "id": "qz-goal-z",
+          "interests": "",
+          "kind": "Zone",
+          "next_review_at": "2026-11-19T10:30:00Z",
+          "overrides": "{\"goal_create\":\"quiet\"}",
+          "purpose": "qz-goal-z-purpose",
+          "review_every_hours": 24,
+          "status": "Active",
+          "success": "",
+          "title": "qz-goal-z-title",
+          "updated_at": "2026-11-16T08:30:00Z"
+        },
+        "log": [
+          {
+            "at": "2026-11-16T06:30:00Z",
+            "kind": "review",
+            "text": "qz-goal-z-log"
+          }
+        ],
+        "ui": {
+          "kind_label": "맡은 구역",
+          "open": true,
+          "status_label": "진행 중",
+          "zone": true
         }
       },
       {
@@ -2166,7 +2375,9 @@
           "deadline": null,
           "id": "qz-goal-c",
           "interests": "",
+          "kind": "Goal",
           "next_review_at": null,
+          "overrides": "{}",
           "purpose": "",
           "review_every_hours": 24,
           "status": "Done",
@@ -2176,8 +2387,10 @@
         },
         "log": [],
         "ui": {
+          "kind_label": "목표",
           "open": false,
-          "status_label": "완료"
+          "status_label": "완료",
+          "zone": false
         }
       }
     ],
@@ -2332,6 +2545,7 @@
     },
     "memories": [
       {
+        "archived_at": null,
         "body": "qz-mem-me-body",
         "created_at": "2026-11-16T05:30:00Z",
         "revision": 3,
@@ -2340,12 +2554,14 @@
         "summary": "qz-mem-me-summary",
         "title": "qz-mem-me-title",
         "ui": {
+          "archived": false,
           "section_key": "me",
           "section_label": "나"
         },
         "updated_at": "2026-11-16T09:30:00Z"
       },
       {
+        "archived_at": null,
         "body": "qz-mem-topic-body",
         "created_at": "2026-11-16T05:30:00Z",
         "revision": 2,
@@ -2354,12 +2570,14 @@
         "summary": "qz-mem-topic-summary",
         "title": "qz-mem-topic-title",
         "ui": {
+          "archived": false,
           "section_key": "topic",
           "section_label": "주제"
         },
         "updated_at": "2026-11-16T08:30:00Z"
       },
       {
+        "archived_at": null,
         "body": "qz-mem-area-body",
         "created_at": "2026-11-16T05:30:00Z",
         "revision": 1,
@@ -2368,6 +2586,7 @@
         "summary": "qz-mem-area-summary",
         "title": "qz-mem-area-title",
         "ui": {
+          "archived": false,
           "section_key": "area",
           "section_label": "영역"
         },
@@ -2990,6 +3209,7 @@
       {
         "base": null,
         "brief": "qz-task-done-brief",
+        "cause": "",
         "closed_at": "2026-11-16T09:30:00Z",
         "conversation": null,
         "created_at": "2026-11-16T06:30:00Z",
@@ -3003,6 +3223,7 @@
         "session_id": null,
         "source": "discord",
         "status": "done",
+        "tainted": false,
         "thread": false,
         "title": "qz-task-done-title",
         "ui": {
@@ -3014,6 +3235,7 @@
       {
         "base": null,
         "brief": "qz-task-failed-brief",
+        "cause": "",
         "closed_at": "2026-11-16T09:30:00Z",
         "conversation": null,
         "created_at": "2026-11-16T06:30:00Z",
@@ -3027,6 +3249,7 @@
         "session_id": null,
         "source": "discord",
         "status": "failed",
+        "tainted": false,
         "thread": false,
         "title": "qz-task-failed-title",
         "ui": {
@@ -3040,6 +3263,7 @@
       {
         "base": null,
         "brief": "qz-task-run-brief",
+        "cause": "",
         "closed_at": null,
         "conversation": null,
         "created_at": "2026-11-16T06:30:00Z",
@@ -3053,6 +3277,7 @@
         "session_id": null,
         "source": "discord",
         "status": "running",
+        "tainted": false,
         "thread": true,
         "title": "qz-task-run-title",
         "ui": {
@@ -3064,6 +3289,7 @@
       {
         "base": null,
         "brief": "qz-task-wait-brief",
+        "cause": "",
         "closed_at": null,
         "conversation": null,
         "created_at": "2026-11-16T06:30:00Z",
@@ -3077,6 +3303,7 @@
         "session_id": null,
         "source": "discord",
         "status": "waiting_approval",
+        "tainted": false,
         "thread": false,
         "title": "qz-task-wait-title",
         "ui": {

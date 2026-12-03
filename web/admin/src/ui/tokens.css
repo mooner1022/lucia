@@ -10,10 +10,10 @@
 
   --fs-xs: 0.75rem;
   --fs-sm: 0.8125rem;
-  --fs-body: 0.9375rem;
+  --fs-body: 0.875rem;
   --fs-lg: 1.0625rem;
   --fs-xl: 1.3125rem;
-  --fs-2xl: 1.75rem;
+  --fs-2xl: 1.5rem;
 
   --s1: 0.25rem;
   --s2: 0.5rem;
@@ -26,15 +26,16 @@
   /* 모서리는 둥글고 부드럽게(옷감의 곡선). 단추·배지·띠는 알약 꼴(--r-full)이다. */
   --r-sm: 8px;
   --r-md: 12px;
-  --r-lg: 20px;
+  --r-lg: 16px;
   --r-full: 999px;
 
   /* 이름–값 줄에서 이름 칸의 너비(KV, 좁을 때의 표). 한 화면 안에서 값이 같은 자리에서 시작하게 한다. */
   --label-w: 7.5rem;
-  --control-h: 2.5rem;
-  --control-h-sm: 2rem;
-  --side-w: 16.5rem;
-  --content-w: 70rem;
+  --control-h: 2.25rem;
+  --control-h-sm: 1.875rem;
+  --side-w: 14.5rem;
+  /* 본문의 가장 넓은 너비: 넓은 화면을 다 쓴다(구역은 세 단까지 나뉜다, Columns). */
+  --content-w: 104rem;
   --bottomnav-h: 3.75rem;
 
   /* 밝은 판: 달빛 받은 흰 옷감 */

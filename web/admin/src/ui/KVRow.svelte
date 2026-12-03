@@ -15,7 +15,7 @@
   div {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.1rem var(--s4);
+    gap: 0 var(--s4);
   }
   dt {
     flex: 0 0 var(--label-w);

@@ -319,9 +319,33 @@
 | `snapshot.site_grants[i].ui.scope_text` | `string`. 위임 범위를 말로 | `view/browser.rs:108` `crate::delegation::scope_text(g.login, g.actions)` |
 | `snapshot.site_grants[i].ui.origin_label` | `string`. `origin`이 `chat` "대화에서 위임", `egress` "카드에서 계속 허용", `admin` "관리 페이지에서 위임", `once` "이번만", `watch` "로그인 감시 승인", 그 밖 "위임" | `view/browser.rs:111-117` `match g.origin.as_str() { … }` |
 | `consts.browser.handover_max_secs` | `number`. 화면 넘겨받기의 최대 시간(초, 900). 안내문의 "최대 15분" | `view/browser.rs:268` 안내문의 "15분"(`crate::browser::tools::HANDOVER_MAX`) |
-| `consts.browser.handover_keys[]` | `{ key, label }[]`. 넘겨받기의 키 단추(Enter, Tab, ⌫, Esc, ↑, ↓). `key`가 폼 `key`의 값 | `view/browser.rs:258` `[("enter", "Enter"), …]` |
+| `consts.browser.handover_keys[]` | `{ key, label }[]`. 넘겨받기의 키 단추(Enter, Tab, ⌫, Esc, ↑, ↓, ←, →, Home, End). `key`가 폼 `key`의 값. 결정 0080 C4에서 ←·→·Home·End를 더했다 | `view/browser.rs:258` `[("enter", "Enter"), …]` → `browser::handover::KEYS` |
 
 `extra.view == "handover"`의 값(`available`, `left_secs`, `tabs[]`, `tab`, `auto`, `refresh`)은 바깥 호출 없이 처리기가 주는 것이다. 남은 시간 "n분 m초"는 `left_secs`로 화면이 나눈다.
+
+결정 0080 C4에서 더한 값(모두 새 값, `admin/extra.rs` `handover`·`HandoverMore`, 처리기 `admin/mod.rs` `handover_more`). 넘겨받는 중이 아니면 `drag`·`fill`은 `null`, `record.on`은 거짓, `extend.can`은 거짓이다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.mode` | `string`. 고른 누르기 방식(`click`, `right_click`, `hold`, `drag`). 주소의 `mode`에서 온다(모르는 값은 `click`). 화면 그림을 누를 때 폼 `kind`로 이 값을, 돌아올 화면을 위해 폼 `mode`로도 이 값을 보낸다 |
+| `extra.modes[]` | `{ key, label, selected }[]`. 누르기 방식 고르기(누르기, 오른쪽 누르기, 길게 누르기, 끌기). 고르면 `/browser/handover?tab=…&mode=<key>`로 옮긴다 |
+| `extra.mode_hint` | `string`. 고른 방식의 안내 한 줄 |
+| `extra.hold_ms` | `{ default, min, max }`. 길게 누르기의 길이(밀리초, 1000·300·3000). 폼 `ms`를 보내지 않으면 `default` |
+| `extra.drag` | `{ x, y, hint } \| null`. 끌기의 시작점을 누른 뒤 끝점을 기다리는 중(지금 탭). `hint`는 "끝점을 누르세요…"(60초가 지나면 데몬이 잊고 `null`). [그만두기]는 폼 `kind=drag_cancel` |
+| `extra.fill` | `{ account, account_name, buttons: { kind, label }[], note } \| null`. 지금 탭에서 넣을 수 있는 저장된 값의 단추([아이디 넣기], [비밀번호 넣기], [인증 코드 넣기]). 누르면 폼 `kind=fill`, `fill=<kind>`. 그 호스트가 계정의 로그인 영역 밖이거나 저장된 값이 없으면 `null` |
+| `extra.extend` | `{ left, max, can, label, note }`. [연장] 단추(`POST /browser/handover/extend`, `csrf`). `can`이 거짓이면 단추를 보이지 않거나 끈다 |
+| `extra.record` | `{ on, account, account_name, steps, notes: string[], choices: { id, name }[], label, help }`. "이번 순서를 레시피 초안으로 남기기"(기본 꺼짐). 켜기·끄기는 `POST /browser/handover/record`(`csrf`, `account`, `on`=`1`이면 켜기·비우면 끄기, `tab`). `notes`는 "적은 단계 n개", "적지 못한 단계가 있습니다…", "직접 넣은 글은 적지 않았습니다." |
+
+폼 `/browser/handover/act`의 `kind`: `click`, `right_click`, `hold`(`at.x`, `at.y`, 선택 `ms`), `drag`(`at.x`, `at.y`: 첫 번째는 시작점, 같은 탭의 다음 것은 끝점), `drag_cancel`, `text`, `key`, `scroll`, `fill`(`fill`). 그 밖에 `tab`, `mode`. 한도는 접속 API와 같은 함수(`browser::handover::parse`)가 읽는다.
+
+화면(`pages/Handover.svelte`, `ui/Screen.svelte`)이 위 값을 쓰는 법. 글은 모두 데몬이 준 것을 그대로 쓰고 화면이 계산하지 않는다.
+
+- 누르기 방식: `modes[]`를 `Tabs`("누르기 방식")로 그린다. 고른 것(`selected`)이 `aria-current`다. 링크는 `/browser/handover?tab=<tab>&mode=<key>`(`auto`가 켜져 있으면 `&auto=1`)로 화면이 짓는다. 안내는 `mode_hint`. 끝내기 옆의 "자동 새로고침 끄기"·"3초마다 새로고침"·"화면 새로고침" 링크는 예전 주소(`?tab=…`, `&auto=1`) 그대로라 방식을 이어 가지 않는다(기능 보존 기준 목록의 링크 때문).
+- 그림 누르기: `Screen`의 숨은 값은 `tab`, `kind`(= `extra.mode`), 누르기가 아니면 `mode`(= `extra.mode`)다. 글 넣기·키·스크롤·넣기·[그만두기]도 누르기가 아니면 같은 `mode`를 싣는다. 누르기일 때는 `mode`를 보내지 않는다. `hold_ms`는 쓰지 않는다(`ms`를 보내지 않으면 데몬이 `default`로 읽는다).
+- 끌기 대기: `drag`가 있으면 `hint`를 안내 상자로, [그만두기](폼 `kind=drag_cancel`)를 그 안에 둔다. `Screen`의 `mark`에 `{ x, y }`를 주면 그림 위 그 자리(원래 그림 좌표 → 그림 크기에 대한 %)에 표지(`.pin`, `aria-hidden`)를 겹친다.
+- 저장된 값 넣기: `fill`이 있으면 "저장된 값 넣기" 묶음에 `note`를 도움말로, `buttons[]`를 단추로 그린다(폼 `kind=fill`, `fill=<buttons[i].kind>`).
+- 연장: `extend.can`이면 `label` 단추(`POST /browser/handover/extend`, 제자리에 남는다)를 끝내기 옆에 둔다. `note`는 늘 보인다.
+- 레시피 초안: `record.label`을 구역 제목으로, `help`를 설명으로 둔다. 꺼져 있고 `choices`가 있으면 계정 고르기와 [켜기](`on=1`), 켜져 있으면 `account_name` 배지와 `notes[]`와 [끄기](`on`을 보내지 않고 `account`만). `choices`가 비면 켜기 폼은 없다.
 
 **주지 않은 것**: 없음. (`view/browser.rs:261-262`의 스크롤 값 `-600`, `600`은 템플릿에 적힌 숫자다. 처리기는 ±3000으로 자른다. 그대로 옮긴다.)
 
@@ -478,7 +502,7 @@
 | `extra.mode`, `.mode_label` | `"shadow" \| "live" \| "off"`와 그 이름. 그림자면 "실제로 보내지 않고 기록만 한다", live면 `live_note`를 경고로, 꺼짐이면 켜는 곳을 알린다 |
 | `extra.modes[]` | `{ value, label }[]`, 그림자·live·꺼짐 순. 값 설정의 모드 고르기 선택지 |
 | `extra.live_note` | `string`. live를 고르기 전에 읽을 안내(그림자 기간의 라벨로 값을 정한 뒤 켠다). 모드 고르기의 도움말과 live일 때의 경고 |
-| `extra.params` | 지금 값: `mode`, `interval_minutes`, `w_urgency`·`w_gap`·`w_effect`·`w_relevance`, `theta_say`·`theta_urgent`·`theta_hold`, `daily_calls`, `daily_cost_usd`(`number \| null`, 비면 끔), `replace_signals`·`pickup`·`idle_prep`(`boolean`), `daily_says`·`daily_dos`. 값 설정 폼의 값이고 다시 계산 폼의 기본값이다 |
+| `extra.params` | 지금 값: `mode`, `interval_minutes`, `w_urgency`·`w_gap`·`w_effect`·`w_relevance`, `theta_say`·`theta_urgent`·`theta_hold`·`theta_wake`(숙고의 문지기가 깨우는 문턱, 결정 0078 A2-라. 범위는 `limits.theta`. 값 설정 폼의 "숙고의 문지기" 칸과 다시 계산 폼의 "깨움 임계값(숙고의 문지기)" 칸이 쓰고, 값 설정에서 비우면 지금 값을 그대로 둔다), `daily_calls`, `daily_cost_usd`(`number \| null`, 비면 끔), `replace_signals`·`pickup`·`idle_prep`(`boolean`), `daily_says`·`daily_dos`. 값 설정 폼의 값이고 다시 계산 폼의 기본값이다 |
 | `extra.limits` | `{ interval_minutes, weight, theta, daily_calls, daily_cost_usd, daily_says, daily_dos }`, 저마다 `[min, max]`. 저장 검사(`save_settings`)와 같은 상수라 입력의 `min`·`max`에 그대로 쓴다 |
 | `extra.criteria[]` | `{ key, label }[]`. 기준 넷(`urgency` 긴급성, `gap` 정보 격차, `effect` 예상 효과, `relevance` 관련성). 가중치 입력의 이름은 `w_<key>`로 고정이고 라벨만 여기서 찾는다 |
 | `extra.labels[]` | `{ value, label }[]`. 라벨 단추 셋(`should_say` 말했어야 했다, `should_not` 안 했어야 했다, `ok` 괜찮다) |
@@ -528,7 +552,9 @@
 | `reason_texts` | `string[]`. 발동 이유에서 종류 이름(`diff:`·`time:`·`state:`)을 뗀 글. 원문은 `reasons` |
 | `diff` | `string`. 상황판 변화 요약, 줄마다 하나(비어 있을 수 있다) |
 | `user_state_label` | 그 틱의 사용자 상태 이름 |
-| `decision`, `decision_label`, `decision_tone` | `say`·`do`·`hold`·`silent`와 "말하기"·"하기"·"보류"·"침묵", 결(`ok`·`warn`·`muted`) |
+| `decision`, `decision_label`, `decision_tone` | `say`·`do`·`hold`·`silent`·`wake`와 "말하기"·"하기"·"보류"·"침묵"·"깨움"(숙고의 문지기가 숙고를 깨웠다), 결(`ok`·`warn`·`muted`). 모르는 값은 "모름" |
+| `kind_label` | `string`. 줄의 갈래: "생각 틱", "숙고의 문지기"(`mode` `gate`), "숙고가 건 말"(`mode` `ponder`: 숙고 턴이 `speak`로 적은 말. 후보·점수가 없어 `candidates`는 빈 배열, `score`는 `null`이고 다시 계산에 들지 않는다). 화면은 줄의 "갈래" 칸에 적고, `modes`에 없는 `mode`(`gate`·`ponder`)의 "모드" 칸에는 이 이름을 쓴다 |
+| `speech` | `string \| null`. 숙고가 건 말의 글(그대로 보낸 글). 다른 줄은 `null`(타입은 `unknown`이라 화면이 글일 때만 쓴다). 외부 글에 닿은 실행이 쓴 글이라 글로만 넣는다. 화면은 줄의 본문에 "건 말: …"로 적는다 |
 | `decision_reason` | 결정 까닭("점수 3.45 < 말하기 3.50, ≥ 보류 2.50" …) |
 | `level_label`, `deliver_label` | `string \| null`. 말하기·하기의 전달 수준("급함", "보통", "낮음")과 때("지금 보냄", "자리에 올 때 보냄", "다음 브리핑에 넣음"). 그림자에서는 "보냈을" 수준·때다 |
 | `delivery`, `delivery_label` | 실제 전달(`live`) 상태와 이름: `pending` 보낼 차례를 기다림, `sending` 보내는 중, `briefing` 다음 브리핑에 넣음, `sent` 보냄, `quiet` 확인해 보니 말하지 않음, `briefed` 브리핑에 넣었음, `dropped` 버림, `failed` 실패, `running` 하는 중, `done` 해 둠, `null`이면 "그림자(보내지 않음)" |
@@ -537,12 +563,13 @@
 | `items` | `string[]`. 관련 상황판 항목 ID. 화면에 그린 항목만 링크한다 |
 | `calls`, `cost_usd` | 이 틱의 모델 호출 수와 비용 |
 | `mode` | 그 틱의 모드(`modes[]`에서 이름을 찾는다) |
-| `label`, `label_text` | 단 라벨과 그 이름(`null`이면 없음). 라벨 단추는 `POST /thinking/{id}/label`(`label`, 빈 값이면 떼기) |
+| `label`, `label_text` | 단 라벨과 그 이름(`null`이면 없음). 문지기 줄(`mode` `gate`)의 이름은 아래 `labels`를 따른다. 라벨 단추는 `POST /thinking/{id}/label`(`label`, 빈 값이면 떼기) |
+| `labels[]` | `{ value, label }[]`. 이 줄의 라벨 단추(결정 0079 B4). 키는 늘 `should_say`·`should_not`·`ok`이고, 문지기 줄은 "깨웠어야 했다"·"깨울 일이 아니었다"·"괜찮다", 다른 줄은 `extra.labels`와 같은 글이다. 화면은 줄마다 이것을 쓴다 |
 | `candidates[]` | `{ text, stimulus[], said_before, score, rank, action, action_label, evaluated, scores[] }`. `evaluated`가 거짓이면 평가가 빠진 후보라 `score`·`rank`·`action*`이 `null`이다. `scores[]`는 기준마다 `{ key, label, score, say, hold }`(말할 이유·말하지 않을 이유) |
 
 ### 다시 계산 `extra.replay`
 
-`GET /thinking`의 질의에 `w_*`·`theta_*`가 하나라도 있으면 실린다(없으면 `null`). 저장된 점수로 지난 30일의 결정을 다시 낸다(모델을 부르지 않는다).
+`GET /thinking`의 질의에 `w_*`·`theta_*`(`theta_wake` 포함)가 하나라도 있으면 실린다(없으면 `null`). 저장된 점수로 지난 30일의 결정을 다시 낸다(모델을 부르지 않는다).
 
 | 칸 | 타입·뜻 |
 |---|---|
@@ -553,7 +580,7 @@
 
 ### 쓰기
 
-- 값 저장: `POST /thinking/settings`(`csrf`, `mode`, `interval_minutes`, `w_*`, `theta_*`, `daily_calls`, `daily_cost_usd`(비우면 끔), `daily_says`, `daily_dos`, 체크 칸 `discord_presence`·`replace_signals`·`pickup`·`idle_prep`(켜면 값이 오고, 끄면 칸이 오지 않는다)). Discord 상태 받기를 바꾸면 데몬이 Discord에 다시 붙고, 그러지 못하면 경고 안내에 까닭을 덧붙인다.
+- 값 저장: `POST /thinking/settings`(`csrf`, `mode`, `interval_minutes`, `w_*`, `theta_*`(`theta_wake`는 비우면 그대로 둔다), `daily_calls`, `daily_cost_usd`(비우면 끔), `daily_says`, `daily_dos`, 체크 칸 `discord_presence`·`replace_signals`·`pickup`·`idle_prep`(켜면 값이 오고, 끄면 칸이 오지 않는다)). Discord 상태 받기를 바꾸면 데몬이 Discord에 다시 붙고, 그러지 못하면 경고 안내에 까닭을 덧붙인다.
 - 라벨: `POST /thinking/{id}/label`. 닫기: `POST /situation/{id}/resolve`. 버리기: `POST /situation/{id}/discard`.
 
 ## 17. 애드온 (새 화면, 제안 addons.md)
@@ -572,9 +599,395 @@
 | `items[i].auth`, `.auth_detail`, `.auth_at` | 애드온이 알린 인증 상태(`ok`·`failing`·`null`), 그 까닭, 때 |
 | `items[i].hardening`, `.hardening_ok` | 격리 보고 한 줄(`null`이면 보고 없음)과 모두 걸렸는가 |
 | `items[i].log[]` | 표준 오류 로그(가린 것, 최근 100줄, 최근 것이 끝) |
-| `items[i].tools[]` | 쓰는 판의 도구: `name`, `description`, `effect`·`effect_label`, `private`, `grade`(`pending`·`read`·`write`·`money`·`off`)·`grade_label`, `unattended`, `changed`(확정한 뒤 선언이 바뀜), `served`(지금 내준다), `grades[]`(`[값, 이름]`, 둘 수 있는 등급) |
+| `items[i].tools[]` | 쓰는 판의 도구: `name`, `description`, `effect`·`effect_label`, `private`, `grade`(`pending`·`read`·`write`·`money`·`off`)·`grade_label`, `unattended`, `autonomous`(카드 없이 애드온의 한도 안에서 실행하도록 둠), `can_autonomous`(자율로 둘 수 있다: 한도를 선언한 쓰기·돈 도구), `autonomy_paused`(엄격 모드라 자율을 켜 두어도 카드로 돈다), `autonomy_held`(자율 멈춤이라 자율을 켜 두어도 카드로 돈다. 18장), `changed`(확정한 뒤 선언이 바뀜), `served`(지금 내준다), `grades[]`(`[값, 이름]`, 둘 수 있는 등급) |
 | `items[i].settings[]` | `name`, `label`, `about`, `kind`(`text`·`textarea`·`number`·`decimal`·`toggle`·`select`), `value`(글, 토글은 `on` 또는 빈 글), `default`, `required`, `options[]`(`[값, 이름]`), `min`, `max`(`number \| null`) |
 | `items[i].secrets[]` | `name`, `label`, `about`, `required`, `present`. 값은 싣지 않는다 |
 
 - 시각은 화면이 `Time`으로 적는다.
 - 쓰기는 `POST /addons/{id}/{동사}` 하나다. 동사: `confirm`(`version`, `accept=1`이면 선언대로 등급 확정), `reject`(`version`), `enable`, `disable`, `restart`, `rollback`, `remove`(`confirm`=아이디, `wipe=on`이면 데이터와 비밀도), `settings`(칸마다 `s_<name>`, 토글은 켜면 `on`·끄면 칸이 오지 않는다), `secret`(`name`과 `value`, 지우기는 `name`과 `clear=1`), `tool`(`tool`, `grade`, `unattended=on`).
+
+## 18. 자율 (새 화면, 결정 0078)
+
+예전 화면 코드에 없던 화면이라 "바꾼 호출" 칸이 없다(13장의 집계에도 넣지 않았다). 값은 `admin/bounds.rs`의 `extra`가 싣는다(스냅숏에는 넣지 않는다). 화면은 `src/pages/Autonomy.svelte`, 타입은 `ExtraAutonomyAutonomy`, 시험은 `tests/autonomy.test.ts`다. 쓰기 주소는 아래 "쓰기"에 있다(A2-가).
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.preset` | `string`. 지금 묶음의 이름("지금대로", "균형") |
+| `extra.strict`, `.broken` | `boolean`. 권한 모드가 엄격이라 모두 묻기 이하로 내려갔나, 틀 설정이 깨져 모두 묻기로 다루나. 켜지면 알림을 보인다. 깨졌으면 항목마다 고치는 폼을 두지 않는다(데몬도 거절한다): 묶음을 다시 고르게 한다 |
+| `extra.paused` | `boolean`. 자율 멈춤이 걸려 있나(`autonomy.paused`). 멈춰 있으면 알림과 [다시 켜기], 아니면 [자율 멈춤]을 보인다 |
+| `extra.presets[]` | 묶음(`지금대로`, `균형`): `id`(폼으로 보내는 값 `current`·`balanced`), `label`, `selected`(지금 묶음. 틀이 깨졌으면 모두 `false`) |
+| `extra.budget` | 하루 자율 예산: `cap`(상한 글. "3.00달러"·"상한 없음"), `cap_value`(폼을 채울 숫자 글. 상한 없음은 "0"), `default`(비웠을 때 쓰는 기본값 글, 폼 도움말에 쓴다), `spent`(오늘 스스로 시작한 실행이 쓴 비용 글), `left`(`false`면 오늘 예산을 다 썼다: 알림을 보인다) |
+| `extra.levels[]` | `[이름, 뜻]` 짝. 막음·묻기·하고 알림·조용히 순 |
+| `extra.bounds[]` | 틀의 항목(표 순서): `id`, `area`(영역), `action`(동작), `nature`(성질의 이름), `now`(사람 없는 실행이 지금 적용되는 수준에서 실제로 하는 방식. `bounds::how`가 수준마다 정한다: "묻지 않고 함", "묻지 않고 하고 알림 카드", "카드", "하지 않음(카드로 물을 길이 아직 없다)", 루틴의 "만들어 두고 검토 카드" 등. 틀이 막음만 정하는 항목과 다른 설정이 정하는 항목은 고정 글), `label`("영역 동작". 수준 고르기 폼의 이름표), `level`(지금 적용되는 수준의 이름. 다른 설정이 정하는 항목은 그 설명), `tone`, `elsewhere`(다른 설정이 정한다: 배지 없이 글로 적는다), `lowered`(엄격 모드로 내려갔다), `balanced`·`widest`(균형 기본값과 고를 수 있는 가장 넓은 수준의 이름, 없으면 "–"), `choices[]`(고를 수 있는 수준 `{ id, label, selected }`: 가장 넓은 수준 이하이고 `selected`는 저장된 수준. 다른 설정이 정하는 항목은 빈 배열이라 폼이 없다), `always`(틀의 수준과 상관없이 하는 정해진 일의 설명. 없으면 빈 글이고 있으면 "틀과 상관없이 하는 일: …"로 적는다) |
+| `extra.fixed[]` | `string[]`. 틀로도 열 수 없는 것(코드에 고정) |
+| `extra.tools[]` | `[무엇, 도구 이름들]` 짝. 항목마다 그 줄이 다루는 도구 |
+| `extra.outside[]` | `[도구, 성질, 누가 정하나]`. 틀이 다루지 않는 쓰기 도구 |
+| `extra.ledger[]` | 자율 장부(최근 100건, 최근 것부터): `id`, `at`, `tool`, `what`(항목의 "영역 동작"), `summary`, `cause`(계기, 빈 글이면 "–"), `level`(그때의 수준 이름. 다른 설정이 정한 것은 "다른 설정", 틀과 상관없이 하는 정해진 일은 "정해진 일"), `undone`, `undone_note`(언제 어디서 되돌렸나), `undoable`(되돌릴 자료가 있고 아직 되돌리지 않았다) |
+| `extra.count_days`, `extra.counts[]` | 건수를 센 기간(일)과 항목별 `{ id, what, done, undone }` |
+| `extra.agenda` | 의제(Lucia가 뒤에서 챙기기로 한 일과 나중에 이어서 할 일). 아래 "의제" 표 |
+| `extra.self_tasks` | 스스로 만든 작업(Lucia가 조용히 돌리는 작업: 도는 것, 최근 끝난 것, 한도). 아래 "스스로 만든 작업" 표 |
+| `extra.ponder` | 숙고(결정 0078 A2-라: Lucia가 스스로 깨어 생각하는 턴과 먼저 건 말). 아래 "숙고" 표. 화면은 `Autonomy.svelte`의 "숙고" 구역(`id="ponder"`)이 쓴다 |
+
+시각 칸(`at`)은 데몬 시간대로 적은 글("MM-DD HH:MM")이라 `Time`을 쓰지 않고 그대로 적는다.
+
+쓰기(모두 `/autonomy`로 돌아오고 안내 글이 위에 뜬다):
+
+| 주소 | 보내는 것 |
+|---|---|
+| `POST /autonomy/bounds` | `item`(`bounds[i].id`, 숨은 값), `level`(`choices[j].id`). 항목 하나의 수준 |
+| `POST /autonomy/preset` | `preset`(`presets[i].id`). 고르면 따로 고친 수준은 그 묶음의 값으로 돌아간다 |
+| `POST /autonomy/pause` | `on`(`1` 멈춤, `0` 다시 켜기) |
+| `POST /autonomy/budget` | `daily_usd`(비우면 기본값, `0`이면 상한 없음, 0 초과 1000 이하) |
+| `POST /autonomy/ledger/{id}/undo` | 없음. `ledger[i].undoable`인 줄의 `id`. "하고 알림" 카드의 [되돌리기]와 같은 길 |
+| `POST /autonomy/agenda` | `title`(필수), `next_step`, `why`. 사용자가 의제를 넣는다(넣은 이: 사용자). 열린 의제가 `agenda.limit`개면 데몬이 거절한다 |
+| `POST /autonomy/agenda/{id}/done` | 없음. `agenda.open[i].id`. 끝으로 닫는다(`closed`로 내려간다) |
+| `POST /autonomy/agenda/{id}/drop` | 없음. `agenda.open[i].id`. 접는다(그만두기로 하고 닫는다) |
+| `POST /autonomy/agenda/{id}/move` | `dir`(`up`·`down`). `agenda.open[i].id`. 한 칸 옮긴다. `can_up`·`can_down`인 줄에만 단추를 둔다 |
+| `POST /autonomy/agenda/{id}/delete` | 없음. `agenda.closed[i].id`. 닫힌 의제를 지운다(열린 것은 먼저 닫아야 한다) |
+| `POST /autonomy/tasks/{id}/stop` | 없음. `self_tasks.open[i].id`(`can_stop`인 줄). 스스로 만든 작업을 멈춘다(취소로 닫는다). 사용자가 맡긴 작업의 번호면 데몬이 거절한다(그것은 "맡은 작업"에서 취소한다) |
+| `POST /autonomy/ponder/settings` | `mode`·`session`·`talk`(`ponder.settings.choices`의 값), `daily_turns`, `turn_usd`, `batch_minutes`, `gap_minutes`(`ponder.settings.ranges`의 `[min, max]` 안), `afternoon`("HH:MM", 17:00 전), `model`(영문·숫자와 `- _ . : [ ]`, 80자까지, 비우면 주 모델). 모두 함께 보낸다(폼은 `settings`의 지금 값으로 채운다). 범위 밖이면 저장하지 않고 까닭을 안내 글로 보인다. 재시작 없이 다음 확인부터 쓴다. 모드를 바꾸면 소유자에게 알린다 |
+| `POST /autonomy/ponder/{turn}/label` | `label`(`ponder.labels[i].value`, 빈 값이면 떼기). `{turn}`은 `ponder.turns[i].id`(`can_label`인 줄. 도는 턴은 데몬이 거절한다) |
+| `POST /autonomy/ponder/wake` | 없음. 지금 한 번 깨운다(직접 깨움 하나. 숙고 타이머가 1분 안에 집는다). 꺼져 있으면 데몬이 거절하고, 이미 기다리는 직접 깨움이 있으면 알리기만 한다 |
+
+### 묻기 `extra.asks`
+
+화면은 `Autonomy.svelte`의 "묻기" 구역(`id="asks"`, "자율 멈춤·하루 자율 예산" 아래·"의제" 위)이다. 사람 없는 실행이 틀의 "묻기" 항목으로 올린 확인 카드(와 미뤄 둔 것)를 여기서도 답한다. 위에서 아래로: 머리말(`today_label`), 오늘 카드를 다 썼을 때의 알림(`left`가 `false`), "기다리는 묻기"(줄마다 [이번만]·[앞으로]·[안 됨]), "거절한 것"(줄마다 [지우기]), "카드 예산" 폼이다. 값은 `admin/asks.rs`의 `extra`가 싣고(`admin/bounds.rs`가 `extra.asks`로 넣는다), 이름·상태·단추 글은 모두 데몬이 만든다. 비어(`null`) 올 수 있는 글 칸은 그 줄만 적지 않는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.asks.today`, `.per_day`, `.per_run` | `number`. 오늘 올린 카드 수, 하루 상한, 실행 하나의 상한. 화면은 글(`today_label`)만 적는다 |
+| `extra.asks.today_label` | `string`. "오늘 3장 / 하루 10장". 구역 머리말 |
+| `extra.asks.left` | `boolean`. 오늘 더 올릴 수 있다. `false`이면 "오늘 올릴 수 있는 카드를 다 썼습니다" 알림을 세운다 |
+| `extra.asks.deferred_count` | `number`. 미뤄 둔(카드가 아직 없는) 묻기 수. 알림에 "지금 미뤄 둔 묻기가 N건 있습니다"로 적는다(0이면 그 문장 없음) |
+| `extra.asks.pending[]` | 기다리는 묻기(오래된 것부터, 미룬 것 포함). 아래 칸 |
+| `extra.asks.refusals[]` | 거절한 것(최근 것부터, 지운 것·기간 지난 것 포함, 50줄까지). 아래 칸 |
+| `extra.asks.refusal_days` | `number`. 거절을 기억하는 날 수. "거절한 일은 N일 동안 같은 일을 카드 없이 거절합니다…" 안내에 쓴다 |
+| `extra.asks.form` | 예산 폼: `per_run`·`per_day`(지금 값 글, 칸을 채운다), `per_run_min`·`per_run_max`·`per_day_min`·`per_day_max`(입력 범위), `per_run_help`·`per_day_help`(칸 도움말) |
+
+`pending[i]`의 칸:
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id` | 승인 요청 id. 쓰기 주소의 `{id}` |
+| `state`, `state_label`, `state_tone` | `posted`(카드로 물음)·`deferred`(예산을 넘어 미룸)·`waiting`(카드를 올릴 차례)와 그 글, 배지의 결(`info`·`muted`). 상태 글을 배지로 적는다 |
+| `kind_label` | 카드 종류 이름("묻기 카드", "사이트 열기", "보류한 쓰기" …). 중립 배지 |
+| `summary` | 한 줄 요약(바깥 글이 섞일 수 있어 글로만 넣는다) |
+| `what`, `cause` | 항목 이름과 청한 실행의 계기. "항목: …"·"계기: …" 줄. 비면 그 줄을 적지 않는다 |
+| `at`, `expires` | 청한 때와 답이 없으면 닫히는 때("MM-DD HH:MM"). 작은 글 한 줄 "청한 때 … · …까지 답이 없으면 닫힘" |
+| `tainted`, `tainted_note` | 외부 글을 읽은 실행이 청했다. [외부 글] 배지와 `tainted_note` 한 줄 |
+| `once_label`, `deny_label` | 단추 글("이번만", "안 됨") |
+| `always`, `always_label`, `always_note` | `always`가 `true`인 줄에만 셋째 단추(`always_label`)와 넓어지는 범위 글(`always_note`, 단추 아래 작은 글)을 둔다 |
+
+`refusals[i]`의 칸: `id`(`number`, 쓰기 주소의 `{id}`), `what`·`summary`·`tool`(청한 도구 이름)·`at`(거절한 때), `state_label`("MM-DD HH:MM까지 다시 묻지 않음" / "… 지움(다시 물어도 됨)" / "기간 지남(다시 물어도 됨)")을 줄 머리의 배지로(`active`이면 `info`, 아니면 `muted`), `can_clear`가 `true`인 줄에만 [지우기]. `until`은 `state_label`에 이미 들어 있어 따로 적지 않는다.
+
+쓰기(모두 `/autonomy`로 돌아오고 안내 글이 위에 뜬다):
+
+| 쓰기 | 칸 |
+|---|---|
+| `POST /autonomy/asks/{id}/once` | 없음. `pending[i].id`. [이번만]: 그 일만 한다(미룬 것도 된다) |
+| `POST /autonomy/asks/{id}/always` | 없음. `always`인 줄만. [앞으로 이런 건 알아서] / [이 사이트 계속 허용] |
+| `POST /autonomy/asks/{id}/deny` | 없음. [안 됨]: 하지 않고 거절 기억에 적는다 |
+| `POST /autonomy/asks/refusals/{id}/clear` | 없음. `refusals[i].id`(`can_clear`인 줄). 다시 물어도 되게 한다(줄은 남는다) |
+| `POST /autonomy/asks/budget` | `per_run`(1~20), `per_day`(1~50). 비운 칸은 기본값(5, 10). 범위 밖이면 데몬이 안내 글로 거절한다. 칸은 필수가 아니다 |
+
+### 의제 `extra.agenda`
+
+화면은 `Autonomy.svelte`의 "의제" 구역(`id="agenda"`, "틀" 위)이다. 열린 의제는 `Items`의 줄이고 단추(위로·아래로·끝·접기)는 줄 아래(`extra`)에, 닫힌 의제는 접힌 상자("닫힌 의제")에 둔다. 값은 `admin/bounds.rs`의 `agenda_extra`가 싣는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.agenda.count`, `.limit` | `number`. 열린 의제 수와 한도(`lucia_store::MAX_OPEN_AGENDA`). 머리말 "`count` / `limit`". `count >= limit`이면 "의제가 가득 찼습니다(`limit`개)…" 경고를 세운다(한도 글자를 화면에 적지 않는다). 넣는 폼은 가득 차도 그대로 둔다(데몬이 거절하고 안내를 준다) |
+| `extra.agenda.open[]` | 열린 의제(위에서 아래 순서 그대로). 아래 칸 |
+| `extra.agenda.closed[]` | 최근 닫힌 의제(닫은 때 최근 순, 20개까지): `id`, `title`, `status_label`("끝"·"접음"), `closed`("MM-DD HH:MM") |
+
+`open[i]`의 칸:
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id` | `"ag-…"`. 쓰기 주소의 `{id}` |
+| `title`, `next_step`, `why`, `note` | 그대로 적는 글(바깥 글이 섞일 수 있어 글로만 넣는다). `next_step`·`why`·`note`는 없으면 빈 글이고, 빈 칸은 줄을 적지 않는다. `note`는 줄마다 한 문단으로 접어 둔 "메모" 상자에 둔다 |
+| `status`, `status_label`, `status_tone` | `planned`·`doing`·`waiting`과 그 이름("하려 함", "하는 중", "기다림"), 배지의 결(`ok`·`info`·`muted`). 닫힌 것은 "끝"·"접음"이라 `closed[]`에만 나온다 |
+| `review` | 다시 볼 때("MM-DD HH:MM"), 없으면 빈 글 |
+| `wake` | `string[]`. 깨울 조건을 사람이 읽는 글로("택배의 '도착' 메일이 오면", "11-28 19:30 마감 48시간 전"). 숙고가 그 조건으로 이미 깨웠으면 글마다 뒤에 " (깨움)"이 붙는다(Lucia가 다시 걸면 없어진다, 결정 0078 A2-라 라-2). 없으면 빈 배열 |
+| `links` | `string[]`. 이어진 것을 사람이 읽는 글로("목표 goal-ab12", "후속 조치 followup-cd34" …). 없으면 빈 배열 |
+| `origin_label` | 넣은 이: "Lucia"·"사용자" |
+| `tainted` | `boolean`. 외부 글을 읽은 실행이 쓴 의제("외부 글" 배지, 생각 화면의 상황판과 같은 말) |
+| `updated` | 고친 때("MM-DD HH:MM") |
+| `can_up`, `can_down` | `boolean`. 맨 위가 아니면 올릴 수 있고, 맨 아래가 아니면 내릴 수 있다. 옮길 수 없는 쪽의 단추는 두지 않는다 |
+
+시각 칸(`review`, `updated`, `closed`)은 데몬 시간대로 적은 글이라 `Time`을 쓰지 않고 그대로 적는다. 닫힌 의제는 꿈의 청소가 기한(꿈 화면의 "닫힌 승인·후속 조치·마감 챙기기·의제")이 지나면 지운다.
+
+### 스스로 만든 작업 `extra.self_tasks`
+
+화면은 `Autonomy.svelte`의 "스스로 만든 작업" 구역(`id="self-tasks"`, "의제" 아래 "틀" 위)이다. 도는 작업은 `Items`의 줄이고 [멈추기]는 줄 오른쪽 끝(`end`)에, 최근에 끝난 작업은 소제목 "최근에 끝난 것" 아래의 줄이다. 둘 다 없으면 빈 안내 하나만 보인다. 값은 `admin/bounds.rs`의 `self_tasks_extra`가 싣는다. 데몬은 글 칸을 비면 빈 글로 보내지만(`cause`는 `String`, `result`·`minutes`는 `unwrap_or_default`), `robust.test.ts`가 `cause`·`result`·`minutes`·`tainted` 같은 이름을 `null`로 바꿔 보므로 화면은 글 칸을 모두 `null`이어도 견디게 그린다: 비면(빈 글이든 `null`이든) 그 줄이나 조각을 적지 않는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.self_tasks.open[]` | 끝나지 않은 작업(만든 순서대로). 아래 칸 |
+| `extra.self_tasks.recent[]` | 최근 끝난 작업(만든 때 최근 순, 20개까지). 아래 칸 |
+| `extra.self_tasks.limits` | 한도의 글: `open`(동시에 열어 둘 수 있는 수, "3개"), `daily`(하루에 만들 수 있는 수, "8개"), `minutes`(작업 하나의 시간 한도, "15분"), `usd`(작업 하나의 비용 한도, "0.50달러"). 머리글과 머리말에 그대로 적는다(숫자를 화면에 적지 않는다) |
+| `extra.self_tasks.today` | `number`. 오늘(데몬 시간대 자정부터) 스스로 만든 작업 수. 머리말 "오늘 `today`개 / 하루 `limits.daily`" |
+
+`open[i]`의 칸:
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id` | `"task-…"`. 쓰기 주소의 `{id}`(위 "쓰기") |
+| `title`, `cause` | 그대로 적는 글(바깥 글이 섞일 수 있어 글로만 넣는다). `cause`(계기)가 비면 "계기: " 줄을 적지 않는다 |
+| `status_label`, `status_tone` | 상태의 이름("하는 중" …)과 배지의 결(`ok`·`info`·`muted`·`bad`) |
+| `started` | 작업을 만든 때("MM-DD HH:MM"). `source_label`과 함께 작은 글 한 줄("사람 없는 실행에서 · 11-16 19:24") |
+| `source_label` | 만든 실행의 갈래("대화에서", "후속 조치에서", "사람 없는 실행에서"). `started`와 함께 작은 글 한 줄 |
+| `can_stop` | `boolean`. 아직 끝나지 않아 [멈추기]를 둔다 |
+
+`recent[i]`의 칸:
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id`, `title`, `cause` | 위와 같다 |
+| `status_label`, `status_tone` | "끝"·"실패"·"취소"와 배지의 결(`ok`·`bad`·`muted`) |
+| `result` | 작업이 남긴 결과(길 수 있다. 없으면 빈 글). 줄마다 한 문단이고 첫 줄 앞에만 "결과: "를 붙인다. 비면 줄을 적지 않는다 |
+| `finished` | 끝난 때("MM-DD HH:MM") |
+| `cost` | 쓴 비용("0.12달러") |
+| `minutes` | 걸린 시간("8분"). 시작하지 않고 닫혔으면 빈 글이라 적지 않는다 |
+| `tainted` | `boolean`. 외부 글에 닿은 작업("외부 글" 배지, 의제와 같은 말) |
+
+작은 글 한 줄은 `finished · cost · minutes`이고 빈 조각은 건너뛴다. 시각 칸(`started`, `finished`)은 데몬 시간대로 적은 글이라 `Time`을 쓰지 않는다.
+
+### 숙고 `extra.ponder`
+
+값은 `admin/ponder.rs`의 `extra`가 싣는다(`admin/bounds.rs`가 `extra.ponder`로 넣는다). 화면은 `Autonomy.svelte`의 "숙고" 구역(`id="ponder"`, "스스로 만든 작업" 아래·"틀" 위)이다. 위에서 아래로: 켜짐·꺼짐 배지와 머리글, 꺼져 있으면 안내(`settings.mode_label`), 오늘의 타일(턴·먼저 건 말·비용·다음에 깰 때), 지금 설정의 이름표(`*_label`), 간격 늘리기 안내(`backoff_label`이 있을 때), 메모, [지금 한 번 깨우기](켜져 있을 때만. 꺼져 있으면 까닭을 글로), 기다리는 깨움, 최근 턴(줄마다 평가 단추), 설정 폼이다. 쓰기 주소는 위 "쓰기" 표의 `/autonomy/ponder/…` 셋이다. 턴 결과는 `outcome_label`을 중립 배지로 적는다(데몬이 결(tone)을 주지 않아 색으로 가르지 않는다). 걸린 초(`secs`)만 화면이 표기한다("48초", 60초 이상은 "2분 5초"). 설정 폼의 라벨·도움말은 화면이 적는다(데몬의 검사 글과 같은 이름). 오후의 마디의 17시 한도와 모델 이름의 규칙(영문·숫자와 `- _ . : [ ]`, 80자)은 JSON에 없어 도움말 글로만 적고 입력 속성(`pattern`·`maxlength`)으로 걸지 않는다(어기면 데몬이 안내 글로 거절한다). 바깥 글이 섞일 수 있는 칸(`note`, `waiting[i].text`, `turns[i].woke[j].text`, `turns[i].summary`, `turns[i].said[j].text`, `next.why`)은 글로만 넣는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.ponder.on` | `boolean`. 숙고가 켜져 있나(`ponder.mode`가 `on`). 기본은 꺼짐 |
+| `extra.ponder.settings` | 지금 값과 그 이름: `mode`(`on`·`off`)·`mode_label`, `session`(`daily`·`fresh`)·`session_label`, `talk`(`quiet`·`normal`·`often`)·`talk_label`, `daily_turns`, `turn_usd`(`number`), `batch_minutes`, `gap_minutes`, `afternoon`("HH:MM"), `model`(비면 빈 글)·`model_label`(비면 "주 모델(대화와 같음)"). `choices`는 `{ mode, session, talk }`, 저마다 `[값, 이름]` 짝의 배열(고르기의 선택지). `ranges`는 `{ daily_turns, turn_usd, batch_minutes, gap_minutes }`, 저마다 `[min, max]`(저장 검사와 같은 상수) |
+| `extra.ponder.today` | `{ turns, turn_limit, says, say_limit, cost }`. 오늘 돈 턴 수와 하루 상한, 오늘 먼저 건 말 수와 성향의 하루 횟수(3·8·15), 오늘 숙고가 쓴 비용 글("0.12달러") |
+| `extra.ponder.next` | `{ at, why } \| null`. Lucia가 정해 둔 다음 깰 때("MM-DD HH:MM")와 까닭(빈 글일 수 있다). 없으면 `null` |
+| `extra.ponder.note` | `string`. 지난 턴이 다음 턴의 자신에게 남긴 메모(빈 글이면 적지 않는다). 줄마다 한 문단 |
+| `extra.ponder.streak`, `.backoff_label` | `number`와 `string`. 이어진 빈손 턴 수와 간격 늘리기의 설명("빈손 턴이 3번 이어져 급하지 않은 계기를 60분 모으고, 문지기 문턱을 3.50로 올렸다"). 늘리지 않을 때는 빈 글이라 적지 않는다 |
+| `extra.ponder.waiting[]` | 아직 집지 않은 깨움(오래된 것부터): `kind_label`("문지기", "정해 둔 때", "작업이 끝남", "카드에 답", "의제"(모으는 `agenda`와 바로 깨우는 `agenda_now` 둘 다), "대화가 조용해짐", "하루의 마디", "직접 깨움" …, 모르면 "깨움"), `text`, `at`("MM-DD HH:MM"), `urgent`(`boolean`, "급함" 배지) |
+| `extra.ponder.turns[]` | 최근 턴(새것부터 30개). 아래 칸 |
+| `extra.ponder.labels[]` | `{ value, label }[]`. 턴 라벨 단추(`good` 좋은 판단, `bad` 아쉬운 판단) |
+
+`turns[i]`의 칸:
+
+| 칸 | 타입·뜻 |
+|---|---|
+| `id` | `number`. 쓰기 주소의 `{turn}` |
+| `at` | 시작한 때("MM-DD HH:MM") |
+| `secs` | `number \| null`. 걸린 초. 도는 중이면 `null`(적지 않는다) |
+| `woke[]` | 그 턴이 집은 깨움: `{ kind_label, text }` |
+| `outcome`, `outcome_label` | `running`·`acted`·`spoke`·`idle`·`failed`·`stopped`와 그 이름("도는 중", "했음", "말을 걸었음", "빈손", "실패", "멈춤", 모르는 값은 "모름") |
+| `summary` | 그 턴이 정한 것과 까닭(생각 기록. 사용자에게 가지 않았다). 빈 글일 수 있다 |
+| `said[]` | 그 턴이 `speak`로 적은 말: `{ text, delivery_label }`(전달 상태의 이름은 생각 화면의 `delivery_label`과 같다) |
+| `next` | `string`. 그 턴이 정한 다음 때("MM-DD HH:MM · 까닭"). 없으면 빈 글 |
+| `cost` | 그 턴의 비용 글("0.03달러") |
+| `label`, `label_text` | 단 라벨(`good`·`bad`, 없으면 `null`)과 그 이름(없으면 빈 글) |
+| `can_label` | `boolean`. 도는 중이 아니면 참. 거짓이면 라벨 단추를 두지 않는다 |
+
+`robust.test.ts`가 Rust의 `Option` 칸 이름(`next`, `label`, `at`, `secs`, `note` …)을 `null`로 바꿔 보므로, 화면은 이 칸이 모두 `null`이어도 견디게 그린다.
+
+### 맡은 구역 `extra.zones`·자동 좁히기 `extra.narrow` (결정 0078 A4)
+
+화면은 `Autonomy.svelte`의 "맡은 구역" 구역(`id="zones"`)이다. 값은 `admin/zones.rs`가 싣고(`admin/bounds.rs`가 `extra.zones`·`extra.narrow`로 넣는다), 이름·선택지·확인 문구는 모두 데몬이 만든다. 시각 글은 데몬 시간대 "MM-DD HH:MM" 글이다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.zones.about` | `string`. 구역 머리 설명 |
+| `extra.zones.inactive` | `string \| null`. 지금 덮어쓰기를 쓰지 않는 까닭(엄격 모드·자율 멈춤·틀 깨짐). 있으면 알림으로 보인다 |
+| `extra.zones.count`, `.open_goals`, `.limit`, `.can_create` | 열린 구역 수, 열린 목표+구역 수, 상한(함께 센다), 더 만들 수 있나 |
+| `extra.zones.create` | 만들기 폼의 점검 주기: `review_default`, `review_min`, `review_max`(`number`, 시간) |
+| `extra.zones.items[]` | 열린 구역(최근 것부터). 아래 칸 |
+| `extra.narrow` | 자동 좁히기: `on`, `undos`, `days`, `label`("7일 안에 2번 되돌리면 한 단계 좁힌다"/"끔"), `undos_min`·`undos_max`·`days_min`·`days_max`(입력 범위), `about` |
+| `extra.bounds[i].narrowed` | `string \| null`. 그 항목을 전역에서 자동으로 좁힌 표시("자동으로 좁힘: 12-01 14:00, 되돌림 2번(조용히 → 하고 알림)"). 사용자가 다시 올리면 `null` |
+| `extra.ledger[i].zone` | `string \| null`. 맡은 구역 안에서 한 쓰기면 그 구역 이름 |
+| `snapshot.goals[i].ui.kind_label`, `.ui.zone` | "목표"/"맡은 구역"과 구역인가. 구역이면 "맡은 목표"에 종류 이름표를 보이고 끝 조건 줄과 [완료]를 두지 않는다(데몬도 `/goals/{id}/done`을 거절한다) |
+
+`items[i]`의 칸: `id`(쓰기 주소의 `{id}`), `title`, `purpose`, `interests`(`string[]`), `review_every`("24시간마다"), `next_review`(빈 글이면 없음), `status_label`, `log[]`(`{at, text}`, 최근 5줄), `week`("지난 7일 묻지 않고 한 쓰기 5건, 되돌림 1건")와 그 숫자 `done`·`undone`, `overrides[]`(뜻이 있는 덮어쓰기 `{item, label, level, global}`: 이 구역에서의 수준과 전역 수준의 이름), `narrowed[]`(이 구역에서 자동으로 좁힌 표시 글), `override_form[]`(전역보다 넓힐 수 있는 항목만 `{item, label, global, choices[]: {id, label, selected}}`. 첫 선택지는 `id: ""` "틀대로(…)"), `close_question`, `review_question`(확인 문구).
+
+쓰기(모두 `/autonomy`로 돌아오고 안내 글이 위에 뜬다):
+
+| 주소 | 보내는 것 |
+|---|---|
+| `POST /autonomy/zones` | `title`(필수), `purpose`, `interests`(줄마다 하나), `review_every_hours`(비우면 기본값). 사용자가 만든다(카드 없음) |
+| `POST /autonomy/zones/{id}/overrides` | 항목마다 필드 하나: 이름 = `override_form[j].item`, 값 = `choices[k].id`(빈 값이면 틀대로). 그 구역의 줄을 함께 보낸다(빠진 항목은 틀대로). 전역보다 넓지 않은 값은 데몬이 버린다 |
+| `POST /autonomy/zones/{id}/close` | 없음. 그만 맡긴다(포기로 닫고 하위 항목을 끝낸다. 사이트 위임은 남는다) |
+| `POST /autonomy/zones/{id}/review` | 없음. 1분 안에 점검한다 |
+| `POST /autonomy/narrow` | `on`(`1`·`0`), `undos`, `days`(비우면 기본값, 범위 밖이면 저장하지 않는다) |
+
+## 19. 꿈과 기억의 보관함 (새 화면·새 칸, 결정 0079)
+
+예전 화면 코드에 없던 것이라 "바꾼 호출" 칸이 없다.
+
+### 19.1 꿈 화면
+
+값은 `admin/dreams.rs`의 `extra`가 싣는다(스냅숏에는 넣지 않는다). 화면은 `src/pages/Dreams.svelte`, 타입은 `ExtraDreamsDreams`, 시험은 `tests/dreams.test.ts`다. 쓰기 주소는 `/dreams/settings`(설정 폼)와 `/dreams/run`(지금 꾸기)이다. 기억 통합(결정 0079 B2-나)의 쓰기 주소는 `/dreams/ops/{op}/undo`(연산 하나 되돌리기), `/dreams/ops/{op}/apply`(보류 적용), `/dreams/ops/{op}/dismiss`(보류 버리기·물어보기 닫기), `/dreams/{night}/undo`(밤 통째 되돌리기)이고, 모두 `csrf`만 보내며 꿈 화면으로 돌아와 결과를 안내 한 줄로 보인다. 화면의 폼은 다음과 같다. 연산 줄의 [되돌리기](`undoable`일 때만. `undo_action`은 모든 연산에 채워져 있으니 주소가 아니라 이 칸으로 가린다), "확인이 필요한 것" 줄의 [적용](`apply_action`이 있을 때만)과 [버리기|닫기](`dismiss_label`), 밤마다 [이 밤을 통째로 되돌리기](`can_undo`일 때만, `Confirm`으로 `undo_note`를 보이고 묻는다). 같은 연산이 `waiting`과 `nights[].ops`에 둘 다 있을 수 있어 두 줄에 같은 `id` 속성을 달지 않는다. 시험 데이터의 `stress` 묶음은 밤과 연산의 `id`가 겹치므로 `each`의 열쇠로 쓰지 않는다.
+
+설정 폼의 모델 단계 칸(결정 0079 B2)은 `reflect`·`consolidate`(체크 칸), `night_usd`·`max_ops`·`model`(글 칸)이다. 체크 칸은 꺼지면 오지 않으므로, 새 폼은 숨은 칸 `model_stages=1`을 함께 보낸다. 그 숨은 칸이 있을 때만 오지 않은 체크 칸을 끈 것으로 보고, 없으면(이 칸들을 모르는 폼) 되새김·통합 스위치를 지금 값 그대로 둔다. 글 칸도 오지 않으면 지금 값을 지킨다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.enabled`, `.cleanup`, `.broken` | `boolean`. 밤마다 꾸나, 청소를 하나, 저장된 설정을 읽지 못했나(그때는 청소를 하지 않는다) |
+| `extra.reflect`, `.consolidate` | `boolean`. 모델 단계(B2)의 스위치: 되새김(하루 정리를 옮긴 것)을 하나, 기억 통합을 하나. 꿈과 되새김이 둘 다 켜져 있으면 20:30의 하루 정리는 꿈에 맡긴다 |
+| `extra.night_usd`, `.max_ops` | `number`. 한 밤의 모델 단계가 쓸 돈(달러)과 통합 한 밤의 연산 상한 |
+| `extra.model`, `.model_label` | 통합에 쓸 모델(빈 글이면 주 모델)과 그 보일 이름("주 모델(대화와 같음)" 또는 모델 이름) |
+| `extra.model_rules[]` | `[이름, 글]` 짝. 되새김·때(미룸과 18시 마감)·밤 예산·통합·자기 평가(B3)·내일 준비·꿈 끝의 압축(B4)의 규칙 글 |
+| `extra.tomorrow`, `.tomorrow_note` | `boolean`·`string`. 내일 준비 단계(결정 0079 B4) 스위치와 설명 글(화면은 설정의 "내일 준비" 묶음에 스위치 "내일 준비(로그인 점검·유휴 시간 준비)"와 도움말로 그린다). 폼은 숨은 칸 `tomorrow_stage=1`과 체크 칸 `tomorrow`(켜면 `on`)를 보낸다. 숨은 칸이 있을 때만 오지 않은 `tomorrow`를 끈 것으로 읽고 없으면 지금 값을 지킨다(`evaluate_stage`와 같은 꼴) |
+| `extra.compact`, `.compact_note` | `boolean`·`string`. 꿈 끝의 압축(결정 0079 B4) 스위치와 설명 글(화면은 설정의 "꿈 끝의 압축" 묶음에 스위치 "꿈 끝의 압축"과 도움말로 그린다). 폼은 숨은 칸 `compact_stage=1`과 체크 칸 `compact`를 보낸다(같은 꼴) |
+| `extra.stage_rules[]` | `{ key, label, text }[]`. 단계 여덟의 도는 순서와 하는 일(데몬 글). `key`는 `nights[i].stages[].key`와 같다. 화면은 꿈 일기 구역 끝에 접어 둔 목록 "단계마다 하는 일"(이름과 글 그대로)로 그린다. 밤이 하나도 없어도 보인다 |
+| `extra.evaluate` | `boolean`. 자기 평가(B3) 스위치. 폼은 숨은 칸 `evaluate_stage=1`과 체크 칸 `evaluate`(켜면 `on`)를 보낸다. `model_stages`와 따로라서, 숨은 칸 `evaluate_stage`가 있을 때만 오지 않은 `evaluate`를 끈 것으로 읽고 없으면 지금 값을 지킨다. `model`(통합에 쓸 모델)은 평가와 함께 쓴다 |
+| `extra.schedule` | `string`. 도는 때("매일 04:30") |
+| `extra.kept[]` | 기한을 두는 기록(화면 순서): `id`, `name`(폼의 칸 이름 `days_<id>`), `label`, `note`(없으면 빈 글), `days`(지금 값, 0이면 지우지 않음), `default` |
+| `extra.keep_revisions` | `number`. 항목마다 나이와 상관없이 남기는 최근 판 수 |
+| `extra.limits.days`, `.keep_revisions`, `.night_usd`, `.max_ops` | `[최소, 최대]`. 기한은 0도 받는다 |
+| `extra.limits.model` | `number`. 모델 이름의 글자 수 상한 |
+| `extra.first_backup` | `string \| null`. 첫 청소 전에 뜬 저장소 사본의 경로 |
+| `extra.last_dream` | `{ at, ok, text } \| null`. 마지막 실행 결과(`LastRun` 부품에 그대로 준다) |
+| `extra.nights[]` | 꿈 일기(최근 30밤, 최근 것부터): `night`(날짜), `started`("MM-DD HH:MM"), `took`("3초", "1분 35초", "끝나지 않음". 일기의 `duration_ms`(미뤘다 이은 패스까지 더한 실제로 돈 시간)가 있으면 그것, 없으면 시작에서 끝까지), `ok`(끝났고 실패한 단계가 없다)·`tone`(실패면 `bad`, 모델 단계를 미뤘으면 `warn`, 아니면 `ok`), `stages[]`, `removed[]`(`label`, `count`. 정리한 것이 있는 표만), `removed_total`, `review_count`, `note`, `cost`("$0.42". 그 밤의 실행들이 쓴 돈)·`cost_usd`(`number`), `pending`(`boolean`. 사용자가 깨어 있어 모델 단계를 미뤄 두었나)·`pending_label`(미뤘을 때의 글, 아니면 빈 글) |
+| `…nights[i].stages[]` | 도는 순서대로(준비·청소·돌아볼 것·되새김·통합·평가·내일 준비·마무리. 결정 0079 B1의 밤에는 청소·돌아볼 것만 있다): `key`(`prepare`·`cleanup`·`review`·`reflect`·`consolidate`·`evaluate`·`tomorrow`·`finish`), `label`, `ok`(실패가 아니다), `state`(`done`·`skipped`·`deferred`·`failed`), `state_label`("함"·"건너뜀"·"미룸"·"실패"), `tone`, `text` |
+| `extra.review_night`, `extra.review[]` | 가장 최근에 끝난 밤과 그 밤의 돌아볼 것: `kind`(종류의 이름), `id`, `text`, `href`(가서 볼 화면) |
+| `extra.review_rules[]` | `[종류, 기준]` 짝 |
+| `…nights[i].ops[]` | 그 밤에 통합이 낸 연산(낸 순서대로, 결정 0079 B2-나). 꼴은 아래 "연산 하나"에 더해 `undoable`(`boolean`. 적용한 것 가운데 그 뒤에 아무도 고치지 않아 지금 되돌릴 수 있나)·`undo_action`(`/dreams/ops/{id}/undo`) |
+| `…nights[i].ops_summary` | `string`. 상태별 개수("적용함 2 · 되돌림 1 · 확인 기다림 1 · …", 연산이 없으면 빈 글) |
+| `…nights[i].can_undo`, `.undo_action` | 밤 통째 되돌리기를 보일 것인가(기준점과 실행 목록이 있고, 그 밤의 실행이 쓴 판이 아직 지금 판인 항목이 있다)와 그 주소(`/dreams/{night}/undo`) |
+| 연산 하나 | `id`, `night`, `at`("MM-DD HH:MM"), `kind`(`merge`·`rewrite`·`split`·`archive`·`retitle`·`ask`), `kind_label`("합치기"·"고쳐 쓰기"·"나누기"·"보관"·"제목·요약 고치기"·"물어보기"), `status`(`applied`·`held`·`ask`·`discarded`·`undone`·`dismissed`), `status_label`("적용함"·"확인 기다림"·"물어볼 것"·"버림"·"되돌림"·"사용자가 버림", 닫은 물어보기는 "닫음"), `tone`(적용 `ok`, 보류 `warn`, 물어보기 `info`, 나머지 `muted`), `line`(한 줄 요약. `[[이름]]`이 든 글 그대로), `reason`(보류·버림의 까닭, 없으면 빈 글), `items[]`(`name`, `href`: 닿은 기억 항목과 그 화면 `/memory/{slug}`), `decided`(사람이 적용·버림·닫음·되돌린 때, 없으면 `null`) |
+| `extra.waiting[]` | 확인이 필요한 것(모든 밤의 보류·물어보기, 최근 밤부터, 밤 안에서는 낸 순서대로). 꼴은 "연산 하나"에 더해 `question`(물어보기의 질문, 보류면 `null`), `apply_action`(보류의 [적용] 주소, 물어보기면 `null`), `dismiss_action`, `dismiss_label`(보류 "버리기", 물어보기 "닫기") |
+| `extra.waiting_note`, `extra.undo_note` | `string`. 확인이 필요한 것과 밤 통째 되돌리기의 설명 글 |
+
+### 19.1b 교훈(결정 0079 B3)
+
+화면은 `Dreams.svelte`의 "교훈" 구역(`section#dream-lessons`)이다. 이름표·상태 글·범위 글·실림 글·근거 한 줄·잠긴 까닭·단추 글(`pin_label`)·구역 글은 모두 데몬이 싣고, 화면은 계산하지 않는다(화면이 쓰는 글은 단추 "고치기"·"내리기"·"되살리기"·"교훈 더하기", 칸 이름표 "글"·"낱말"·"실행 종류", 그리고 데몬이 준 값을 이은 줄의 접두어 "근거 N개 · 가장 최근:"·"부정 신호 N번"·"만든 때:"·"근거가 더해진 때:"·"내린 때:"·"까닭:"·"정정:"·"내린 교훈 N개"뿐이다). 쓰기 주소는 모두 POST에 `csrf`가 필요하고 꿈 화면으로 돌아와 안내 한 줄을 보인다: `/dreams/lessons/add`, `/dreams/lessons/{id}/edit`(칸은 더하기와 같다), `/dreams/lessons/{id}/pin`·`unpin`·`retire`·`restore`(칸 없음). 더하기·고치기 폼의 칸은 `text`(글), `words`(쉼표·줄바꿈으로 나눈 낱말), 체크 칸 `run_chat`·`run_briefing`·`run_ponder`·`run_task`·`run_followup`·`run_routine`·`run_think`(켜면 `on`. 하나도 안 켜면 모든 실행, 낱말이 비면 늘)다. 칸 이름은 `lesson_runs[].name`을 그대로 쓴다.
+
+화면의 폼은 다음과 같다. 쓰는 교훈 줄마다 [고정|고정 풀기](`pin_action`·`pin_label`. 고정이면 풀기 주소가 오므로 폼은 하나다)·[내리기](`retire_action`)·접어 둔 [고치기](`edit_action`. 글·낱말은 `text`·`words_value`로, 실행 종류 칸은 `runs`에 든 것만 켜서 채워 둔다). 구역 아래에 접어 둔 [교훈 더하기](`lesson_add_action`, 빈 칸), 접어 둔 "내린 교훈"(줄마다 [되살리기] `restore_action`), "밤마다 바뀐 교훈과 정정", "교훈의 상태와 규칙"(`lesson_rules`)이 있다. 밤마다 바뀐 교훈의 되돌리기는 따로 폼을 두지 않는다. "밤마다의 연산"의 [이 밤을 통째로 되돌리기](`nights[].can_undo`)가 기억과 교훈을 함께 되돌린다. 시험 데이터의 `stress` 묶음은 교훈의 `id`와 `*_action` 주소의 번호가 어긋난다(`id`는 겹치지 않는다). `each`의 열쇠는 `id`로 쓰고, 주소로 쓰지 않는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.lessons[]` | 쓰는 교훈(만든 순서). `id`, `text`(200자까지), `status`(`hypothesis`·`applied`·`firm`)·`status_label`("가설"·"적용"·"굳음")·`tone`(굳음 `ok`, 적용 `info`, 가설 `warn`), `origin`(`dream`·`user`)·`origin_label`("꿈"·"사용자"), `pinned`·`pinned_label`("고정" 또는 빈 글), `scope_label`("대화·브리핑 · 낱말: 택배, 배송", 비면 "모든 실행"), `runs`(범위의 실행 종류 값)·`words_value`(낱말을 쉼표로 이은 글), `evidence_count`·`evidence_latest`("YYYY-MM-DD · 글", 없으면 빈 글), `shown_count`·`shown_label`("23번 실림 · 마지막 11-16 17:30" 또는 "아직 실리지 않음"), `negative_count`(부정 신호 수), `created`·`supported`("MM-DD HH:MM". 만든 때와 근거가 마지막으로 더해진 때), `locked_note`(꿈이 건드리지 못하는 까닭, 없으면 빈 글), `edit_action`·`pin_action`·`pin_label`("고정"·"고정 풀기")·`retire_action` |
+| `extra.lessons_retired[]` | 최근 30일에 내린 교훈(최근 것부터): `id`, `text`, `status_label`("내림"), `origin_label`, `scope_label`, `retired_on`("MM-DD HH:MM"), `retire_reason`, `restore_action` |
+| `extra.lessons_count`, `.lessons_note` | `string`. 구역의 개수 글("쓰는 교훈 4개(상한 40개)")과 설명 글 |
+| `extra.lesson_rules[]` | `[이름, 글]` 짝 5개(가설·적용·굳음·내림·될 수 없는 글) |
+| `extra.lesson_add_action` | `/dreams/lessons/add` |
+| `extra.lesson_runs[]` | 범위의 실행 종류 7개: `value`, `label`, `name`(체크 칸 이름 `run_<value>`) |
+| `extra.lesson_limits` | `{ text, words, word, active }`: 글 자수, 낱말 수, 낱말 하나의 자수, 쓰는 교훈 상한. 폼의 `maxlength`와 도움말에 쓴다 |
+| `…nights[i].corrections[]` | 되새김이 그 밤 대화에서 읽은 정정(한 줄씩, 가린 글. 없으면 빈 목록) |
+| `…nights[i].lessons_line` | `string`. 그 밤의 교훈 변화 한 줄("새 교훈 2(적용 1·가설 1) · 고침 1 · 내림 1", 없으면 빈 글). 평가 단계의 글에도 들어 있어 일기 표에는 다시 적지 않고 "밤마다 바뀐 교훈과 정정"의 제목에 보인다 |
+| `…nights[i].lesson_changes[]` | 그 밤에 바뀐 교훈(낸 순서): `id`, `action`, `action_label`("새 교훈"·"고침"·"내림"·"근거 더함"·"부정 신호"·"굳힘"·"적용으로 올림"·"되돌림"), `text`(바뀐 뒤의 글), `status_label`(바뀐 뒤 상태), `tone`. 같은 교훈이 여러 밤·여러 줄에 있을 수 있어 `each`에 열쇠를 달지 않는다 |
+| `…nights[i].can_undo` | 이제 그 밤의 평가가 바꾼 교훈이 있어도 참이다. 같은 `POST /dreams/{night}/undo`가 기억과 교훈을 함께 되돌린다 |
+
+### 19.1c 제안(결정 0079 B3-나)
+
+꿈이 스스로 고칠 수 없는 것(틀·위임·목표·스킬 합치기·구조 문제)을 묻는 제안이다. 값은 `admin/dreams.rs`의 `extra`가 싣고(타입 `ExtraDreamsDreams`), 이름표·상태 글·기한 글·단추 주소와 글은 모두 데몬이 준다. 화면(`Dreams.svelte`)이 쓰는 글은 구역·접기 제목("정해진 제안", "제안의 종류와 [진행]이 하는 일", "정해진 제안 N개", 일기 구역의 "단계마다 하는 일"), 빈 목록 글("정해진 제안이 없습니다."), 건수 접미어("N건"), 줄 아래 글의 접두어("만든 때:"·"정한 때:"·"정한 이:"·"결과:"와 ` · ` 잇기, " N 밤")뿐이다. 쓰기 주소는 `POST /dreams/suggestions/{id}/apply`(진행)와 `/skip`(넘기기, 구조 제안은 [확인])이고, 칸은 `csrf` 하나, 끝나면 꿈 화면으로 돌아와 안내 한 줄을 보인다.
+
+화면의 모습은 이렇다. 열린 제안은 "확인이 필요한 것"(`section#dream-waiting`)에 보류·물어보기 줄 **뒤에** 함께 보인다(제목은 `h3`에 `suggestions_count`). 구역은 `waiting_total > 0`이면 보인다(보류·물어보기가 없고 제안만 있어도). 구역 건수(`N건`)도 `waiting_total`이다. 제안 줄마다 종류 이름표(`kind_label`, 결 `tone`)·제목·근거(`detail`)·[진행]이 하는 일(`note`)·출처·밤·만든 때·기한, 그리고 [진행](`apply_action`이 `null`이 아닐 때만, 글 `apply_label`)과 [넘기기|확인](`skip_label`) 폼. 목록 아래에 `suggestions_note`(열린 제안이 있을 때만)와 `bundle_note`(늘), 접어 둔 "제안의 종류와 [진행]이 하는 일"(`suggestion_rules`, 열린 제안이 있을 때만). 정해진 제안(최근 30일)은 따로 구역 `section#dream-suggestions-decided`("정해진 제안")의 접어 둔 목록이다(열린 제안이 없어도 늘 있고, 폼은 없다). 줄마다 상태 이름표(`status_label`, 결 `tone`)·종류 이름표(`kind_label`)·제목·결과 글(`outcome_note`, 비면 줄을 그리지 않는다)·밤·정한 때·정한 이(`by_label`, 비면 뺀다). 제목·근거·결과 글은 바깥 글이 섞일 수 있어 글로만 넣는다. `night`·`kind`·`title`·`detail`·`note`·`expires`·`status`·`decided`가 null로 와도 그린다(`null` 글을 찍지 않고 빈 조각은 뺀다).
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.suggestions[]` | 열린 제안(새 것부터). `id`, `night`, `kind`(`mute_sender`·`drop_rule`·`revoke_grant`·`stalled_goal`·`stop_routine`·`stop_watch`·`skill_merge`·`structure`·`widen_bounds`·`gate_threshold`·`zone`. 뒤의 셋은 결정 0079 B4), `kind_label`, `tone`(진행할 수 있으면 `warn`, 구조·맡은 구역 제안은 `info`), `title`, `detail`, `note`(종류마다 같은 글), `from_label`("꿈의 점검"·"꿈의 자기 평가"), `created`("MM-DD HH:MM"), `expires`("MM-DD까지"), `apply_action`(`/dreams/suggestions/{id}/apply` 또는 `null`: 구조·맡은 구역 제안), `apply_label`("진행"), `skip_action`, `skip_label`("넘기기"·"확인") |
+| `extra.suggestions_count`, `.suggestions_note`, `.bundle_note` | `string`. 개수 글("열린 제안 3개"), 제안 설명 글, 아침 묶음 카드 설명 글 |
+| `extra.suggestion_rules[]` | `[이름, 글]` 짝 11개(종류마다 [진행]이 하는 일. 결정 0079 B4에서 "틀 넓히기"가 진행할 수 있게 되어 목록에 들어오고 "깨우는 문턱 조정"·"맡은 구역 제안"이 더해졌다) |
+| `extra.suggestions_decided[]` | 최근 30일에 정해진 제안(최근 것부터). `id`, `night`, `kind_label`, `title`, `status`(`done`·`skipped`·`expired`), `status_label`("진행함"·"넘김"·"무시(기한 지남)"·"확인함"), `tone`(해낸 것 `ok`, 나머지 `muted`), `decided`("MM-DD HH:MM", 비거나 `null`일 수 있다), `by_label`("관리 화면"·"아침 묶음 카드"·"기한"·빈 글), `outcome_note`(결과 한 줄, 비어 있을 수 있다) |
+| `extra.waiting_total`, `.waiting_href` | `number`·`string`. 보류·물어보기(`waiting.length`)와 열린 제안 수의 합(구역을 보일 조건과 건수), 아침 묶음 카드의 "하나씩 보기"가 가리키는 `/dreams#dream-waiting`(화면에서는 쓰지 않는다) |
+
+시험 데이터의 `stress` 묶음은 정해진 제안의 `id`가 1031~1035로 더 있다(겹치지 않는다). `each`의 열쇠는 `id`다.
+
+### 19.2 기억의 보관함
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `snapshot.archived_memories[]` | 보관함의 기억 항목(최근에 보관한 것부터). 꼴은 `snapshot.memories[]`와 같다. `snapshot.memories`에는 보관한 항목이 없다 |
+| `…memories[i].archived_at` | `string \| null`. 보관한 때 |
+| `…memories[i].ui.archived`, `extra.entry.ui.archived` | `boolean`. 항목 화면이 [보관함으로]와 [되살리기] 가운데 하나를 고른다 |
+
+쓰기 주소는 `/memory/{slug}/archive`, `/memory/{slug}/unarchive`다. 시험 데이터의 `memory/archived` 화면이 보관한 항목의 항목 화면이다.
+
+## 20. 로그인 (새 화면, 결정 0080)
+
+예전 화면 코드에 없던 것이라 "바꾼 호출" 칸이 없다. 값은 `admin/logins.rs`의 `extra`가 싣는다(스냅숏의 `browser.sites`에서 만든다). 화면은 `src/pages/Logins.svelte`, 타입은 `ExtraLoginsLogins`, 시험은 `tests/logins.test.ts`다. 비밀번호도 표지(쿠키 이름)도 싣지 않는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.enabled` | `boolean`. 브라우저가 켜져 있나(꺼져 있으면 계정을 보일 수 없다) |
+| `extra.accounts[]` | 계정(내장 사이트, 그다음 로그인한 사이트) |
+| `…accounts[i].id`, `.name`, `.label`, `.origin`, `.builtin`, `.login_host` | 계정 ID(쓰기 주소에 넣는다), 보일 이름(이름표가 있으면 이름표), 이름표, 출처, 내장 사이트인가, 로그인 호스트 |
+| `…accounts[i].saved`, `.saved_text` | 비밀번호가 저장돼 있나, 저장된 것의 글("저장된 로그인: 아이디", "아이디만 남음…", "저장된 로그인 없음") |
+| `…accounts[i].state`, `.state_label`, `.tone` | 세션 상태(`unknown`·`ok`·`expired`·`needs_human`), 그 이름, 배지의 결 |
+| `…accounts[i].state_note`, `.state_when`, `.last_login` | 상태의 까닭(없으면 빈 글), 상태가 바뀐 때와 마지막 로그인한 때("MM-DD HH:MM", 없으면 빈 글) |
+| `…accounts[i].marked`, `.marked_text` | "로그인됨" 표지를 잡았나와 그 글 |
+| `…accounts[i].realm_rule`, `.realm[]` | 묻지 않고 영역인 곳의 글, 사용자가 확인한 영역 호스트 |
+| `…accounts[i].can_confirm`, `.can_forget` | [로그인됨으로 표시]·[잊기]를 보일 것인가 |
+| `extra.limits.label`, `.realm` | 이름표의 글자 수, 확인한 영역 호스트의 개수 상한 |
+| `…accounts[i].factors.order`, `.order_label` | 2단계 수단의 차례(`card`·`totp`·`mail`·`totp_mail`·`mail_totp`, `extra.factor_orders`의 값 중 하나)와 그 이름("TOTP → 메일 → 카드" 등). 카드는 언제나 마지막 |
+| `…accounts[i].factors.tone` | 배지의 결(고른 자동 수단을 쓸 수 있으면 `ok`, TOTP만 골랐는데 비밀이 없으면 `warn`, 카드만이면 `muted`) |
+| `…accounts[i].factors.mail_sender` | 코드 메일의 발신자(주소나 `@도메인`, 없으면 빈 글) |
+| `…accounts[i].factors.totp`, `.totp_text`, `.mail_text` | TOTP 비밀이 들어 있나(값은 싣지 않는다), TOTP와 메일 수단의 상태 글 |
+| `extra.factor_orders[]` | `{value, label}`. 고를 수 있는 차례 다섯 가지 |
+| `extra.factor_notes[]` | 2단계 수단 구역에 보일 알림 글 두 줄(TOTP 비밀이 비밀번호와 같은 금고에 든다는 것, 메일 코드를 데몬이 읽고 모델은 보지 않는다는 것) |
+| `extra.limits.mail_sender` | 메일 발신자의 글자 수 상한 |
+
+쓰기 주소는 `/logins/{id}/label`, `/logins/{id}/realm`(`host`), `/logins/{id}/realm/remove`(`host`), `/logins/{id}/confirm`, `/logins/{id}/forget`이다.
+2단계 수단(C2-나)의 쓰기 주소는 `/logins/{id}/factors`(`order`, `mail_sender`), `/logins/{id}/totp`(`secret`, 집 네트워크의 세션에서만 받는다), `/logins/{id}/totp/remove`다.
+
+레시피 구역(결정 0080 C2). 값은 `admin/logins/recipe.rs`의 `view`가 싣는다. 레시피가 없어도 같은 꼴이다(`has`가 거짓, 이름표 "없음"). 레시피에는 비밀이 없다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `…accounts[i].recipe.has` | `boolean`. 레시피가 있나([레시피 지우기]를 보일 것인가) |
+| `…recipe.badge`, `.tone` | 이름표("없음"·"쓰는 중"·"확인 필요")와 그 결 |
+| `…recipe.source_label` | 출처("Lucia가 짬"·"내장", 없으면 빈 글) |
+| `…recipe.summary` | 지금 레시피를 어떻게 쓰는지의 한 줄 |
+| `…recipe.lines[]` | 단계의 글(`recipe::describe`, 카드와 같은 줄) |
+| `…recipe.approved_when`, `.last_ok`, `.last_fail` | 승인한 때, 마지막 성공·실패한 때("MM-DD HH:MM", 없으면 빈 글) |
+| `…recipe.fail_text`, `.fail_note` | 이어 실패한 횟수의 글(0이면 빈 글), 마지막 실패의 글(몇 번째 단계에서 왜) |
+| `…recipe.can_retry`, `.delete_question` | [다시 써 보기]를 보일 것인가(확인 필요일 때), [레시피 지우기]가 묻는 글(내장은 다시 생긴다고 적는다) |
+
+레시피 쓰기 주소는 `/logins/{id}/recipe/delete`, `/logins/{id}/recipe/retry`다.
+
+### 20.1 세션 지키기(결정 0080 C3)
+
+`admin/logins_keep.rs`의 `attach`가 위의 자료에 덧붙인다(저장소의 `site_sessions`와 설정에서 만든다). 시험은 `tests/logins_keep.test.ts`다. 쿠키의 값도 이름도 오지 않는다(개수와 때만).
+
+| 값 | 뜻 |
+|---|---|
+| `…accounts[i].keep.days`, `.choices[]` | 세션 쿠키 수명(날 수, 글)과 고르는 값(`value`, `label`: "7일(기본)"). 고를 수 없는 값이 저장돼 있으면 그것도 든다 |
+| `…accounts[i].keep.stashed`, `.stash_text`, `.restore_text` | 갈무리가 있나, 그 글("쿠키 12개 · MM-DD HH:MM", 없으면 "갈무리한 쿠키가 아직 없습니다"), 마지막으로 되살린 글(없으면 빈 글) |
+| `…accounts[i].keep.check.done`, `.label`, `.tone`, `.when`, `.note` | 밤의 로그인 점검을 한 적이 있나, 결과의 이름("살아 있음", "다시 로그인함", "풀림", "사람 필요", "저장된 로그인 거절", "보지 못함", "건너뜀")과 빛깔, 본 때, 까닭 |
+| `extra.keeping.stash`, `.night` | 쿠키 갈무리·밤의 로그인 점검이 켜져 있나 |
+| `extra.keeping.night_help`, `.default_days` | 밤 점검 설명 글(시간대 포함), 수명 기본값 |
+
+쓰기 주소는 `/logins/{id}/keep`(`days`), `/logins/{id}/stash/forget`, `/logins/keeping`(`stash`, `night` 체크 칸)이다.
+
+### 20.2 로그인 수단과 승인 대기(결정 0080 C4-가)
+
+`admin/logins/via.rs`의 `view`가 위의 자료에 덧붙인다(저장소의 `site_accounts.via`와 승인 대기 상태에서 만든다). 화면은 `Logins.svelte`의 "로그인 수단" 구역(`section#login-via`)과 계정 줄, 시험은 `tests/logins.test.ts`의 "로그인 수단과 승인 대기"다. 선택지·경고·남은 시간 글은 모두 데몬이 싣고 화면은 그대로 쓴다.
+
+| 값 | 뜻 |
+|---|---|
+| `extra.via_warning` | `string`. 다른 계정으로 로그인할 때의 경고 글(늘 같은 글). 구역 맨 위 안내로 보인다 |
+| `…accounts[i].login_via.via` | `string \| null`. 로그인 수단인 그 회사 계정의 ID. null이면 아이디·비밀번호 |
+| `…login_via.via_text` | 수단의 글("카카오 계정으로 로그인", "아이디·비밀번호로 로그인") |
+| `…login_via.via_choices[]` | `{value, label}`. 첫 칸은 늘 `{value: "", label: "아이디·비밀번호"}`. 자기 자신과, 다른 계정으로 로그인하는 계정은 빠진다. 다른 계정이 이 계정을 수단으로 쓰면 첫 칸 하나뿐 |
+| `…login_via.via_locked_text` | 위의 경우 고를 수 없는 까닭(아니면 빈 글). 있으면 화면은 고르기 폼을 주지 않고 이 글을 보인다 |
+| `…login_via.via_warning` | 이 계정에 `via`가 있으면 경고 글, 없으면 빈 글. 그 계정의 줄에 보인다 |
+| `…login_via.waiting`, `.waiting_text` | 다른 기기의 승인을 기다리는 중인가, 그 글("승인 기다리는 중(남은 2분 40초)", 아니면 빈 글). 계정 줄의 배지와 상태 칸, 로그인 수단 구역에 보인다 |
+
+쓰기 주소는 `/logins/{id}/via`(`via`: 그 회사 계정의 ID, 빈 글이면 아이디·비밀번호로 돌린다)다. 거절(자기 자신, 모르는 계정, 사슬)은 안내 "정하지 못했습니다: …"로 돌아온다. 고르기 폼은 `via_locked_text`가 비고 `via_choices`가 둘 이상일 때만 그린다.
+
+### 20.2 로그인 수단과 승인 대기(결정 0080 C4)
+
+`admin/logins/via.rs`의 `view`가 위의 자료에 덧붙인다(저장소의 `site_accounts.via`와 브라우저의 승인 대기 상태에서 만든다). 화면은 글을 계산하지 않고 이 값을 그대로 쓴다. 비밀은 오지 않는다.
+
+| JSON 경로 | 타입·뜻 |
+|---|---|
+| `extra.via_warning` | `string`. 경고 글("그 회사 계정의 세션은 그 회사의 다른 서비스(메일 등)에도 통합니다. 브라우저가 갈 수 있는 곳은 차단 목록과 사이트 위임이 정합니다"). 늘 같은 글 |
+| `…accounts[i].login_via.via` | `string \| null`. 로그인 수단인 그 회사 계정의 ID. `null`이면 아이디·비밀번호로 로그인한다 |
+| `…login_via.via_text` | 지금 수단의 글("카카오 계정으로 로그인", "아이디·비밀번호로 로그인") |
+| `…login_via.via_choices[]` | `{value, label}`. 고를 수 있는 수단. 첫 칸은 늘 `{value: "", label: "아이디·비밀번호"}`, 그 뒤는 등록된 다른 계정("<이름> 계정으로"). 자기 자신과, 다른 계정으로 로그인하는 계정은 빠진다 |
+| `…login_via.via_locked_text` | 다른 계정이 이 계정을 수단으로 쓰면 첫 칸 하나뿐이다. 그 까닭의 글("쇼핑이(가) 이 계정으로 로그인해서, 이 계정은 다른 계정으로 로그인할 수 없습니다."). 아니면 빈 글 |
+| `…login_via.via_warning` | 이 계정에 `via`가 있으면 경고 글, 없으면 빈 글 |
+| `…login_via.waiting` | `boolean`. 다른 기기의 승인을 기다리는 중인가 |
+| `…login_via.waiting_text` | 기다리는 중의 글("승인 기다리는 중(남은 2분 40초)"). 기다리지 않으면 빈 글 |
+
+쓰기 주소는 `/logins/{id}/via`(`csrf`, `via`)다. `via`는 그 회사 계정의 ID이고, 빈 글이면 아이디·비밀번호로 돌린다. 결과는 플래시 글이고 `/logins`로 돌아간다. 자기 자신, 모르는 계정, 사슬은 "정하지 못했습니다: …"(나쁨)로 거절한다.
+
+활동 종류는 `login_approval`("로그인: 다른 기기 승인")과 `login_via`("로그인 수단")다(아이콘 `shield`). 시험 데이터(`healthy`)에는 계정 둘이 더 있다: `accounts.kakao.com`(수단으로 쓰임)과 `shop.example.net`(`via`가 카카오, 레시피에 `optional` 단계). 두 번째 계정(`www.example.com`)은 승인을 기다리는 중이다(남은 160초).
+

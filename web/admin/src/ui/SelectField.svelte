@@ -33,7 +33,8 @@
   <label for={id} class:sr-only={hideLabel}>{label}</label>
   <div class="row">
     <select {id} class="control" aria-describedby={help ? `${id}-help` : undefined} {...rest}>
-      {#each options as option (option.value)}
+      <!-- 키를 두지 않는다: 바깥 값에 같은 값이 겹쳐도 화면이 죽지 않게(each_key_duplicate). 고르는 목록이라 상태가 없다. -->
+      {#each options as option}
         <option value={option.value} selected={option.value === value} disabled={option.disabled}>{option.label}</option>
       {/each}
     </select>

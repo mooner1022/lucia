@@ -72,7 +72,15 @@ pub fn confirm_cmd(
                 .iter()
                 .any(|g| g.name == t.name && g.decl_hash == t.decl_hash());
             if !decided {
-                s.addon_set_tool_grade(id, &t.name, &t.decl_hash(), t.effect.as_str(), false, now)?;
+                s.addon_set_tool_grade(
+                    id,
+                    &t.name,
+                    &t.decl_hash(),
+                    t.effect.as_str(),
+                    false,
+                    false,
+                    now,
+                )?;
             }
         }
     }

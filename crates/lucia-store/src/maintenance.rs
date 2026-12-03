@@ -635,6 +635,8 @@ mod tests {
                         initiator: Initiator::Human,
                         source: "chat",
                         run_id: None,
+                        cause: "",
+                        tainted: false,
                     },
                     at(9),
                 )

@@ -25,6 +25,9 @@
 
 ```sh
 cargo build --workspace && cargo test --workspace && cargo clippy --workspace --all-targets && cargo fmt --all
+# target은 /mnt/data/lucia-build/main/target의 심링크다(루트 디스크를 아끼려고 옮겼다. worktree를 만들면 빌드 전에
+# /mnt/data/lucia-build/<이름>/target으로 심링크부터 건다). 에이전트 여럿이 함께 빌드할 때는 lucia-cargo-slot <명령>(~/.local/bin,
+# 동시에 둘까지)으로 돌리고 CARGO_PROFILE_DEV_DEBUG=0을 쓴다(메모리).
 # 운영 데몬은 systemd 사용자 서비스다(결정 0012): luciad.service(바이너리 ~/.local/lib/lucia/luciad)와
 # lucia-sbx.service(sbx 데몬). 배포 = 관리 화면 빌드·시험 → 릴리스 빌드 → 운영 저장소 백업 → 설치 → 재시작
 # (직전 바이너리는 luciad.prev로 남는다. 되돌리기: mv luciad.prev luciad 뒤 재시작):
@@ -75,6 +78,10 @@ deploy/create-browser-sandbox.sh
 # 만들고, 설정의 [browser] sandbox·proxy_bind를 그것에 맞춘다.
 cargo run -p luciad -- browser-check [--config <설정>] [--skip-site]
 # 좌표·iframe 부분만(결정 0023): LUCIA_BROWSER_CHECK_ONLY=frames cargo run -p luciad -- browser-check --config <개발 설정> --skip-site
+# 로그인 폼 찾기만(결정 0080: 프레임·새 창·가려 둔 폼·섀도 DOM): LUCIA_BROWSER_CHECK_ONLY=forms 로 같은 명령
+# 세션 지키기만(결정 0080 C3: 갈무리 → 브라우저 죽이기 → 되살리기, 세션 쿠키 수명): LUCIA_BROWSER_CHECK_ONLY=stash 로 같은 명령
+# 로그인 레시피만(결정 0080 C2: 녹화 → 확인 카드 → 재생): LUCIA_BROWSER_CHECK_ONLY=recipe, 2단계 수단만(TOTP·메일 코드): LUCIA_BROWSER_CHECK_ONLY=otp
+# (저장소·자격 증명은 임시 디렉터리에 두고 지운다. 브라우저를 여러 번 죽였다 띄운다)
 # 개발용: 실제 샌드박스로 채팅 한 번·브리핑 한 번(모델 사용). 운영 서비스가 돌고 있어도 되게 개발용 상주
 # 샌드박스(lucia-dev, MCP 포트 47820)와 개발용 설정(~/.config/lucia/lucia-dev.toml: 저장소·포트·샌드박스를
 # 따로, 브라우저 끔)을 쓴다. 채팅이 작업을 맡기면(task_start) 그 작업도 이어 돌린다(결정 0014).
@@ -87,7 +94,9 @@ cargo run -p luciad -- ask --config <개발용 설정> [--file <파일>]... "말
 # stdout 원본을 픽스처용으로 남기려면 LUCIA_RECORD_DIR=<디렉터리>(개발용만, 홈 경로·포트는 가린 뒤 넣는다)
 cargo run -p luciad -- briefing --config <개발용 설정>
 # 개발용: 내장 루틴 하나를 지금(daily_wrapup, periodic_check, retro, task:<작업 ID>, push:<작업 ID>, dev_cleanup,
-# routine:<루틴 ID> — 반복 루틴 하나를 스크립트부터, 깨우면 Lucia까지, 결정 0025)
+# routine:<루틴 ID> — 반복 루틴 하나를 스크립트부터, 깨우면 Lucia까지, 결정 0025, ponder — 숙고 한 턴, 결정 0078 A2-라:
+# 직접 깨움 하나를 넣고(글은 LUCIA_PONDER_WAKE) 모드·모으기를 건너뛰어 돌린 뒤 그 턴의 기록을 찍는다, dream — 꿈 한 밤,
+# 결정 0079: "지금 꾸기"와 같이 모든 단계(되새김은 모델 사용)를 돌고 단계별 결과·비용·걸린 시간을 찍는다)
 cargo run -p luciad -- routine --config <개발용 설정> daily_wrapup
 
 # 실행 계층 확인: 같은 세션에 요청 두 번 + report_result 수신. 실제 모델을 부르므로 구독 사용량이 든다.
@@ -130,6 +139,6 @@ cargo run -p luciad -- poc --workdir <빈 디렉터리> --model haiku [--record-
   - Node는 빌드·시험에만 쓴다(`deploy/build-ui.sh`가 `~/.local/opt/node/bin`이나 `LUCIA_NODE_BIN`에서 찾는다).
 - **개발 설정은 운영과 자격 증명 디렉터리가 같다**: `~/.config/lucia/lucia-dev.toml`의 `credentials_dir`는 운영 것(운영 Discord 토큰 등)이다. 개발 데몬을 띄우거나 비밀을 넣는 시험은 `credentials_dir`를 빈 디렉터리로 바꾼 사본으로 한다. 같은 키로 토큰을 받는 서비스(토스증권: 클라이언트마다 토큰 하나)는 운영 토큰을 끊는다.
 - **운영 저장소는 배포로만 마이그레이션한다**: `deploy/lucia.example.toml`의 `data_dir`·`credentials_dir`는 운영 경로다. 배포 전의 새 바이너리를 운영 경로를 가리키는 설정으로 돌리지 않는다(`check`도 저장소를 열어 마이그레이션한다. 2026-11-27 마이그레이션 0035가 이렇게 먼저 적용됐다). 운영에 적용된 마이그레이션은 고치지 않고 새 번호로 더한다.
-- **특정 바깥 서비스를 아는 기능은 데몬이 아니라 애드온으로 만든다**(결정 0074, `docs/addon-api.md`): 데몬은 등급·카드·격리·출구만 맡는다. 애드온의 비밀은 관리 페이지에서 넣고 코드·선언·시험에 넣지 않는다. 쓰기·돈 동작은 준비 → 카드 → 카드의 payload만으로 실행하는 계약을 지킨다.
+- **특정 바깥 서비스를 아는 기능은 데몬이 아니라 애드온으로 만든다**(결정 0074, `docs/addon-api.md`): 데몬은 등급·카드·격리·출구만 맡는다. 애드온의 비밀은 관리 페이지에서 넣고 코드·선언·시험에 넣지 않는다. 쓰기·돈 동작은 준비 → 카드 → 카드의 payload만으로 실행하는 계약을 지킨다. 카드 없는 자율 실행(결정 0075)은 `self_limited`를 선언한 도구를 사용자가 켰을 때만이고, 그때는 애드온의 한도 코드가 경계다(한도 밖은 `proposal.confirm`으로 카드).
 - **명세에 없는 설계**는 PLAN.md에서 [제안]으로 표시하고, 확정되면 `docs/decisions/`에 남긴다.
 - 문서와 코드 주석은 한국어로 쓴다. 식별자는 영어.

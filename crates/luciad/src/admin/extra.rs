@@ -111,6 +111,23 @@ pub fn browser_sites() -> Value {
     json!({ "view": "sites" })
 }
 
+/// 화면 넘겨받기에 덧붙인 것(결정 0080 C4): 누르기 방식, 끌기 시작점, 저장된 값 넣기, 연장, 녹화.
+#[derive(Debug, Clone, Default)]
+pub struct HandoverMore {
+    /// 고른 누르기 방식(`crate::browser::handover::MODES`의 키). 모르는 값이면 누르기.
+    pub mode: String,
+    /// 끌기의 시작점(지금 탭에서 끝점을 기다린다).
+    pub drag: Option<(u32, u32)>,
+    /// 지금 탭에서 넣을 수 있는 저장된 값.
+    pub fill: Option<crate::browser::logins::handover::FillOptions>,
+    /// [연장]을 더 누를 수 있는 횟수.
+    pub extends_left: u32,
+    /// 녹화 중이면 그 상태.
+    pub record: Option<crate::browser::logins::handover::RecordState>,
+    /// 녹화할 계정 선택지(ID, 이름).
+    pub record_choices: Vec<(String, String)>,
+}
+
 /// 화면 넘겨받기. `refresh`가 있으면 화면이 그 초마다 다시 묻는다.
 pub fn handover(
     available: bool,
@@ -119,7 +136,83 @@ pub fn handover(
     tab: Option<&str>,
     auto: bool,
     refresh: Option<u32>,
+    more: &HandoverMore,
 ) -> Value {
+    use crate::browser::handover::{EXTEND_MAX, HOLD_DEFAULT_MS, HOLD_MAX_MS, HOLD_MIN_MS, MODES};
+    let active = left.is_some();
+    let mode = MODES
+        .iter()
+        .find(|(k, _)| *k == more.mode)
+        .map_or("click", |(k, _)| k);
+    let modes: Vec<Value> = MODES
+        .iter()
+        .map(|(key, label)| json!({ "key": key, "label": label, "selected": *key == mode }))
+        .collect();
+    let mode_hint = match mode {
+        "right_click" => "화면을 누르면 그 자리를 오른쪽 버튼으로 누릅니다.",
+        "hold" => "화면을 누르면 그 자리를 1초 동안 누르고 있다가 뗍니다.",
+        "drag" => "끌 곳의 시작점을 누른 뒤 끝점을 누르세요. 두 점 사이를 끌어 줍니다.",
+        _ => "화면을 누르면 그 자리를 누릅니다.",
+    };
+    let drag = more.drag.filter(|_| active).map(|(x, y)| {
+        json!({
+            "x": x,
+            "y": y,
+            "hint": format!("끝점을 누르세요(시작점 {x}, {y}). 60초 안에 누르지 않으면 시작점을 잊습니다."),
+        })
+    });
+    let fill = more.fill.as_ref().filter(|_| active).map(|f| {
+        json!({
+            "account": f.account,
+            "account_name": f.account_name,
+            "buttons": f.kinds.iter().map(|k| json!({
+                "kind": k.as_str(),
+                "label": format!("{} 넣기", k.label()),
+            })).collect::<Vec<_>>(),
+            "note": format!(
+                "{}의 저장된 값을 Lucia가 지금 초점이 있는 칸에 직접 넣습니다(값은 이 화면에 오지 않습니다). 먼저 칸을 누르세요.",
+                f.account_name
+            ),
+        })
+    });
+    let extends_left = more.extends_left.min(EXTEND_MAX);
+    let extend = json!({
+        "left": extends_left,
+        "max": EXTEND_MAX,
+        "can": active && extends_left > 0,
+        "label": "15분 연장",
+        "note": if extends_left > 0 {
+            format!("지금부터 다시 15분으로 늘립니다(남은 연장 {extends_left}번).")
+        } else {
+            format!("연장은 {EXTEND_MAX}번까지입니다. 더 쓰려면 끝내고 다시 넘겨받으세요.")
+        },
+    });
+    let record = {
+        let r = more.record.as_ref().filter(|_| active);
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(r) = r {
+            notes.push(format!("적은 단계 {}개", r.steps));
+            if r.skipped {
+                notes.push(
+                    "적지 못한 단계가 있습니다(새 창의 누르기나 요소를 알아보지 못한 누르기)."
+                        .into(),
+                );
+            }
+            if r.text_skipped {
+                notes.push("직접 넣은 글은 적지 않았습니다.".into());
+            }
+        }
+        json!({
+            "on": r.is_some(),
+            "account": r.map(|r| r.account.clone()),
+            "account_name": r.map(|r| r.account_name.clone()),
+            "steps": r.map_or(0, |r| r.steps),
+            "notes": notes,
+            "choices": more.record_choices.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
+            "label": "이번 순서를 레시피 초안으로 남기기",
+            "help": "켜면 이 뒤의 누르기와 저장된 값 넣기를 로그인 레시피 초안으로 적습니다. 직접 넣은 글·키·스크롤·끌기는 적지 않습니다. 로그인된 것이 확인되면 저장할지 묻는 카드가 올라옵니다.",
+        })
+    };
     json!({
         "view": "handover",
         "available": available,
@@ -128,5 +221,13 @@ pub fn handover(
         "tab": tab,
         "auto": auto,
         "refresh": refresh,
+        "mode": mode,
+        "modes": modes,
+        "mode_hint": mode_hint,
+        "hold_ms": { "default": HOLD_DEFAULT_MS, "min": HOLD_MIN_MS, "max": HOLD_MAX_MS },
+        "drag": drag,
+        "fill": fill,
+        "extend": extend,
+        "record": record,
     })
 }

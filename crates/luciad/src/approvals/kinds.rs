@@ -258,6 +258,14 @@ impl ApprovalKind for SiteLoginKind {
                     status: format!("🔢 {note}"),
                     tone: CardTone::Warning,
                 },
+                // 다른 기기의 승인을 기다린다(결정 0080 C4). "로그인함"으로 남기지 않는다.
+                Ok(SavedLogin::Waiting(note)) => Executed {
+                    ok: true,
+                    activity: "login_approval",
+                    record: "다른 기기의 승인을 기다림(아직 로그인 안 됨)".into(),
+                    status: format!("📱 {note}"),
+                    tone: CardTone::Warning,
+                },
                 Err(why) => Executed {
                     ok: false,
                     activity: "login_failed",
@@ -898,6 +906,55 @@ impl ApprovalKind for LoginCodeKind {
     }
 }
 
+/// 로그인 영역 확인(결정 0080). 승인하면 그 호스트를 계정의 로그인 영역에 넣고 이어서 로그인한다.
+pub struct LoginRealmKind {
+    pub exec: Option<Arc<dyn SiteLoginExec>>,
+}
+
+impl ApprovalKind for LoginRealmKind {
+    fn kind(&self) -> &'static str {
+        super::KIND_LOGIN_REALM
+    }
+    fn label(&self) -> &'static str {
+        "로그인 영역"
+    }
+    fn not_done(&self) -> &'static str {
+        "로그인 영역에 넣지 않았습니다"
+    }
+    fn card(
+        &self,
+        approval: &Approval,
+        conversation: ConversationId,
+        tz: chrono_tz::Tz,
+        state: CardState<'_>,
+    ) -> Card {
+        super::realm_card(approval, conversation, tz, state)
+    }
+    fn execute<'a>(
+        &'a self,
+        approval: &'a Approval,
+        _ctx: &'a KindCtx,
+        _input: Option<&'a lucia_core::SecretText>,
+    ) -> BoxFut<'a, Executed> {
+        Box::pin(async move {
+            let site = approval.payload["site"].as_str().unwrap_or("").to_owned();
+            let host = approval.payload["host"].as_str().unwrap_or("").to_owned();
+            let result = match &self.exec {
+                Some(exec) => exec.confirm_realm(&site, &host).await,
+                None => Err("브라우저가 꺼져 있다".to_owned()),
+            };
+            Executed::simple(result, "login_realm", "login_failed")
+        })
+    }
+    fn interrupted(&self) -> (&'static str, &'static str, &'static str) {
+        (
+            "login_failed",
+            "로그인 영역 확인 도중 데몬이 멈춤",
+            "⚠️ 처리 도중 데몬이 멈췄습니다. 관리 페이지 \"로그인\"에서 영역을 확인해 주세요.",
+        )
+    }
+}
+
 /// 로그인 정보 입력(결정 0063). 자체 앱의 카드에서 아이디·비밀번호·저장 여부를 받는다.
 /// 받은 값은 로그인 모듈로 곧장 넘기고, 승인 기록·활동 기록·카드 문구에는 넣지 않는다.
 pub struct LoginInputKind {
@@ -1105,40 +1162,21 @@ impl ApprovalKind for WatchReviewKind {
     ) -> BoxFut<'a, Executed> {
         Box::pin(async move {
             let id = approval.payload["id"].as_str().unwrap_or("").to_owned();
-            // 로그인 세션·브라우저로 읽는 감시(결정 0036): 그 사이트의 읽기 위임이 없으면 함께 만든다(카드에 적었다).
-            let fetcher = approval.payload["fetcher"].as_str().unwrap_or("plain");
-            if fetcher != lucia_store::watch_fetcher::PLAIN {
-                let host = crate::watch::host_of(approval.payload["url"].as_str().unwrap_or(""));
-                let store = ctx.store();
-                if !host.is_empty()
-                    && crate::delegation::grant_for(&store, &host, Utc::now()).is_none()
-                {
-                    let gid = format!("grant-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]);
-                    let _ = store.grant_site(
-                        &lucia_store::NewSiteGrant {
-                            id: &gid,
-                            host: &host,
-                            login: false,
-                            actions: false,
-                            purpose: approval.payload["what"].as_str().unwrap_or("페이지 감시"),
-                            origin: "watch",
-                            expires_at: None,
-                        },
-                        Utc::now(),
-                    );
+            let result = crate::watch::start(
+                &ctx.store(),
+                &id,
+                approval.payload["url"].as_str().unwrap_or(""),
+                approval.payload["fetcher"].as_str().unwrap_or("plain"),
+                approval.payload["what"].as_str().unwrap_or("페이지 감시"),
+                Utc::now(),
+            )
+            .and_then(|ok| {
+                if ok {
+                    Ok("감시를 시작했습니다. 첫 확인은 기준선만 잡습니다.".to_owned())
+                } else {
+                    Err("감시가 없습니다".to_owned())
                 }
-            }
-            let result = ctx
-                .store()
-                .set_watch_status(&id, lucia_store::WatchStatus::Active, Utc::now())
-                .map_err(|e| e.to_string())
-                .and_then(|ok| {
-                    if ok {
-                        Ok("감시를 시작했습니다. 첫 확인은 기준선만 잡습니다.".to_owned())
-                    } else {
-                        Err("감시가 없습니다".to_owned())
-                    }
-                });
+            });
             Executed::simple(result, "watch_start", "watch_failed")
         })
     }

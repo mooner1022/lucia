@@ -1133,11 +1133,12 @@ async fn unattended_runs_stay_inside_site_grants() {
 #[tokio::test]
 async fn delegated_sites_log_in_again_without_asking() {
     let mut s = setup(Duration::from_millis(50));
-    s.store
-        .lock()
-        .unwrap()
-        .set_setting("browser.site.quasarzone.username", "me", chrono::Utc::now())
-        .unwrap();
+    crate::browser::logins::seed_saved(
+        &s.store.lock().unwrap(),
+        "quasarzone",
+        "site-quasarzone",
+        "me",
+    );
     s.secrets
         .0
         .lock()
@@ -1192,6 +1193,55 @@ async fn delegated_sites_log_in_again_without_asking() {
     assert_eq!(a.kind, crate::approvals::KIND_SITE_LOGIN);
     assert!(a.expires_at > chrono::Utc::now() + chrono::Duration::hours(11));
     assert_eq!(a.payload["defer_quiet"], true);
+}
+
+/// 결정 0080: 내용 호스트에 준 로그인 위임이 옆 호스트에서 로그인하는 계정에 닿는다(통합 로그인). 같은 공용
+/// 접미사를 나눠 쓰는 다른 곳에 준 위임은 닿지 않는다.
+#[tokio::test]
+async fn login_grants_on_a_content_host_reach_the_account_that_logs_in_elsewhere() {
+    let mut s = setup(Duration::from_millis(50));
+    let url = "https://sso.school.ac.kr/login";
+    let cred = crate::browser::SiteProfile::generic(&url::Url::parse(url).unwrap())
+        .unwrap()
+        .credential_name();
+    crate::browser::logins::seed_saved(&s.store.lock().unwrap(), "sso.school.ac.kr", &cred, "stu");
+    s.secrets
+        .0
+        .lock()
+        .unwrap()
+        .insert(cred, r#"{"password":"pw-2"}"#.into());
+    async fn login(s: &Setup, url: &str) -> Reply {
+        crate::delegation::CALLER
+            .scope(
+                unattended(),
+                s.tools.login(url, Some("followup-grant-test")),
+            )
+            .await
+    }
+    let out = login(&s, url).await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("위임한 사이트만")),
+        "{out:?}"
+    );
+    grant(&s, "lms.other.ac.kr", true, false);
+    grant(&s, "lms.school.ac.kr", false, false);
+    let out = login(&s, url).await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("위임한 사이트만")),
+        "다른 학교의 위임, 로그인 없는 위임: {out:?}"
+    );
+    assert!(s.browser.passwords.lock().unwrap().is_empty());
+
+    let id = grant(&s, "lms.school.ac.kr", true, false);
+    let out = login(&s, url).await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("저장된 로그인으로 다시 로그인했다")),
+        "{out:?}"
+    );
+    assert_eq!(s.browser.passwords.lock().unwrap().as_slice(), ["pw-2"]);
+    assert!(s.posts.try_recv().is_err(), "카드 없이");
+    let used = s.store.lock().unwrap().site_grant(&id).unwrap().unwrap();
+    assert_eq!(used.uses, 1, "쓴 위임으로 적힌다");
 }
 
 /// 출구 검사(결정 0029): 읽은 비공개 자료가 주소에 실리면 기록하고(도메인과 까닭만), "막기"면 열지 않는다.
@@ -1277,11 +1327,12 @@ async fn unattended_approval_cards_live_long_and_carry_resume() {
 #[tokio::test]
 async fn login_grants_apply_in_chat_too() {
     let mut s = setup(Duration::from_millis(50));
-    s.store
-        .lock()
-        .unwrap()
-        .set_setting("browser.site.quasarzone.username", "me", chrono::Utc::now())
-        .unwrap();
+    crate::browser::logins::seed_saved(
+        &s.store.lock().unwrap(),
+        "quasarzone",
+        "site-quasarzone",
+        "me",
+    );
     s.secrets
         .0
         .lock()
@@ -2051,5 +2102,157 @@ async fn page_scripts_and_uploads_ask_before_touching_the_outside() {
             .unwrap()
             .iter()
             .any(|(k, v)| k == "upload" && v == "e3 보고서.pdf 4")
+    );
+}
+
+mod recipe;
+
+/// 한 번에 묻기(결정 0078 A3 2절): 작업에만 허용한 호스트는 그 작업의 실행에서 위임된 것처럼 읽는다(카드 없음). 다른
+/// 실행은 그대로 위임 밖이라 카드로 묻는다.
+#[tokio::test]
+async fn task_only_sites_open_for_that_task() {
+    let mut s = setup(Duration::from_millis(50));
+    {
+        let st = s.store.lock().unwrap();
+        st.create_task(
+            &lucia_store::NewTask {
+                id: "task-brw",
+                title: "가격 비교",
+                brief: "비교",
+                initiator: lucia_core::Initiator::Human,
+                source: "chat",
+                run_id: None,
+                cause: "",
+                tainted: false,
+            },
+            chrono::Utc::now(),
+        )
+        .unwrap();
+        st.add_task_grant(
+            "task-brw",
+            lucia_store::TASK_GRANT_SITE,
+            "example.com",
+            None,
+            chrono::Utc::now(),
+        )
+        .unwrap();
+    }
+    let run = "task-brw-r1";
+    s.browser.pages.lock().unwrap().push_back(Ok(page_at(PAGE)));
+    let caller = crate::delegation::Caller {
+        run: run.into(),
+        human: false,
+    };
+    let out = crate::delegation::CALLER
+        .scope(caller, s.tools.open(PAGE, Some(run)))
+        .await;
+    assert!(matches!(out, Reply::Page(_)), "{out:?}");
+    assert!(s.posts.try_recv().is_err(), "카드 없음");
+    let out = crate::delegation::CALLER
+        .scope(
+            unattended(),
+            s.tools.open(PAGE, Some("followup-grant-test")),
+        )
+        .await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("위임한 사이트가 아니라")),
+        "{out:?}"
+    );
+}
+
+// ---------- 넘겨받기 덧붙인 조작(결정 0080 C4) ----------
+
+fn handing_over() -> Setup {
+    let s = setup(Duration::from_secs(1));
+    s.browser
+        .hand_ok
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    s
+}
+
+/// 관리 화면의 끌기는 두 번 누른다: 첫 점은 기억만 하고, 같은 탭의 다음 점에서 끈다. 다른 탭의 점은 새 시작점이고,
+/// 60초가 지나면 잊는다.
+#[tokio::test]
+async fn admin_drag_takes_two_points_and_forgets_after_a_minute() {
+    let s = handing_over();
+    s.tools.begin_handover().await.unwrap();
+    assert_eq!(
+        s.tools.drag_point("t1", 10, 20).await,
+        Ok(hand::DragStep::Started)
+    );
+    assert_eq!(s.tools.drag_pending(), Some(("t1".into(), 10, 20)));
+    assert!(
+        s.browser.hand_inputs.lock().unwrap().is_empty(),
+        "아직 끌지 않았다"
+    );
+    // 다른 탭의 점은 새 시작점이다.
+    assert_eq!(
+        s.tools.drag_point("t2", 5, 5).await,
+        Ok(hand::DragStep::Started)
+    );
+    assert_eq!(
+        s.tools.drag_point("t2", 300, 5).await,
+        Ok(hand::DragStep::Dragged)
+    );
+    assert_eq!(
+        s.browser.hand_inputs.lock().unwrap().clone(),
+        vec!["t2:Drag(5,5→300,5)".to_owned()]
+    );
+    assert_eq!(s.tools.drag_pending(), None, "끈 뒤에는 시작점이 없다");
+    // 60초 잊기.
+    s.tools.drag_point("t1", 1, 1).await.unwrap();
+    s.tools.backdate_drag(Duration::from_secs(61));
+    assert_eq!(s.tools.drag_pending(), None);
+    assert_eq!(
+        s.tools.drag_point("t1", 2, 2).await,
+        Ok(hand::DragStep::Started),
+        "잊은 뒤의 점은 다시 시작점이다"
+    );
+    s.tools.drag_cancel();
+    assert_eq!(s.tools.drag_pending(), None);
+    // 넘겨받는 중이 아니면 받지 않는다.
+    s.tools.end_handover("시험").await.unwrap();
+    assert!(s.tools.drag_point("t1", 1, 1).await.is_err());
+}
+
+/// [연장]은 지금부터 다시 15분을 재고, 넘겨받기 한 번에 세 번까지다. 새로 넘겨받으면 다시 세 번이다.
+#[tokio::test]
+async fn handover_extends_three_times() {
+    let s = handing_over();
+    assert!(s.tools.extend_handover().is_err(), "넘겨받는 중이 아니다");
+    s.tools.begin_handover().await.unwrap();
+    // 10분 지난 것으로 둔다.
+    *s.tools.handover.lock().unwrap() =
+        std::time::Instant::now().checked_sub(Duration::from_secs(600));
+    let before = s.tools.handover_left().unwrap();
+    assert!(before <= Duration::from_secs(300));
+    assert_eq!(s.tools.handover_extends_left(), 3);
+    assert_eq!(s.tools.extend_handover(), Ok(2));
+    assert!(s.tools.handover_left().unwrap() > Duration::from_secs(890));
+    assert_eq!(s.tools.extend_handover(), Ok(1));
+    assert_eq!(s.tools.extend_handover(), Ok(0));
+    let err = s.tools.extend_handover().unwrap_err();
+    assert!(err.contains("3번"), "{err}");
+    assert_eq!(s.tools.handover_extends_left(), 0);
+    s.tools.end_handover("시험").await.unwrap();
+    s.tools.begin_handover().await.unwrap();
+    assert_eq!(s.tools.handover_extends_left(), 3);
+}
+
+/// 저장된 값 넣기는 브라우저의 입력 경로(`handover_input`)로 가지 않는다: 값은 데몬이 읽어 `handover_fill`로만 넣는다.
+#[tokio::test]
+async fn fill_never_goes_through_the_plain_input_path() {
+    let s = handing_over();
+    s.tools.begin_handover().await.unwrap();
+    let _ = s
+        .tools
+        .handover_input(
+            "t1",
+            &crate::browser::HandInput::Fill(crate::browser::FillKind::Password),
+        )
+        .await;
+    assert!(
+        s.browser.hand_inputs.lock().unwrap().is_empty(),
+        "Fill은 브라우저 입력으로 보내지 않는다"
     );
 }

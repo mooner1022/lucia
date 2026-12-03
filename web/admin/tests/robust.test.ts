@@ -50,7 +50,9 @@ const NEVER_NULL: Record<string, string> = {
   query: 'extra.query(기억 찾기의 말, 없으면 빈 글)',
   'extra.params': 'extra.params(생각 화면의 지금 값, admin/thinking.rs의 extra가 늘 싣는다. Option인 것은 mcp.rs의 도구 인자 params다)',
   'modes.value': 'extra.modes[].value(생각 화면의 모드 고르기 값, admin/thinking.rs의 고정 표)',
+  'ponder.settings': 'extra.ponder.settings(자율 화면 숙고의 지금 값, admin/ponder.rs의 extra가 json!로 늘 싣는다. Option인 것은 다른 타입의 settings다)',
   revision: 'extra.revision(캐릭터 개정), Skill.revision: i64',
+  'extra.record': 'extra.record(넘겨받기 화면의 레시피 남기기 상태, admin/extra.rs의 handover가 켜져 있지 않아도 늘 객체로 싣는다. Option인 것은 입력 HandoverMore.record다, 결정 0080 C4)',
   // 저장소 줄의 글 칸: 모두 String이다.
   body: 'MemoryEntry·MemoryRevision·SkillRevision.body: String',
   summary: 'Activity·Approval·Signal·MemoryEntry·MemoryRevision.summary: String',

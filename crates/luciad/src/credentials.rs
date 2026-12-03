@@ -49,6 +49,16 @@ impl Credentials {
 
     /// 읽는다. 없으면 `Ok(None)`.
     pub async fn read(&self, name: &str) -> anyhow::Result<Option<String>> {
+        let value = self.read_raw(name).await?;
+        if let Some(value) = &value {
+            self.masker.register(value);
+        }
+        Ok(value)
+    }
+
+    /// 읽되 마스킹 목록에 올리지 않는다(결정 0080 C3: 갈무리한 쿠키처럼 크고 자주 바뀌는 값). 이렇게 읽은
+    /// 값은 로그·기록처럼 글로 남는 곳에 넘기지 않는다.
+    pub async fn read_raw(&self, name: &str) -> anyhow::Result<Option<String>> {
         validate_name(name)?;
         let file = self.file(name);
         let systemd_copy = std::env::var_os("CREDENTIALS_DIRECTORY")
@@ -80,9 +90,7 @@ impl Credentials {
             }
             String::from_utf8(out.stdout).context("자격 증명이 UTF-8이 아니다")?
         };
-        let value = value.trim().to_owned();
-        self.masker.register(&value);
-        Ok(Some(value))
+        Ok(Some(value.trim().to_owned()))
     }
 
     /// 암호화해 저장한다(관리 페이지에서 받은 값). 기존 값은 바꾼다.
@@ -91,6 +99,14 @@ impl Credentials {
         let value = value.trim();
         anyhow::ensure!(!value.is_empty(), "빈 값은 저장하지 않는다");
         self.masker.register(value);
+        self.write_raw(name, value).await
+    }
+
+    /// 저장하되 마스킹 목록에 올리지 않는다([`Self::read_raw`]와 짝).
+    pub async fn write_raw(&self, name: &str, value: &str) -> anyhow::Result<()> {
+        validate_name(name)?;
+        let value = value.trim();
+        anyhow::ensure!(!value.is_empty(), "빈 값은 저장하지 않는다");
         tokio::fs::create_dir_all(&self.dir).await?;
         set_private(&self.dir)?;
         let tmp = self.dir.join(format!(".{name}.cred.tmp"));
@@ -129,11 +145,19 @@ impl Credentials {
 }
 
 fn validate_name(name: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
-        "자격 증명 이름이 잘못됐다: {name:?}"
-    );
+    anyhow::ensure!(valid_name(name), "자격 증명 이름이 잘못됐다: {name:?}");
     Ok(())
+}
+
+/// 자격 증명 이름: 영문·숫자·하이픈·밑줄(파일 이름 `<이름>.cred`와 `systemd-creds --name`에 그대로 쓴다). 애드온 비밀
+/// `addon-<id>-<칸>`(결정 0074)의 id·칸 이름은 소문자·숫자·밑줄이라 밑줄이 든다.
+pub(crate) fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn set_private(dir: &Path) -> anyhow::Result<()> {
@@ -224,5 +248,44 @@ mod tests {
         let creds = Credentials::new(std::env::temp_dir(), Masker::default());
         assert!(creds.read("../etc/passwd").await.is_err());
         assert!(creds.write("a/b", "x").await.is_err());
+        for bad in ["", ".", "..", "a.b", "a b", "-a", "a\nb", "가"] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    /// 실제 systemd-creds로 밑줄이 든 애드온 비밀 이름을 쓰고 읽는다.
+    #[tokio::test]
+    async fn underscore_names_roundtrip() {
+        if !crate::credentials::user_credentials_work() {
+            eprintln!("systemd-creds --user를 쓸 수 없음, 건너뜀");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lucia-creds-{}", uuid::Uuid::new_v4()));
+        let creds = Credentials::new(dir.clone(), Masker::default());
+        creds
+            .write("addon-toss-client_id", "id-value-for-test-456")
+            .await
+            .unwrap();
+        assert!(creds.exists("addon-toss-client_id"));
+        assert_eq!(
+            creds.read("addon-toss-client_id").await.unwrap().as_deref(),
+            Some("id-value-for-test-456")
+        );
+        creds.remove("addon-toss-client_id").await.unwrap();
+        assert!(!creds.exists("addon-toss-client_id"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// 애드온 비밀 이름(`addon-<id>-<칸>`, 칸 이름에 밑줄이 든다: 토스 `client_id`)을 받는다.
+    #[test]
+    fn addon_secret_names_are_valid() {
+        for ok in [
+            "discord-bot-token",
+            "addon-toss-client_id",
+            "addon-toss-client_secret",
+            "addon-my_addon-api_key2",
+        ] {
+            assert!(valid_name(ok), "{ok}");
+        }
     }
 }

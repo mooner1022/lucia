@@ -38,6 +38,8 @@ pub struct AddonView {
     pub previous: Option<String>,
     /// 지금 돌고 있는 판(쓰는 판과 다르면 다시 띄우는 중).
     pub running_version: Option<String>,
+    /// 돈 동작의 하루 상한(카드와 자율 실행을 함께 센다).
+    pub money_daily_max: usize,
     /// `stopped` | `starting` | `running` | `backoff` | `failed`.
     pub state: String,
     pub state_label: String,
@@ -106,8 +108,16 @@ pub struct ToolView {
     /// `pending` | `read` | `write` | `money` | `off`.
     pub grade: String,
     pub grade_label: String,
-    /// 사람 없는 실행(브리핑·루틴·스크립트)에서도 부른다(읽기만).
+    /// 사람 없는 실행(브리핑·루틴, 루틴이 깨운 실행)에서도 부른다(읽기, 또는 자율로 둔 쓰기·돈).
     pub unattended: bool,
+    /// 카드 없이 애드온의 한도 안에서 실행한다(결정 0075).
+    pub autonomous: bool,
+    /// 자율로 둘 수 있는 도구인가(애드온이 한도를 선언한 쓰기·돈 도구).
+    pub can_autonomous: bool,
+    /// 엄격 모드라 자율을 켜 두어도 카드로 돈다.
+    pub autonomy_paused: bool,
+    /// 자율 멈춤(관리 페이지 "자율")이라 자율을 켜 두어도 카드로 돈다.
+    pub autonomy_held: bool,
     /// 확정한 뒤 선언이 바뀌어 다시 확인해야 한다.
     pub changed: bool,
     /// 둘 수 있는 등급(값, 이름).
@@ -255,6 +265,9 @@ fn grade_options(effect: Effect) -> Vec<(String, String)> {
 /// 화면 자료를 모은다.
 pub fn view(state: &AdminState) -> AddonsView {
     let addons = state.addons.get();
+    let strict = crate::security::mode(&state.store()) == crate::security::Mode::Strict;
+    // 자율 멈춤이 걸려 있으면 자율로 둔 도구도 카드로 돈다(결정 0078 A2).
+    let held = crate::bounds::paused(&state.store());
     let store = state.store();
     let mut items = Vec::new();
     for row in store.addons().unwrap_or_default() {
@@ -296,6 +309,10 @@ pub fn view(state: &AdminState) -> AddonsView {
                                 grade: grade.as_str().into(),
                                 grade_label: grade.label().into(),
                                 unattended: current.is_some_and(|g| g.unattended),
+                                autonomous: current.is_some_and(|g| g.autonomous),
+                                can_autonomous: t.self_limited && t.effect != Effect::Read,
+                                autonomy_paused: strict && current.is_some_and(|g| g.autonomous),
+                                autonomy_held: held && current.is_some_and(|g| g.autonomous),
                                 changed: row.is_some() && current.is_none(),
                                 grades: grade_options(t.effect),
                                 served: runtime.tools.contains(&t.name),
@@ -359,6 +376,8 @@ pub fn view(state: &AdminState) -> AddonsView {
                 .map(|(v, m)| version_view(v, m, active.as_ref().map(|(_, am)| am))),
             previous,
             running_version: runtime.version.clone(),
+            // 저장소를 쥔 채라 애드온 묶음(같은 저장소를 잠근다)을 거치지 않고 읽는다.
+            money_daily_max: crate::addons::money_daily_max_in(&store, &row.id),
             state: state_key.into(),
             state_label: state_label.into(),
             state_detail,
@@ -540,8 +559,24 @@ async fn run(
             let tool = field("tool");
             let grade = field("grade");
             let unattended = field("unattended") == "on" || field("unattended") == "1";
-            addons.set_tool(aid, &tool, &grade, unattended)?;
-            Ok(format!("{tool}: {}", Grade::parse(&grade).label()))
+            let autonomous = field("autonomous") == "on" || field("autonomous") == "1";
+            addons.set_tool(aid, &tool, &grade, unattended, autonomous)?;
+            Ok(format!(
+                "{tool}: {}{}",
+                Grade::parse(&grade).label(),
+                if autonomous {
+                    " · 자율(카드 없이, 애드온의 한도 안에서)"
+                } else {
+                    ""
+                }
+            ))
+        }
+        "limit" => {
+            let n: usize = field("money_daily_max")
+                .parse()
+                .map_err(|_| "하루 상한은 수다".to_owned())?;
+            addons.set_money_daily_max(aid, n)?;
+            Ok(format!("{aid}: 돈 동작 하루 상한 {n}번"))
         }
         _ => Err("모르는 조작입니다.".into()),
     }

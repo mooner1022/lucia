@@ -55,6 +55,22 @@
         {
           "key": "down",
           "label": "↓"
+        },
+        {
+          "key": "left",
+          "label": "←"
+        },
+        {
+          "key": "right",
+          "label": "→"
+        },
+        {
+          "key": "home",
+          "label": "Home"
+        },
+        {
+          "key": "end",
+          "label": "End"
         }
       ],
       "handover_max_secs": 900
@@ -246,6 +262,20 @@
         "tab_label": "생각"
       },
       {
+        "key": "autonomy",
+        "label": "자율",
+        "nav_label": "자율",
+        "path": "/autonomy",
+        "tab_label": "자율"
+      },
+      {
+        "key": "dreams",
+        "label": "꿈",
+        "nav_label": "꿈",
+        "path": "/dreams",
+        "tab_label": "꿈"
+      },
+      {
         "key": "connections",
         "label": "연결",
         "nav_label": "연결",
@@ -265,6 +295,13 @@
         "nav_label": "브라우저",
         "path": "/browser",
         "tab_label": "브라우저"
+      },
+      {
+        "key": "logins",
+        "label": "로그인",
+        "nav_label": "로그인",
+        "path": "/logins",
+        "tab_label": "로그인"
       },
       {
         "key": "safety",
@@ -324,7 +361,9 @@
             "캘린더: 참석자가 없는 내 일정도 만들거나 고칠 때 카드로 묻는다",
             "나가는 글 검사: 대화 중에도 \"막기\"로 본다(사용자 자료가 실린 글·주소는 묻는다)",
             "반복 루틴: 새로 만들거나 고치면 모두 승인 카드를 거친다",
-            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)"
+            "사람 없는 실행의 기억 쓰기: 갈래와 상관없이 보류 카드로 묻는다(하루 정리는 그대로)",
+            "사람 없는 실행의 그 밖의 쓰기(상황판·후속 조치·책상 메모·파일·목표): 틀의 모든 항목이 묻기 이하로 내려가 묻기 카드로 묻는다(승인하면 데몬이 그대로 한다. [앞으로 이런 건 알아서]는 나오지 않는다)",
+            "사람 없는 실행의 밖으로 나가는 일(메일 보내기, 일정 지우기·참석자 있는 일정, Discord 글, 안드로이드 기기 동작): 엄격에서도 하나하나 카드로만 청한다(자율 멈춤이면 카드도 올리지 않는다)"
           ],
           "keeps": [],
           "key": "strict",
@@ -466,6 +505,7 @@
     },
     "approval_ttl_hours": 24,
     "approvals": [],
+    "archived_memories": [],
     "backup": {
       "cron": "0 4 * * *",
       "enabled": true,

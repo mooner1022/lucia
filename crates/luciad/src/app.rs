@@ -34,6 +34,10 @@ pub struct Runtime<C> {
     /// 작업 줄과 진행 알림을 받는 쪽(결정 0014). 데몬이 가져가 돌린다.
     pub task_jobs: Option<mpsc::UnboundedReceiver<crate::tasks::TaskJob>>,
     pub task_notes: Option<mpsc::UnboundedReceiver<crate::tasks::TaskNote>>,
+    /// 작업 멈추기 알림을 받는 쪽(결정 0078 A2-다). 데몬이 가져가 엔진에 잇는다.
+    pub task_stops: Option<mpsc::UnboundedReceiver<crate::tasks::TaskStop>>,
+    /// 작업 멈추기 알림을 보내는 쪽(관리 화면·되돌리기에 준다).
+    pub task_stops_tx: crate::tasks::TaskStops,
     /// 앱 이모지·스티커(결정 0045). 데몬이 접속 API와 관리 페이지에 잇는다.
     pub expressions: Arc<crate::expressions::Expressions>,
     /// 책상 메모(결정 0066). 데몬이 접속 API에 잇는다.
@@ -152,6 +156,9 @@ pub async fn build<C: ChannelAdapter>(
         },
     );
 
+    // 작업 멈추기(결정 0078 A2-다): 취소·되돌리기·관리 화면이 보내고 엔진이 받아 도는 작업 실행을 끝낸다.
+    let (task_stops_tx, task_stops_rx) = mpsc::unbounded_channel::<crate::tasks::TaskStop>();
+
     let mut browser = None;
     let mut logins = None;
     let mut browser_tools: Option<Arc<crate::browser::tools::BrowserTools>> = None;
@@ -242,6 +249,13 @@ pub async fn build<C: ChannelAdapter>(
                         approval_ttl: chrono::Duration::minutes(30),
                     },
                 ));
+                // 기다리는 로그인(결정 0080 C4): 승인을 따로 지켜볼 작업을 띄울 수 있게 건다.
+                service.bind();
+                // 2단계 메일 수단(결정 0080, C2-나): 데몬만 Gmail에서 인증 코드를 읽는다.
+                service.set_mail(Arc::new(crate::browser::logins::factors::GmailCodes {
+                    assist: client(&setup.google),
+                    auth: setup.google.clone(),
+                }));
                 browser_tools = Some(Arc::new(crate::browser::tools::BrowserTools::new(
                     service.clone(),
                     egress,
@@ -253,6 +267,28 @@ pub async fn build<C: ChannelAdapter>(
                         ..crate::browser::tools::ToolsConfig::default()
                     },
                 )));
+                // 세션 지키기(결정 0080 C3): 쿠키 갈무리·되살리기와 계정별 세션 쿠키 수명. 갈무리한 쿠키는
+                // 자격 증명 디렉터리에 두되 마스킹 목록에는 올리지 않는다.
+                let stash = crate::browser::stash::Stash::new(
+                    sbx.clone(),
+                    Arc::new(crate::credentials::Credentials::new(
+                        cfg.credentials_dir.clone(),
+                        crate::mask::global().clone(),
+                    )),
+                    store.clone(),
+                    {
+                        let logins = Arc::downgrade(&service);
+                        move || {
+                            logins
+                                .upgrade()
+                                .map(|l| l.kept_accounts())
+                                .unwrap_or_default()
+                        }
+                    },
+                );
+                service.set_stash(stash.clone());
+                sbx.set_keeper(stash.clone());
+                stash.spawn(setup.cancel.clone());
                 browser = Some(sbx);
                 logins = Some(service);
             }
@@ -287,6 +323,13 @@ pub async fn build<C: ChannelAdapter>(
                 .with_calendar(Some(
                     Arc::new(client(&setup.google)) as Arc<dyn crate::calendar::CalendarExec>
                 ))
+                .with_undo(crate::undo::Handles {
+                    calendar: Some(
+                        Arc::new(client(&setup.google)) as Arc<dyn crate::calendar::CalendarExec>
+                    ),
+                    notes: Some(notes.clone()),
+                    tasks: Some(task_stops_tx.clone()),
+                })
                 .with_suggestions(setup.inbound.clone().map(|inbound| {
                     Arc::new(crate::reports::InboundSuggestions {
                         inbound,
@@ -310,6 +353,8 @@ pub async fn build<C: ChannelAdapter>(
                         approval_ttl: chrono::Duration::hours(cfg.sandbox.approval_ttl_hours),
                         tz,
                     });
+            // 관리 화면 "자율"의 "묻기"에서 답하는 길(결정 0078 A3).
+            crate::asks::set_decider(desk.clone());
             tokio::spawn(run_desk(
                 desk,
                 posts_rx,
@@ -338,6 +383,7 @@ pub async fn build<C: ChannelAdapter>(
         notes: task_notes_tx,
         dev: Some(dev.clone()),
         posts: held_posts.clone(),
+        stops: Some(task_stops_tx.clone()),
     };
 
     let actions = actions.unwrap_or_else(|| crate::actions::ActionGate::new(store.clone(), None));
@@ -584,6 +630,8 @@ pub async fn build<C: ChannelAdapter>(
         inbox,
         timeout: Duration::from_secs(cfg.sandbox.timeout_secs),
         task_timeout: Duration::from_secs(cfg.sandbox.task_timeout_secs),
+        self_task_timeout: Duration::from_secs(cfg.sandbox.self_task_timeout_secs),
+        ponder_timeout: Duration::from_secs(cfg.sandbox.ponder_timeout_secs),
         web_search: cfg.sandbox.web_search,
         chat_timeout: Duration::from_secs(cfg.sandbox.chat_timeout_secs),
         // 결정 0059: 사람이 대화 중인 실행에 내장 도구(쉘·파일)를 열고, 쉘의 인터넷은 출구 프록시의 통행증으로.
@@ -601,6 +649,7 @@ pub async fn build<C: ChannelAdapter>(
                 store: store.clone(),
             }),
         repl: Some(repl.clone()),
+        running: Default::default(),
     };
     // 상주 샌드박스가 출구 프록시 포트에 닿게 한다(내장 도구를 열고 프록시가 떠 있을 때만. 아니면 치운다).
     // 프록시는 통행증이 있어야 지나가므로, 통행증을 받지 못한 실행은 닿아도 나가지 못한다.
@@ -669,9 +718,39 @@ pub async fn build<C: ChannelAdapter>(
         engine
             .with_calendar_read(calendar_read)
             .with_task_jobs(task_jobs_tx)
+            .with_self_task_timeout(Duration::from_secs(cfg.sandbox.self_task_timeout_secs))
             .with_dev(dev)
             .with_scripts(Some(scripts))
             .with_watch_fetch(Some(fetch.clone()))
+            // 밤의 로그인 점검(결정 0080 C3): 브라우저가 있을 때만.
+            .with_night_logins(logins.clone().map(|logins| {
+                let store = store.clone();
+                let check: crate::engine::login_night::NightLogins = Arc::new(move |now| {
+                    let (logins, store) = (logins.clone(), store.clone());
+                    Box::pin(async move {
+                        crate::browser::session_check::run_if_due(&logins, &store, tz, now)
+                            .await
+                            .map(|report| report.summary())
+                    })
+                });
+                check
+            }))
+            // 꿈의 내일 준비가 부르는 로그인 점검(결정 0079 B4): 시간대 검사 없이, 브라우저가 있을 때만.
+            .with_dream_logins(logins.clone().map(|logins| {
+                let store = store.clone();
+                let check: crate::engine::login_night::DreamLogins = Arc::new(move |now| {
+                    let (logins, store) = (logins.clone(), store.clone());
+                    Box::pin(async move {
+                        match crate::browser::session_check::run_for_dream(&logins, &store, tz, now)
+                            .await
+                        {
+                            Ok(report) => report.summary(),
+                            Err(why) => format!("로그인 점검을 건너뜀: {why}"),
+                        }
+                    })
+                });
+                check
+            }))
             .with_expressions(Some(expressions.clone()))
             .with_models(models.clone())
             // 서버 스티커(결정 0044): Discord가 있을 때만.
@@ -690,6 +769,8 @@ pub async fn build<C: ChannelAdapter>(
         browser_tools,
         task_jobs: Some(task_jobs_rx),
         task_notes: Some(task_notes_rx),
+        task_stops: Some(task_stops_rx),
+        task_stops_tx,
         expressions,
         notes,
         profile,

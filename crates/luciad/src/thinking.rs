@@ -24,6 +24,8 @@ pub mod keys {
     pub const THETA_SAY: &str = "think.theta_say";
     pub const THETA_URGENT: &str = "think.theta_urgent";
     pub const THETA_HOLD: &str = "think.theta_hold";
+    /// 문지기의 문턱(결정 0078 A2-라): 숙고가 켜져 있을 때 이 점수 이상이면 숙고를 깨운다.
+    pub const THETA_WAKE: &str = "think.theta_wake";
     pub const DAILY_CALLS: &str = "think.daily_calls";
     pub const DAILY_COST: &str = "think.daily_cost_usd";
     /// 플래그(기본 꺼짐, 그림자 기간 뒤 소유자가 켠다).
@@ -92,6 +94,8 @@ pub struct Params {
     pub theta_say: f64,
     pub theta_urgent: f64,
     pub theta_hold: f64,
+    /// 문지기의 문턱(숙고가 켜져 있을 때만 쓴다).
+    pub theta_wake: f64,
     pub daily_calls: i64,
     pub daily_cost: Option<f64>,
     /// `live`에서만: 신호 3단계를 생각 틱으로.
@@ -112,6 +116,8 @@ impl Default for Params {
             theta_say: 4.0,
             theta_urgent: 4.2,
             theta_hold: 2.5,
+            // PR8(poc/RESULTS.md): 3.0은 모델까지 간 틱의 95%가 넘는다. 하루 6~10턴을 겨냥한다.
+            theta_wake: 3.5,
             daily_calls: 150,
             daily_cost: None,
             replace_signals: true,
@@ -177,6 +183,9 @@ impl Params {
             theta_hold: num(store, keys::THETA_HOLD)
                 .filter(|v| (1.0..=6.0).contains(v))
                 .unwrap_or(d.theta_hold),
+            theta_wake: num(store, keys::THETA_WAKE)
+                .filter(|v| (1.0..=6.0).contains(v))
+                .unwrap_or(d.theta_wake),
             daily_calls: num(store, keys::DAILY_CALLS)
                 .map(|v| v as i64)
                 .filter(|v| *v >= 0)
@@ -223,6 +232,9 @@ impl Params {
         }
         if let Some(v) = get("theta_hold").filter(|v| (1.0..=6.0).contains(v)) {
             p.theta_hold = v;
+        }
+        if let Some(v) = get("theta_wake").filter(|v| (1.0..=6.0).contains(v)) {
+            p.theta_wake = v;
         }
         p
     }
@@ -647,6 +659,90 @@ pub fn decide(p: &Params, judged: &[Option<Judged<'_>>], bonus: f64, state: User
     d
 }
 
+/// 숙고가 켜졌는데 막혔을 때(결정 0078 A2-라: 자율 멈춤, 자율 예산, 비용 상한): 지금의 결정에서 말하기만 남긴다.
+/// 하기는 침묵으로 바꾸고 보류(concern)는 만들지 않는다. 말은 지금 길(`say_thought`)로 나간다.
+pub fn keep_speaking(d: &mut Decision, why: &str) {
+    d.holds.clear();
+    if matches!(d.decision, "do" | "hold") {
+        d.reason = format!(
+            "숙고가 막혀({why}) {}를 하지 않는다: {}",
+            if d.decision == "do" {
+                "하기"
+            } else {
+                "보류"
+            },
+            d.reason
+        );
+        d.decision = "silent";
+        d.level = None;
+        d.deliver = None;
+    }
+}
+
+/// 문지기(결정 0078 A2-라): 숙고가 켜져 있으면 생각 틱은 말하기·하기·보류를 정하지 않고 숙고를 깨울지만 정한다.
+/// 순위 1위 후보의 점수가 `θ_wake` 이상이면 `wake`, 아니면 `silent`. 수준은 [`decide`]의 규칙 그대로다.
+/// `woke_before`(후보별)가 참이면 같은 자극으로 24시간 안에 이미 깨운 것이라 거른다. 급한 것은 거르지 않는다
+/// (시간 조건이 낀 틱은 부르는 쪽이 `woke_before`를 모두 거짓으로 넘긴다). 간격 늘리기의 문턱은 부르는 쪽이
+/// `p.theta_wake`에 반영해 넘긴다([`crate::ponder::wake_theta`]).
+pub fn gate(
+    p: &Params,
+    judged: &[Option<Judged<'_>>],
+    bonus: f64,
+    woke_before: &[bool],
+) -> Decision {
+    let mut d = Decision {
+        decision: "silent",
+        reason: "평가된 후보가 없다".into(),
+        level: None,
+        deliver: None,
+        top: None,
+        score: None,
+        holds: Vec::new(),
+    };
+    let mut order: Vec<usize> = (0..judged.len()).filter(|i| judged[*i].is_some()).collect();
+    if order.is_empty() {
+        return d;
+    }
+    let score_of = |i: usize| {
+        judged[i]
+            .as_ref()
+            .map_or(0.0, |j| weighted(p, &j.eval.scores) + bonus)
+    };
+    // 순서는 [`decide`]와 같다(순위, 점수, 앞 후보).
+    order.sort_by(|a, b| {
+        let (ja, jb) = (judged[*a].as_ref().unwrap(), judged[*b].as_ref().unwrap());
+        ja.eval
+            .rank
+            .cmp(&jb.eval.rank)
+            .then(score_of(*b).total_cmp(&score_of(*a)))
+            .then(a.cmp(b))
+    });
+    let top = order[0];
+    let score = score_of(top);
+    let urgency = judged[top].as_ref().map_or(0, |j| j.eval.scores[0]);
+    let level = if urgency >= 5 && score >= p.theta_urgent {
+        "urgent"
+    } else if urgency <= 2 {
+        "low"
+    } else {
+        "normal"
+    };
+    d.top = Some(top);
+    d.score = Some(score);
+    if level != "urgent" && woke_before.get(top).copied().unwrap_or(false) {
+        d.reason = "같은 자극으로 24시간 안에 이미 깨웠다".into();
+        return d;
+    }
+    if score >= p.theta_wake {
+        d.decision = "wake";
+        d.level = Some(level);
+        d.reason = format!("점수 {score:.2} ≥ 깨움 {:.2}", p.theta_wake);
+    } else {
+        d.reason = format!("점수 {score:.2} < 깨움 {:.2}", p.theta_wake);
+    }
+    d
+}
+
 /// 생각 로그에 남기는 후보 JSON.
 pub fn candidates_json(
     p: &Params,
@@ -693,17 +789,37 @@ pub struct Replay {
 
 /// 라벨과 결정이 어긋나는가: [말했어야 했다]인데 말하지 않음, [안 했어야 했다]인데 말함·함.
 pub fn disagrees(label: Option<&str>, decision: &str, original: &str) -> bool {
-    let acted = matches!(decision, "say" | "do");
+    // 문지기의 깨움(결정 0078 A2-라)도 "한 것"으로 센다(깨웠어야 / 깨우지 말았어야).
+    let acted = matches!(decision, "say" | "do" | "wake");
     match label {
         Some("should_say") => !acted,
         Some("should_not") => acted,
-        Some("ok") => acted != matches!(original, "say" | "do"),
+        Some("ok") => acted != matches!(original, "say" | "do" | "wake"),
         _ => false,
+    }
+}
+
+/// 문지기가 정한 생각 로그 줄의 `mode`(결정 0078 A2-라).
+pub const GATE_MODE: &str = "gate";
+
+/// 문지기 줄을 다시 낼 때의 문턱(결정 0079 B4): 후보 문턱 + 그때 더해진 값. 올림은
+/// [`crate::ponder::wake_theta`]처럼 상한(4.0)을 넘지 않고, 후보 문턱 아래로 내려가지 않는다.
+pub fn lifted_theta(theta_wake: f64, lift: f64) -> f64 {
+    if lift <= 0.0 {
+        theta_wake
+    } else {
+        (theta_wake + lift)
+            .min(crate::ponder::THETA_WAKE_CAP)
+            .max(theta_wake)
     }
 }
 
 /// 저장된 점수로 과거 결정을 다시 낸다. 모델을 다시 부르지 않는다.
 pub fn replay(p: &Params, thought: &lucia_store::Thought) -> Option<Replay> {
+    // 숙고가 건 말(결정 0078 A2-라)은 후보·점수가 없다: 다시 낼 결정이 없다.
+    if thought.mode == crate::ponder::SPEECH_MODE {
+        return None;
+    }
     let cands = thought.candidates.as_array()?;
     let evals: Vec<Option<Evaluation>> = cands
         .iter()
@@ -719,12 +835,26 @@ pub fn replay(p: &Params, thought: &lucia_store::Thought) -> Option<Replay> {
             })
         })
         .collect();
-    let d = decide(
-        p,
-        &judged,
-        thought.bonus,
-        UserState::parse(&thought.user_state),
-    );
+    // 문지기 줄(결정 0078 A2-라)은 문지기로, 옛 줄은 지금의 결정으로 다시 낸다.
+    let d = if thought.mode == GATE_MODE {
+        let woke: Vec<bool> = cands
+            .iter()
+            .map(|c| c["woke_before"].as_bool().unwrap_or(false))
+            .collect();
+        // 그 판정 때 빈손으로 올라간 문턱(결정 0079 B4): 후보 문턱에 같은 만큼 더한다(상한 그대로). 옛 줄은 0이다.
+        let lifted = Params {
+            theta_wake: lifted_theta(p.theta_wake, thought.lift),
+            ..p.clone()
+        };
+        gate(&lifted, &judged, thought.bonus, &woke)
+    } else {
+        decide(
+            p,
+            &judged,
+            thought.bonus,
+            UserState::parse(&thought.user_state),
+        )
+    };
     let text = d
         .top
         .and_then(|i| cands.get(i))
@@ -813,18 +943,36 @@ pub fn weekly_line(store: &Store, since: DateTime<Utc>, tz: chrono_tz::Tz) -> Op
         .fold((0, 0, 0.0), |(t, c, u), (_, d)| {
             (t + d.ticks, c + d.calls, u + d.cost_usd)
         });
-    let thoughts = store.thoughts_since(since).unwrap_or_default();
-    if ticks == 0 && thoughts.is_empty() {
+    // 숙고가 건 말(결정 0078 A2-라)은 생각 틱의 판단이 아니다: 따로 센다.
+    let (spoken, thoughts): (Vec<_>, Vec<_>) = store
+        .thoughts_since(since)
+        .unwrap_or_default()
+        .into_iter()
+        .partition(|t| t.mode == crate::ponder::SPEECH_MODE);
+    let spoken = spoken
+        .iter()
+        .filter(|t| t.delivery.as_deref() == Some("sent"))
+        .count();
+    if ticks == 0 && thoughts.is_empty() && spoken == 0 {
         return None;
     }
     let count = |k: &str| thoughts.iter().filter(|t| t.decision == k).count();
     let mode = thoughts.last().map_or("shadow", |t| t.mode.as_str());
+    // 숙고의 문지기가 깨운 수(결정 0078 A2-라). 문지기가 없던 주에는 줄이 그대로다.
+    let wakes = match count("wake") {
+        0 => String::new(),
+        n => format!(" · 깨움 {n}"),
+    };
+    let spoken = match spoken {
+        0 => String::new(),
+        n => format!(" · 먼저 건 말 {n}번"),
+    };
     Some(format!(
-        "생각 틱({}): 틱 {ticks}번, 모델 호출 {calls}번, 판단 {}번(말하기 {} · 하기 {} · 보류 {} · 침묵 {}), 비용 ${cost:.2}",
-        if mode == "shadow" {
-            "그림자: 실제로 보내지 않음"
-        } else {
-            mode
+        "생각 틱({}): 틱 {ticks}번, 모델 호출 {calls}번, 판단 {}번(말하기 {} · 하기 {} · 보류 {} · 침묵 {}{wakes}), 비용 ${cost:.2}{spoken}",
+        match mode {
+            "shadow" => "그림자: 실제로 보내지 않음",
+            GATE_MODE => "live · 숙고의 문지기",
+            other => other,
         },
         thoughts.len(),
         count("say"),
@@ -974,6 +1122,9 @@ mod tests {
             delivery: None,
             delivered_at: None,
             delivery_note: None,
+            speech: None,
+            turn: None,
+            lift: 0.0,
         };
         let same = replay(&p, &t).unwrap();
         assert_eq!(same.after, "hold");
@@ -986,6 +1137,173 @@ mod tests {
             &changed.after,
             &t.decision
         ));
+    }
+
+    /// 문지기(결정 0078 A2-라): 문턱, 24시간 안에 깨운 자극, 급한 예외, 간격 늘리기의 문턱. 보류는 만들지 않는다.
+    #[test]
+    fn gate_wakes_over_its_threshold_once_per_stimulus_unless_urgent() {
+        let p = Params {
+            theta_wake: 3.0,
+            ..Params::default()
+        };
+        let low = ev([2, 3, 3, 3], 1, "hold");
+        let mid = ev([3, 3, 3, 4], 1, "hold");
+        let hot = ev([5, 5, 5, 5], 1, "say");
+        fn one(e: &Evaluation) -> Vec<Option<Judged<'_>>> {
+            vec![Some(Judged {
+                eval: e,
+                said_before: false,
+            })]
+        }
+        let d = gate(&p, &one(&low), 0.0, &[false]);
+        assert_eq!((d.decision, d.top), ("silent", Some(0)));
+        assert!(d.holds.is_empty() && d.deliver.is_none());
+        // 제안 행동(hold)과 상관없이 점수로만 깨운다. 경과 가산도 점수에 든다.
+        let d = gate(&p, &one(&mid), 0.0, &[false]);
+        assert_eq!((d.decision, d.level), ("wake", Some("normal")));
+        assert!(d.reason.contains("깨움 3.00"), "{}", d.reason);
+        assert_eq!(gate(&p, &one(&low), 0.3, &[false]).decision, "wake");
+        // 같은 자극으로 24시간 안에 깨웠으면 거른다. 급한 것은 거르지 않는다.
+        let d = gate(&p, &one(&mid), 0.0, &[true]);
+        assert_eq!(d.decision, "silent");
+        assert!(d.reason.contains("이미 깨웠다"));
+        let d = gate(&p, &one(&hot), 0.0, &[true]);
+        assert_eq!((d.decision, d.level), ("wake", Some("urgent")));
+        // 간격 늘리기: 빈손 셋이면 문턱 3.5.
+        let raised = Params {
+            theta_wake: crate::ponder::wake_theta(p.theta_wake, 3),
+            ..Params::default()
+        };
+        assert_eq!(gate(&raised, &one(&mid), 0.0, &[false]).decision, "silent");
+        // 순위 1위가 기준이다(decide와 같은 순서).
+        let second = ev([4, 4, 4, 4], 2, "say");
+        let two = vec![
+            Some(Judged {
+                eval: &low,
+                said_before: false,
+            }),
+            Some(Judged {
+                eval: &second,
+                said_before: false,
+            }),
+        ];
+        assert_eq!(gate(&p, &two, 0.0, &[false, false]).top, Some(0));
+        assert_eq!(gate(&p, &[None], 0.0, &[]).decision, "silent");
+        // 설정·다시 계산의 입력.
+        let o = p.with_overrides(&[("theta_wake".to_owned(), "4.5".to_owned())].into());
+        assert!((o.theta_wake - 4.5).abs() < 1e-9);
+        let o = p.with_overrides(&[("theta_wake".to_owned(), "9".to_owned())].into());
+        assert!((o.theta_wake - 3.0).abs() < 1e-9, "범위 밖은 그대로");
+    }
+
+    /// 다시 계산은 문지기 줄을 문지기로(저장한 woke_before까지), 옛 줄은 지금의 결정으로 낸다. 깨움은 "한 것"이다.
+    #[test]
+    fn replay_uses_the_gate_for_gate_rows() {
+        let p = Params {
+            theta_wake: 3.0,
+            ..Params::default()
+        };
+        let e = ev([3, 3, 3, 4], 1, "hold");
+        let row = |mode: &str, woke: bool, decision: &str| lucia_store::Thought {
+            id: 1,
+            at: Utc::now(),
+            mode: mode.into(),
+            reasons: json!([]),
+            diff: String::new(),
+            user_state: "available".into(),
+            candidates: json!([{"text":"마감이 바뀜","stimulus":["sit-1"],"said_before":false,
+                "woke_before":woke,"eval":e,"score":3.25}]),
+            decision: decision.into(),
+            decision_reason: String::new(),
+            level: None,
+            deliver: None,
+            score: Some(3.25),
+            bonus: 0.0,
+            stimulus: json!(["sit-1"]),
+            items: json!([]),
+            calls: 2,
+            cost_usd: 0.0,
+            label: Some("should_not".into()),
+            labeled_at: None,
+            delivery: None,
+            delivered_at: None,
+            delivery_note: None,
+            speech: None,
+            turn: None,
+            lift: 0.0,
+        };
+        let woke = replay(&p, &row(GATE_MODE, false, "wake")).unwrap();
+        assert_eq!(woke.after, "wake");
+        assert!(disagrees(woke.label.as_deref(), &woke.after, "wake"));
+        assert_eq!(
+            replay(&p, &row(GATE_MODE, true, "silent")).unwrap().after,
+            "silent"
+        );
+        let higher = p.with_overrides(&[("theta_wake".to_owned(), "3.5".to_owned())].into());
+        let quiet = replay(&higher, &row(GATE_MODE, false, "wake")).unwrap();
+        assert_eq!(quiet.after, "silent");
+        assert!(!disagrees(quiet.label.as_deref(), &quiet.after, "wake"));
+        // 옛 줄(live)은 지금의 결정: 점수 3.25는 보류다.
+        assert_eq!(
+            replay(&p, &row("live", false, "hold")).unwrap().after,
+            "hold"
+        );
+        assert!(disagrees(Some("ok"), "silent", "wake"));
+    }
+
+    /// 숙고가 건 말(결정 0078 A2-라, 후보·점수 없음)은 다시 계산과 주간 보고의 판단 수에서 빠지고, 주간 보고에
+    /// "먼저 건 말"로 따로 센다. 고른 글은 그 말이고, 브리핑으로 넘어가면 아침 `<prepared>`에 그 말이 실린다.
+    #[test]
+    fn ponder_speeches_skip_replay_and_count_apart_in_the_weekly_line() {
+        let store = Store::open_in_memory().unwrap();
+        let t0 = DateTime::parse_from_rfc3339("2026-11-02T01:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let tz: chrono_tz::Tz = "Asia/Seoul".parse().unwrap();
+        let speech = |text: &'static str, delivery: &'static str| lucia_store::NewThought {
+            mode: crate::ponder::SPEECH_MODE,
+            decision: "say",
+            candidates: json!([]),
+            speech: Some(text),
+            delivery: Some(delivery),
+            level: Some("normal"),
+            ..Default::default()
+        };
+        let a = store
+            .add_thought(&speech("과제 마감이 내일이야", "sent"), t0)
+            .unwrap();
+        store
+            .add_thought(&speech("택배가 도착했어", "briefing"), t0)
+            .unwrap();
+        store
+            .add_thought(
+                &lucia_store::NewThought {
+                    mode: "live",
+                    decision: "hold",
+                    candidates: json!([]),
+                    ..Default::default()
+                },
+                t0,
+            )
+            .unwrap();
+        let row = store.thought(a).unwrap().unwrap();
+        assert!(replay(&Params::default(), &row).is_none());
+        assert_eq!(chosen_text(&row), "과제 마감이 내일이야");
+        let line = weekly_line(&store, t0 - Duration::hours(1), tz).unwrap();
+        assert!(line.contains("판단 1번"), "{line}");
+        assert!(line.contains("말하기 0"), "{line}");
+        assert!(line.contains("먼저 건 말 1번"), "{line}");
+        assert!(line.starts_with("생각 틱(live)"), "{line}");
+        let prepared = prepared_block(&store, t0);
+        assert!(prepared.contains("- 생각: 택배가 도착했어"), "{prepared}");
+        // 판단이 없고 말만 있던 주에도 줄이 선다.
+        let only = Store::open_in_memory().unwrap();
+        only.add_thought(&speech("하나", "sent"), t0).unwrap();
+        let line = weekly_line(&only, t0 - Duration::hours(1), tz).unwrap();
+        assert!(
+            line.contains("판단 0번") && line.contains("먼저 건 말 1번"),
+            "{line}"
+        );
     }
 }
 
@@ -1044,7 +1362,11 @@ pub fn unsay(store: &Store, t: &lucia_store::Thought, now: DateTime<Utc>) {
 }
 
 /// 생각이 고른 글(순위 1위, `chosen`). 예전 기록이면 계기가 같은 것, 그것도 없으면 첫 후보.
+/// 숙고가 건 말(결정 0078 A2-라)은 후보가 없고 그 말(`speech`)이 글이다.
 pub fn chosen_text(t: &lucia_store::Thought) -> String {
+    if let Some(speech) = t.speech.as_deref().filter(|s| !s.trim().is_empty()) {
+        return speech.to_owned();
+    }
     t.candidates
         .as_array()
         .and_then(|c| {

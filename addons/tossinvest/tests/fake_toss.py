@@ -90,6 +90,8 @@ class FakeToss:
         self.us_commission = Decimal("0.001")
         self.kr_sell_tax = Decimal("0.0015")
         self.fee_null = False  # 체결돼도 수수료·세금을 null로 내린다
+        self.closed_has_next = False  # 종료 주문 목록이 쪽을 더 가진 것처럼(목록이 불완전하다)
+        self.cond_has_next = False  # 진행 중 조건 주문 목록도 같다
         self.warnings = {"035720": [{"warningType": "OVERHEATED", "exchange": "KRX",
                                      "startDate": "2026-11-25", "endDate": None}]}
         self.httpd = None
@@ -378,7 +380,7 @@ class FakeToss:
             if path == "/api/v1/conditional-orders":
                 items = [c for c in self.cond.values()
                          if (query.get("status") == "OPEN") == (c["status"] in ("WATCHING", "PAUSED", "ORDERING", "ORDERED"))]
-                return ok({"conditionalOrders": items, "nextCursor": None, "hasNext": False})
+                return ok({"conditionalOrders": items, "nextCursor": None, "hasNext": bool(self.cond_has_next)})
             if path.startswith("/api/v1/conditional-orders/"):
                 c = self.cond.get(path.split("/")[4])
                 if not c:
@@ -561,7 +563,8 @@ class FakeToss:
                  if (o["status"] in open_states and not o.get("_closed")) == (status == "OPEN")]
         if query.get("symbol"):
             items = [o for o in items if o["symbol"] == query["symbol"]]
-        return {"orders": items, "nextCursor": None, "hasNext": False}
+        return {"orders": items, "nextCursor": "more" if self.closed_has_next and status == "CLOSED" else None,
+                "hasNext": bool(self.closed_has_next and status == "CLOSED")}
 
     def _notional_krw(self, body):
         sym = body.get("symbol")
@@ -595,12 +598,22 @@ class FakeToss:
         if notional >= Decimal("100000000") and body.get("confirmHighValueOrder") is not True:
             raise _Bad(400, "confirm-high-value-required", "1억 원 이상은 confirmHighValueOrder가 필요하다")
 
+    @staticmethod
+    def _order_amount(body):
+        """실제 응답의 orderAmount. 사양은 "금액 기반 US 시장가 매수에만, 그 외 null"이지만 실제 토스는 국내 지정가 수량 주문에도
+        수량 × 가격(원화)을 채워 보낸다(2026-11-27 운영에서 본 응답). 지정가 수량 주문은 이렇게 흉내 낸다."""
+        if body.get("orderAmount") is not None:
+            return body["orderAmount"]
+        if body.get("quantity") and body.get("price"):
+            return str(Decimal(body["quantity"]) * Decimal(body["price"]))
+        return None
+
     def _new_order(self, body, client_id):
         s = STOCKS[body["symbol"]]
         oid = self.next_id("ORD")
         order = {"orderId": oid, "symbol": body["symbol"], "side": body["side"], "orderType": body["orderType"],
                  "timeInForce": body.get("timeInForce", "DAY"), "status": "PENDING", "price": body.get("price"),
-                 "quantity": body.get("quantity", "0"), "orderAmount": body.get("orderAmount"), "currency": s["currency"],
+                 "quantity": body.get("quantity", "0"), "orderAmount": self._order_amount(body), "currency": s["currency"],
                  "orderedAt": "2026-11-27T10:31:00+09:00", "canceledAt": None,
                  "execution": {"filledQuantity": "0", "averageFilledPrice": None, "filledAmount": None,
                                "commission": None, "tax": None, "filledAt": None, "settlementDate": None},
@@ -675,6 +688,8 @@ class FakeToss:
         if body.get("quantity"):
             new["quantity"] = body["quantity"]
         new["orderType"] = body["orderType"]
+        if o.get("orderAmount") is not None and o.get("price"):  # 수량 주문의 금액은 정정한 수량·가격으로 다시
+            new["orderAmount"] = self._order_amount({"quantity": new["quantity"], "price": new.get("price")})
         self.orders[new["orderId"]] = new
         return self._reply(200, {"result": {"orderId": new["orderId"]}})
 

@@ -14,6 +14,9 @@ const WEEKLY_INSTRUCTIONS: &str = concat!("\
 주간 자기 보고를 쓴다. 위 weekly_stats는 데몬 기록에서 모은 지난 7일의 숫자다(지어내지 말고 이것과 goals·기억에 있는 것만 쓴다).
 네 덩어리로 짧게 쓴다: 한 일(목표별 진행, 사람 없이 한 일), 못 한 일(막힘과 까닭, 만료된 카드, 실패하거나 멈춘 루틴), 비용(합계와 많이 쓴 곳), 제안.
 제안은 실행하지 않는다. 다음 주에 바꾸면 좋을 것(끌 루틴, 늘릴 감시, 만들 스킬, 필요한 사이트 위임, 줄일 알림)을 \"제안: \"으로 시작하는 줄에 하나씩, 사용자가 그대로 Lucia에게 말할 문장으로 쓴다(예: \"제안: 과제 메일 루틴을 하루 한 번으로 줄여 줘\"). 5개까지. 데몬이 이 줄들을 떼어 [진행] 카드로 올린다.
+dreams_week가 있으면 한 일 덩어리에 \"꿈\"을 두세 줄로 더한다: 밤 수와 비용, 교훈의 변화와 효과(실림·부정 신호), 기억 통합의 되돌림 비율, 제안의 결과. 구조 제안은 사용자가 코드·설정을 고쳐야 풀리는 것이니 글을 그대로 짧게 옮긴다(꿈 제안은 \"제안: \" 줄로 만들지 않는다).
+dreams_week에서 기억 통합의 되돌림 비율이 높거나 꿈 제안이 계속 무시되면(기한 지남이 진행·넘김보다 많으면) 그것을 짚는다. weekly_stats의 꿈 절은 dreams_week에 없는 숫자(미룬 밤, 보류, 적용 중인 교훈, 열린 제안)만 싣는다.
+자율 절에서 되돌림이 있는 항목은 까닭을 짚는다. 틀을 넓히자는 제안은 하지 않는다(넓히기는 사용자가 카드·관리 화면에서 한다).
 결과는 report_result로 정확히 한 번 보고한다. ", super::notice_split_rule!(), "
 ", super::voice_rule!());
 
@@ -42,9 +45,11 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let block = {
             let store = self.store();
             format!(
-                "{}{}",
+                "{}{}{}",
                 rules::weekly_stats(&store, now, tz),
-                crate::goals::context_block(&store, now, tz)
+                crate::goals::context_block(&store, now, tz),
+                // 꿈의 한 주(결정 0079 B3-나).
+                crate::morning::week_block(&store, now, tz)
             )
         };
         self.run_report(
@@ -75,14 +80,20 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let tomorrow = (now + Duration::days(1))
             .with_timezone(&tz)
             .format("%Y-%m-%d (%a)");
-        self.run_report(
-            "evening_preview",
-            &format!("내일({tomorrow}) 챙길 것"),
-            &block,
-            EVENING_INSTRUCTIONS,
-            false,
-        )
-        .await
+        let out = self
+            .run_report(
+                "evening_preview",
+                &format!("내일({tomorrow}) 챙길 것"),
+                &block,
+                EVENING_INSTRUCTIONS,
+                false,
+            )
+            .await?;
+        // 저녁의 마디(결정 0078 A2-라): 미리보기를 보낸 뒤 숙고가 오늘을 닫는다(켜져 있을 때만, 하루 한 번).
+        if matches!(out, ReportOutcome::Sent { .. }) {
+            self.ponder_node(crate::ponder::NODE_EVENING);
+        }
+        Ok(out)
     }
 
     /// 보고 실행 한 번: 상주 세션, 브리핑 범위(사람 없음), 결과를 알림 대화로.
@@ -110,6 +121,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
                 .block(&crate::situation::context_block(&store, tz))
+                .block(&crate::agenda::context_block(&store, tz, now).unwrap_or_default())
                 .progress(&open)
                 .finish_with(purpose, request, block, instructions)
         };

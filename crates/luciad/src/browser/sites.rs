@@ -24,6 +24,9 @@ pub struct LoginForm {
     pub submit: Option<String>,
     /// 칸을 로그인 때마다 찾는다(일반 프로필). 찾은 칸에 [`AUTO_ATTR`] 표시를 단다.
     pub auto: bool,
+    /// 계정의 "로그인됨" 표지(결정 0080): 로그인하면 생기는 쿠키의 이름. 로그인 주소에 로그인 칸이 없을 때
+    /// 이미 로그인돼 있는지 가리는 데 쓴다.
+    pub marker_cookie: Option<String>,
 }
 
 /// 일반 프로필에서 찾은 칸에 다는 속성.
@@ -37,8 +40,12 @@ pub struct SiteProfile {
     pub name: String,
     /// `https://example.com`(스킴과 호스트만).
     pub origin: String,
-    /// 이 프로필의 호스트: `example.com` 또는 `*.example.com`(하위 도메인만).
+    /// 이 프로필의 호스트: `example.com` 또는 `*.example.com`(하위 도메인만). 계정의 프로필이면 사용자가
+    /// 확인한 영역 호스트도 든다(결정 0080).
     pub hosts: Vec<String>,
+    /// 로그인 호스트의 등록 도메인(일반 프로필). 이 도메인의 호스트는 적혀 있지 않아도 로그인 영역이다
+    /// (로그인 과정에서 만나면 받아들인다, 결정 0080).
+    pub realm_domain: Option<String>,
     pub login: LoginForm,
 }
 
@@ -62,6 +69,7 @@ impl SiteProfile {
             id: host.clone(),
             name: host.clone(),
             origin: format!("https://{host}"),
+            realm_domain: lucia_store::registrable_domain(&host),
             hosts: vec![host],
             login: LoginForm {
                 url: url.to_string(),
@@ -71,15 +79,45 @@ impl SiteProfile {
                 remember: Some(attr("remember")),
                 submit: Some(attr("submit")),
                 auto: true,
+                marker_cookie: None,
             },
         })
+    }
+
+    /// 계정의 것을 입힌다(결정 0080): 사용자가 확인한 영역 호스트와 "로그인됨" 표지.
+    pub fn with_account(mut self, realm: &[String], marker_cookie: Option<&str>) -> Self {
+        for h in realm {
+            if !self.hosts.iter().any(|p| host_matches(p, h)) {
+                self.hosts.push(h.clone());
+            }
+        }
+        self.login.marker_cookie = marker_cookie.map(str::to_owned);
+        self
+    }
+
+    /// 로그인 페이지의 호스트(소문자).
+    pub fn login_host(&self) -> String {
+        Url::parse(&self.login.url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_default()
+    }
+
+    /// 이 호스트가 로그인 영역인가: 적힌 호스트이거나, 로그인 호스트와 같은 등록 도메인이다.
+    pub fn in_realm(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        self.hosts.iter().any(|p| host_matches(p, &host))
+            || self
+                .realm_domain
+                .as_deref()
+                .is_some_and(|d| lucia_store::registrable_domain(&host).as_deref() == Some(d))
     }
 
     pub fn is_builtin(&self) -> bool {
         !self.login.auto
     }
 
-    /// 이 사이트의 주소인가: 스킴이 `origin`과 같고, 호스트가 목록에 맞고, 사용자 정보·다른 포트가 없다.
+    /// 이 사이트의 주소인가: 스킴이 `origin`과 같고, 호스트가 로그인 영역이고, 사용자 정보·다른 포트가 없다.
     pub fn allows(&self, url: &Url) -> bool {
         let Ok(origin) = Url::parse(&self.origin) else {
             return false;
@@ -88,14 +126,26 @@ impl SiteProfile {
             && url.username().is_empty()
             && url.password().is_none()
             && url.port() == origin.port()
-            && url
-                .host_str()
-                .is_some_and(|h| self.hosts.iter().any(|p| host_matches(p, h)))
+            && url.host_str().is_some_and(|h| self.in_realm(h))
     }
 
-    /// 로그인 페이지 경로인가.
+    /// 로그인 페이지인가: 로그인 경로이거나 그 아래다(`/login`은 `/login/x`도. `/login-help`는 아니다).
+    /// 로그인 경로가 사이트 뿌리(`/`)면 뿌리만이다. 전에는 "이 경로로 시작하면"이라 뿌리가 로그인 주소인
+    /// 사이트는 모든 페이지가 로그인 페이지로 읽혔다(결정 0080). 일반 프로필은 로그인 호스트에서만 본다
+    /// (영역의 다른 호스트에 같은 경로가 있어도 로그인 페이지가 아니다).
     pub fn is_login_path(&self, url: &Url) -> bool {
-        url.path().starts_with(&self.login.path)
+        if self.login.auto
+            && url.host_str().map(str::to_ascii_lowercase).as_deref()
+                != Some(self.login_host().as_str())
+        {
+            return false;
+        }
+        let want = self.login.path.trim_end_matches('/');
+        let got = url.path().trim_end_matches('/');
+        if want.is_empty() {
+            return got.is_empty();
+        }
+        got == want || got.starts_with(&format!("{want}/"))
     }
 
     /// 저장된 비밀번호의 자격 증명 이름(영문·숫자·`-`만 쓸 수 있다). 일반 프로필은 호스트를 읽을 수 있게
@@ -144,6 +194,7 @@ pub fn builtin() -> Vec<SiteProfile> {
         name: "퀘이사존".into(),
         origin: "https://quasarzone.com".into(),
         hosts: vec!["quasarzone.com".into(), "*.quasarzone.com".into()],
+        realm_domain: None,
         login: LoginForm {
             url: "https://quasarzone.com/login".into(),
             path: "/login".into(),
@@ -152,6 +203,7 @@ pub fn builtin() -> Vec<SiteProfile> {
             remember: Some("#login-check".into()),
             submit: Some("#btn-login".into()),
             auto: false,
+            marker_cookie: None,
         },
     }]
 }
@@ -167,6 +219,55 @@ pub fn select(ids: &[String]) -> Result<Vec<SiteProfile>, String> {
                 .ok_or_else(|| format!("모르는 사이트 {id:?}(내장: {})", known(&all)))
         })
         .collect()
+}
+
+/// 내장 사이트의 레시피(결정 0080 C2): 프로필의 고정 선택자를 단계로 옮긴 것. 확인한 것으로 친다(`source = builtin`).
+/// 로그인됨 확인은 일반 규칙(보이는 비밀번호 칸이 없고 로그인 경로가 아니다)이다. 내장이 아니면 없다.
+pub fn builtin_recipe(site: &SiteProfile) -> Option<Vec<super::recipe::Step>> {
+    use super::recipe::{Step, Target};
+    if !site.is_builtin() {
+        return None;
+    }
+    let field = |css: &str, kind: &str, label: &str| Target {
+        css: css.to_owned(),
+        tag: "INPUT".to_owned(),
+        kind: kind.to_owned(),
+        label: label.to_owned(),
+    };
+    let mut steps = vec![
+        Step::Open {
+            url: site.login.url.clone(),
+        },
+        Step::Username {
+            target: Some(field(&site.login.username, "text", "")),
+        },
+        Step::Password {
+            target: Some(field(&site.login.password, "password", "")),
+        },
+    ];
+    if let Some(remember) = &site.login.remember {
+        steps.push(Step::Choose {
+            target: field(remember, "checkbox", ""),
+            option: None,
+        });
+    }
+    if let Some(submit) = &site.login.submit {
+        steps.push(Step::Click {
+            optional: false,
+            target: Target {
+                css: submit.clone(),
+                tag: "BUTTON".to_owned(),
+                kind: "button".to_owned(),
+                label: "로그인".to_owned(),
+            },
+        });
+    }
+    steps.push(Step::LoggedIn {
+        cookie: None,
+        target: None,
+        url_has: None,
+    });
+    Some(steps)
 }
 
 fn known(sites: &[SiteProfile]) -> String {
@@ -223,11 +324,13 @@ mod tests {
         assert_eq!(s.login.path, "/member/login");
         assert!(s.login.auto && !s.is_builtin());
         assert!(s.allows(&Url::parse("https://www.example.com/a").unwrap()));
-        assert!(
-            !s.allows(&Url::parse("https://example.com/").unwrap()),
-            "정확한 호스트만"
-        );
-        assert!(!s.allows(&Url::parse("https://evil.www.example.com/").unwrap()));
+        // 로그인 영역(결정 0080): 로그인 호스트와 같은 등록 도메인의 호스트는 영역이다. 다른 등록 도메인은 아니다.
+        assert!(s.allows(&Url::parse("https://example.com/").unwrap()));
+        assert!(s.allows(&Url::parse("https://sso.example.com/auth").unwrap()));
+        assert!(!s.allows(&Url::parse("https://www.example.org/").unwrap()));
+        assert!(!s.allows(&Url::parse("https://www.example.com.evil.net/").unwrap()));
+        assert!(!s.allows(&Url::parse("https://example.com:8443/").unwrap()));
+        assert!(!s.allows(&Url::parse("http://www.example.com/").unwrap()));
         let name = s.credential_name();
         assert!(name.starts_with("site-www-example-com-"), "{name}");
         assert!(
@@ -247,5 +350,57 @@ mod tests {
         );
         assert_eq!(s.display(), "https://www.example.com");
         assert_eq!(builtin()[0].display(), "퀘이사존 (https://quasarzone.com)");
+    }
+
+    /// 로그인 영역(결정 0080): 사용자가 확인한 호스트만 더 든다. 공용 접미사를 나눠 쓰는 이웃은 영역이 아니다.
+    #[test]
+    fn realms_take_confirmed_hosts_and_stop_at_public_suffixes() {
+        let s =
+            SiteProfile::generic(&Url::parse("https://sso.school.ac.kr/login").unwrap()).unwrap();
+        assert_eq!(s.realm_domain.as_deref(), Some("school.ac.kr"));
+        assert!(s.in_realm("lms.school.ac.kr") && s.in_realm("SSO.school.ac.kr."));
+        assert!(!s.in_realm("other.ac.kr"), "같은 공용 접미사의 다른 학교");
+        assert!(!s.in_realm("lms.school-cdn.com"));
+        let s = s.with_account(&["lms.school-cdn.com".into()], Some("SESSION"));
+        assert!(s.in_realm("lms.school-cdn.com"));
+        assert!(
+            !s.in_realm("x.lms.school-cdn.com"),
+            "확인한 호스트 그대로만"
+        );
+        assert_eq!(s.hosts[0], "sso.school.ac.kr", "로그인 호스트가 맨 앞");
+        assert_eq!(s.login.marker_cookie.as_deref(), Some("SESSION"));
+
+        let pages =
+            SiteProfile::generic(&Url::parse("https://me.github.io/login").unwrap()).unwrap();
+        assert!(pages.in_realm("me.github.io"));
+        assert!(
+            !pages.in_realm("you.github.io"),
+            "남의 페이지는 영역이 아니다"
+        );
+        // 내장 사이트는 정해 둔 호스트뿐이다.
+        assert!(!builtin()[0].in_realm("quasarzone.co.kr"));
+    }
+
+    /// 로그인 경로(결정 0080): 뿌리가 로그인 주소인 사이트에서 모든 페이지가 로그인 페이지로 읽히던 결함.
+    #[test]
+    fn login_paths_match_whole_segments_on_the_login_host() {
+        let u = |s: &str| Url::parse(s).unwrap();
+        let root = SiteProfile::generic(&u("https://www.example.com/")).unwrap();
+        assert!(root.is_login_path(&u("https://www.example.com/")));
+        assert!(root.is_login_path(&u("https://www.example.com/?next=%2Fmy")));
+        assert!(!root.is_login_path(&u("https://www.example.com/my/page")));
+
+        let s = SiteProfile::generic(&u("https://sso.example.com/member/login")).unwrap();
+        assert!(s.is_login_path(&u("https://sso.example.com/member/login")));
+        assert!(s.is_login_path(&u("https://sso.example.com/member/login/")));
+        assert!(s.is_login_path(&u("https://sso.example.com/member/login/step2")));
+        assert!(!s.is_login_path(&u("https://sso.example.com/member/login-help")));
+        assert!(
+            !s.is_login_path(&u("https://www.example.com/member/login")),
+            "영역의 다른 호스트에 같은 경로가 있어도 로그인 페이지가 아니다"
+        );
+        // 내장 사이트는 호스트를 가리지 않는다(하위 도메인의 로그인 경로도 로그인 페이지다).
+        assert!(builtin()[0].is_login_path(&u("https://www.quasarzone.com/login")));
+        assert!(!builtin()[0].is_login_path(&u("https://quasarzone.com/login-check")));
     }
 }

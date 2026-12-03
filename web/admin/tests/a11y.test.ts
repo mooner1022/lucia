@@ -1032,7 +1032,7 @@ describe('이 시험이 위반을 실제로 잡는다', () => {
       ['', 'a, b'],
       ['@media (pointer: coarse)', 'a'],
     ]);
-    expect(px(rules[0].decl.get('min-height'))).toBe(40);
+    expect(px(rules[0].decl.get('min-height'))).toBe(36); // --control-h(2.25rem)
     expect(px(rules[1].decl.get('min-height'))).toBe(44);
     expect(px('3px')).toBe(3);
     expect(px('auto')).toBeNaN();

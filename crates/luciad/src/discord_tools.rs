@@ -615,14 +615,37 @@ impl DiscordAccess {
         payload: serde_json::Value,
         run: Option<&str>,
         human: bool,
+        outward: bool,
     ) -> String {
         let now = Utc::now();
         let id = Uuid::new_v4().simple().to_string();
         let auto;
+        let mut payload = payload;
         {
             let Ok(store) = self.store.lock() else {
                 return "저장소를 쓸 수 없다.".into();
             };
+            // 밖으로 나가는 카드 길로만 받은 사람 없는 실행(결정 0078 A3-나 1절, `outward`): 멈춤·문지기(열쇠: 채널)를
+            // 지나 카드로만. 갈래·등급으로 원래 가진 실행(맡긴 작업)과 대화는 예전 승인 카드 길 그대로다.
+            let mut expires_at = now + self.approval_ttl;
+            let mut kept = None;
+            if outward && !human {
+                let key = crate::outward::post_key(&payload);
+                kept = match crate::outward::admit(
+                    &store,
+                    self.tz,
+                    crate::bounds::Item::Post,
+                    &key,
+                    "discord_post",
+                    run,
+                    now,
+                ) {
+                    Ok(k) => k,
+                    Err(text) => return format!("요청하지 않았다. {text}"),
+                };
+                crate::outward::mark(&mut payload, kept.as_ref(), run);
+                expires_at = crate::outward::expires(&store, self.tz, kept.as_ref(), now);
+            }
             if let Err(e) = store.create_approval(
                 &NewApproval {
                     id: id.clone(),
@@ -630,11 +653,23 @@ impl DiscordAccess {
                     payload,
                     summary: kind_summary.clone(),
                     run_id: run.map(str::to_owned),
-                    expires_at: now + self.approval_ttl,
+                    expires_at,
                 },
                 now,
             ) {
                 return format!("요청하지 않았다(저장 실패): {e}");
+            }
+            if let Some(k) = &kept {
+                k.tag(&store, &id, now);
+                if k.deferred {
+                    let _ = store.add_activity(
+                        "approval_requested",
+                        &crate::mask::global().mask(&kind_summary),
+                        run,
+                        now,
+                    );
+                    return format!("아직 하지 않았다. {}", crate::asks::DEFERRED_TEXT);
+                }
             }
             let _ = store.add_activity(
                 "approval_requested",
@@ -659,7 +694,14 @@ impl DiscordAccess {
     }
 
     /// 글 올리기 요청: 채널과 서버 이름을 알아내 고정하고 카드를 올린다.
-    pub async fn request_post(&self, args: DiscordPost, run: Option<&str>, human: bool) -> String {
+    /// `outward`: 이 호출이 밖으로 나가는 카드 길로만 열렸다([`crate::tools::Policy::outward_only`]).
+    pub async fn request_post(
+        &self,
+        args: DiscordPost,
+        run: Option<&str>,
+        human: bool,
+        outward: bool,
+    ) -> String {
         let channel = match snowflake("채널", Some(&args.channel)) {
             Ok(c) => c,
             Err(e) => return e,
@@ -705,6 +747,7 @@ impl DiscordAccess {
             }),
             run,
             human,
+            outward,
         )
     }
 
@@ -724,6 +767,7 @@ impl DiscordAccess {
         args: DiscordManage,
         run: Option<&str>,
         human: bool,
+        outward: bool,
     ) -> String {
         let m = match args.to_manage() {
             Ok(m) => m,
@@ -843,6 +887,7 @@ impl DiscordAccess {
             }),
             run,
             human,
+            outward,
         )
     }
 }
@@ -1145,5 +1190,106 @@ mod schema_tests {
         }
         assert!(text.contains("timeout(user, minutes)"), "{text}");
         assert!(text.contains("role_add·role_remove(user, role)"), "{text}");
+    }
+}
+
+/// 결정 0078 A3-나 1절: 카드 길로만 Discord 글을 받은 사람 없는 실행(브리핑)은 문지기(열쇠: 채널)를 지나고 카드에
+/// 사람 없는 실행 표시가 실린다. 거절한 채널에는 다시 묻지 않는다. 글 올리기를 원래 가진 맡긴 작업은 예전 길 그대로다.
+#[cfg(test)]
+mod outward_tests {
+    use super::*;
+
+    #[test]
+    fn unattended_posts_go_only_through_a_card() {
+        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let dir = std::env::temp_dir().join(format!(
+            "lucia-discord-outward-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let creds = Arc::new(crate::credentials::Credentials::new(
+            dir.clone(),
+            crate::mask::global().clone(),
+        ));
+        let (inbound, _) = tokio::sync::mpsc::channel(1);
+        let (presses, _) = tokio::sync::mpsc::channel(1);
+        let (posts, mut posted) = tokio::sync::mpsc::unbounded_channel();
+        let access = DiscordAccess {
+            control: DiscordControl::new(store.clone(), creds, inbound, presses),
+            store: store.clone(),
+            posts: Some(posts),
+            approval_ttl: chrono::Duration::minutes(5),
+            tz: chrono_tz::Asia::Seoul,
+        };
+        let payload = |text: &str| {
+            serde_json::json!({
+                "op": "post",
+                "guild": "1",
+                "channel": "42",
+                "text": text,
+                "shown": {"server": "서버", "channel": "공지"},
+            })
+        };
+        use crate::agent::RunProfile;
+        let background = RunProfile::Background.grants().outward_only("discord_post");
+        let task = RunProfile::Task.grants().outward_only("discord_post");
+        assert!(background && !task);
+        let out = access.approve(
+            "글".into(),
+            payload("안녕"),
+            Some("briefing-d1"),
+            false,
+            background,
+        );
+        assert!(out.contains("승인 요청을 올렸다"), "{out}");
+        let id = posted.try_recv().unwrap();
+        let a = store.lock().unwrap().approval(&id).unwrap().unwrap();
+        assert!(a.payload["unattended"].is_object(), "{}", a.payload);
+        assert!(a.expires_at > Utc::now() + chrono::Duration::hours(11));
+        let card = crate::outward::finish_card(
+            &a,
+            crate::approvals::discord_card(
+                &a,
+                lucia_core::ConversationId("dm".into()),
+                chrono_tz::Asia::Seoul,
+                crate::approvals::CardState::Open,
+            ),
+        );
+        assert!(
+            card.body.contains("사람 없는 실행이 청했습니다"),
+            "{}",
+            card.body
+        );
+        assert!(card.buttons.iter().all(|b| !b.action.ends_with(":always")));
+        crate::asks::note_refusal(&store.lock().unwrap(), &a, Utc::now());
+        let out = access.approve(
+            "글".into(),
+            payload("다른 글"),
+            Some("briefing-d2"),
+            false,
+            background,
+        );
+        assert!(out.contains("거절"), "{out}");
+        assert!(posted.try_recv().is_err());
+        // 맡긴 작업(DiscordWrite를 가진 실행)은 거절 기억이 있어도 예전처럼 카드를 올린다(문지기·꼬리표·표시 없음).
+        let out = access.approve(
+            "글".into(),
+            payload("작업 글"),
+            Some("task-d3"),
+            false,
+            task,
+        );
+        assert!(out.contains("승인 요청을 올렸다"), "{out}");
+        let id = posted.try_recv().unwrap();
+        let a = store.lock().unwrap().approval(&id).unwrap().unwrap();
+        assert!(a.payload.get("unattended").is_none(), "{}", a.payload);
+        assert!(store.lock().unwrap().ask_card(&id).unwrap().is_none());
+        assert!(a.expires_at < Utc::now() + chrono::Duration::minutes(6));
+        // 사람이 대화 중이면 지금 길 그대로(표시 없음).
+        let out = access.approve("글".into(), payload("사람"), Some("chat-1"), true, false);
+        assert!(out.contains("승인 요청을 올렸다"), "{out}");
+        let id = posted.try_recv().unwrap();
+        let a = store.lock().unwrap().approval(&id).unwrap().unwrap();
+        assert!(a.payload.get("unattended").is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

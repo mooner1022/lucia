@@ -51,6 +51,8 @@ pub struct Proposal {
     pub title: String,
     pub lines: Vec<String>,
     pub payload: Value,
+    /// 애드온이 이 동작은 카드를 거쳐야 한다고 청한다(자율로 둔 도구여도, 한도 밖의 동작, 결정 0075). 올리기만 한다.
+    pub confirm: bool,
 }
 
 /// 애드온의 답.
@@ -89,6 +91,7 @@ impl Reply {
                     })
                     .unwrap_or_default(),
                 payload: p.get("payload").cloned().unwrap_or(Value::Null),
+                confirm: p["confirm"].as_bool().unwrap_or(false),
             });
         Self {
             ok,

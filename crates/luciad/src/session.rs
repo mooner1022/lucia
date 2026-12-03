@@ -280,29 +280,32 @@ impl WatchReader {
             .logins
             .as_ref()
             .ok_or_else(|| FetchError::Login("로그인을 다룰 수 없다".into()))?;
-        let site = url::Url::parse(url)
-            .ok()
-            .and_then(|u| logins.profile_for(&u).ok())
-            .ok_or_else(|| FetchError::Login("로그인 사이트를 알 수 없다".into()))?;
-        if !delegated || !logins.has_saved(&site.id) {
+        // 이 호스트의 세션을 주는 계정(결정 0080): 로그인을 다른 호스트에서 하는 사이트(통합 로그인)도
+        // 내용 호스트로 찾는다. 전에는 내용 호스트의 이름으로 저장된 로그인을 찾아 빈손으로 돌아왔다.
+        let account = logins.account_for_host(&host);
+        if let Some(account) = &account {
+            logins.session_lost(account);
+        }
+        let Some(account) = account.filter(|a| delegated && logins.has_saved(a)) else {
             return Err(FetchError::Login(
                 "로그인을 위임하지 않았거나 저장된 로그인이 없다".into(),
             ));
-        }
+        };
         {
+            // 다시 로그인해 보는 간격은 계정마다 센다(같은 계정의 여러 호스트가 저마다 로그인하지 않게).
             let mut tried = self.relogins.lock().expect("relogins lock");
             if tried
-                .get(&host)
+                .get(&account)
                 .is_some_and(|t| now - *t < Duration::hours(RELOGIN_GAP_HOURS))
             {
                 return Err(FetchError::Login(format!(
                     "{RELOGIN_GAP_HOURS}시간 안에 이미 다시 로그인해 봤다"
                 )));
             }
-            tried.insert(host.clone(), now);
+            tried.insert(account.clone(), now);
         }
         match logins
-            .login_delegated(&site.id, "로그인 위임(페이지 감시)")
+            .login_delegated(&account, "로그인 위임(페이지 감시)")
             .await
         {
             Ok(SavedLogin::LoggedIn(_)) => {
@@ -312,6 +315,9 @@ impl WatchReader {
             }
             Ok(SavedLogin::NeedsCode(_)) => Err(FetchError::Login(
                 "다시 로그인하려면 인증 코드가 필요하다".into(),
+            )),
+            Ok(SavedLogin::Waiting(_)) => Err(FetchError::Login(
+                "다시 로그인하려면 다른 기기의 승인이 필요하다".into(),
             )),
             Err(e) => Err(FetchError::Login(format!("다시 로그인하지 못했다: {e}"))),
         }
@@ -492,9 +498,7 @@ mod tests {
         );
         {
             let store = s.store.lock().unwrap();
-            store
-                .set_setting("browser.site.quasarzone.username", "me", chrono::Utc::now())
-                .unwrap();
+            crate::browser::logins::seed_saved(&store, "quasarzone", "site-quasarzone", "me");
             store
                 .grant_site(
                     &lucia_store::NewSiteGrant {
@@ -524,6 +528,59 @@ mod tests {
             matches!(&r, Err(FetchError::Login(w)) if w.contains("6시간")),
             "{r:?}"
         );
+    }
+
+    /// 결정 0080: 내용 호스트의 세션이 풀리면 그 호스트를 로그인 영역에 둔 계정으로 다시 로그인한다. 전에는
+    /// 내용 호스트의 이름으로 저장된 로그인을 찾아, 로그인을 다른 호스트에서 하는 사이트는 빈손이었다.
+    #[tokio::test]
+    async fn refresh_relogs_through_the_account_that_logs_in_on_another_host() {
+        let cred = crate::browser::SiteProfile::generic(
+            &url::Url::parse("https://sso.school.ac.kr/login").unwrap(),
+        )
+        .unwrap()
+        .credential_name();
+        let secrets = FakeSecrets::default();
+        secrets
+            .0
+            .lock()
+            .unwrap()
+            .insert(cred.clone(), r#"{"password":"pw"}"#.into());
+        let s = setup(secrets);
+        let content = "https://lms.school.ac.kr/course/1";
+        s.browser.sessions.lock().unwrap().push_back(session("a"));
+        assert!(s.reader.refresh(content).await.is_ok(), "처음 받은 세션");
+        {
+            let store = s.store.lock().unwrap();
+            crate::browser::logins::seed_saved(&store, "sso.school.ac.kr", &cred, "stu");
+            store
+                .grant_site(
+                    &lucia_store::NewSiteGrant {
+                        id: "g1",
+                        host: "lms.school.ac.kr",
+                        login: true,
+                        actions: false,
+                        purpose: "과제 확인",
+                        origin: "admin",
+                        expires_at: None,
+                    },
+                    chrono::Utc::now(),
+                )
+                .unwrap();
+        }
+        assert!(s.reader.refresh(content).await.is_ok(), "위임된 로그인");
+        assert!(
+            s.browser
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(k, a)| k == "login" && a == "sso.school.ac.kr:stu"),
+            "내용 호스트의 위임으로, 로그인 호스트의 계정으로"
+        );
+        // 같은 계정은 6시간에 한 번만 다시 로그인해 본다(영역의 다른 호스트로 물어도).
+        s.browser.sessions.lock().unwrap().push_back(session("a"));
+        let r = s.reader.refresh("https://sso.school.ac.kr/my").await;
+        assert!(r.is_ok(), "처음 보는 호스트의 세션은 받는다: {r:?}");
     }
 
     fn exports(s: &Setup) -> usize {

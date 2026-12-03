@@ -152,10 +152,21 @@ class ReadToolsTest(unittest.TestCase):
         self.assertIn(oid, text)  # 정정·취소에 쓸 수 있게 전체 주문 번호
         self.assertIn("005930 매수 지정가 10주 @70,000원", text)
         self.assertIn("체결 대기", text)
+        # 실제 토스는 국내 지정가에도 orderAmount(원화)를 채운다: 달러로 찍지 않는다(2026-11-27 운영 보고 "$153,010.00")
+        self.assertIsNotNone(self.fake.orders[oid]["orderAmount"])
+        self.assertNotIn("$", text)
         self.assertEqual(self.fake.calls_to("GET", "/api/v1/orders")[0]["query"], {"status": "OPEN"})
         d = self.svc.orders({"order_id": oid})
         self.assertIn(oid, d.text)
         self.assertEqual(d.data["symbol"], "005930")
+
+    def test_amount_order_shows_its_amount_in_dollars(self):
+        self.fake.hours_closed = False
+        body = {"symbol": "AAPL", "side": "BUY", "orderType": "MARKET", "orderAmount": "300"}
+        with self.fake.lock:
+            self.fake._new_order(body, None)
+        text = self.check(self.svc.orders({}))
+        self.assertIn("$300.00어치", text)
 
     def test_orders_closed_paging_params(self):
         self.svc.orders({"status": "closed", "limit": 50, "cursor": "abc", "from": "2026-11-01"})

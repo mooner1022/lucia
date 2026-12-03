@@ -146,6 +146,20 @@ impl Store {
         Ok(self.query_signals("id = ?1", [id])?.into_iter().next())
     }
 
+    /// `source`의 신호 가운데 `since` 뒤(포함하지 않음)에 받은 것(최근 것부터, `limit`개까지). 의제의 메일
+    /// 깨울 조건(결정 0078 A2-라)이 본다: 신호가 많이 쌓여도 새로 온 메일을 놓치지 않게 최근 것부터 본다.
+    pub fn signals_since(
+        &self,
+        source: &str,
+        since: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<Signal>> {
+        self.query_signals(
+            "source = ?1 AND received_at > ?2 ORDER BY received_at DESC, id DESC LIMIT ?3",
+            params![source, ts(since), i64::try_from(limit).unwrap_or(i64::MAX)],
+        )
+    }
+
     /// 최근 신호(관리 페이지).
     pub fn recent_signals(&self, limit: usize) -> Result<Vec<Signal>> {
         self.query_signals(

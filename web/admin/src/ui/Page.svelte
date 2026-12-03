@@ -52,12 +52,12 @@
   .page {
     display: flex;
     flex-direction: column;
-    gap: var(--s5);
+    gap: var(--s4);
   }
   .head {
     display: flex;
     flex-direction: column;
-    gap: var(--s3);
+    gap: var(--s2);
   }
   /* 화면의 동작 단추는 제목 옆 오른쪽에 놓인다(뒤로 가기 줄이 아니라 제목 덩어리의 가운데에 맞춘다). */
   header {
@@ -67,11 +67,19 @@
     justify-content: space-between;
     gap: var(--s3) var(--s5);
   }
+  /* 제목과 한 줄 설명은 같은 줄에 놓인다(자리가 모자라면 설명이 아래로 내려간다). 뒤로 가기는 그 위의 한 줄이다. */
   .text {
     display: flex;
     flex: 1 1 18rem;
-    flex-direction: column;
-    gap: var(--s1);
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--s3);
+  }
+  .text > .back {
+    flex: 0 0 100%;
+  }
+  .text > p {
+    flex: 1 1 16rem;
   }
   .back {
     display: inline-flex;
@@ -141,6 +149,12 @@
     .text {
       flex: none;
       order: 1;
+      flex-direction: column;
+      gap: var(--s1);
+    }
+    .text > .back,
+    .text > p {
+      flex: none;
     }
     .rule {
       order: 2;

@@ -46,10 +46,16 @@ pub enum Page {
     Expressions,
     /// 생각 틱과 상황판(결정 0071).
     Thinking,
+    /// 자율(결정 0078): 틀과 자율 장부.
+    Autonomy,
+    /// 꿈(결정 0079): 밤의 정리와 꿈 일기.
+    Dreams,
     Connections,
     /// 애드온(제안 addons.md): 설치본 검토, 켜기·끄기, 도구 등급, 설정·비밀.
     Addons,
     Browser,
+    /// 로그인(결정 0080): 로그인 계정, 로그인 영역, 세션 상태.
+    Logins,
     /// 설정: 안전과 한도.
     Safety,
     /// 설정: 알림.
@@ -62,7 +68,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 17] = [
+    pub const ALL: [Page; 20] = [
         Page::Overview,
         Page::Work,
         Page::Automation,
@@ -72,9 +78,12 @@ impl Page {
         Page::Character,
         Page::Expressions,
         Page::Thinking,
+        Page::Autonomy,
+        Page::Dreams,
         Page::Connections,
         Page::Addons,
         Page::Browser,
+        Page::Logins,
         Page::Safety,
         Page::Notify,
         Page::Tasks,
@@ -96,9 +105,12 @@ impl Page {
             Self::Character => "/character",
             Self::Expressions => "/expressions",
             Self::Thinking => "/thinking",
+            Self::Autonomy => "/autonomy",
+            Self::Dreams => "/dreams",
             Self::Connections => "/connections",
             Self::Addons => "/addons",
             Self::Browser => "/browser",
+            Self::Logins => "/logins",
             Self::Safety => "/settings",
             Self::Notify => "/settings/notify",
             Self::Tasks => "/settings/work",
@@ -119,9 +131,12 @@ impl Page {
             Self::Character => "캐릭터",
             Self::Expressions => "이모지·스티커",
             Self::Thinking => "생각",
+            Self::Autonomy => "자율",
+            Self::Dreams => "꿈",
             Self::Connections => "연결",
             Self::Addons => "애드온",
             Self::Browser => "브라우저",
+            Self::Logins => "로그인",
             Self::Safety => "설정 · 안전",
             Self::Notify => "설정 · 알림",
             Self::Tasks => "설정 · 작업",
@@ -310,6 +325,8 @@ pub struct Snapshot {
     pub session: Option<SessionRow>,
     /// 기억 항목(결정 0007): 나 → 주제 → 영역 순.
     pub memories: Vec<MemoryEntry>,
+    /// 보관함의 기억 항목(결정 0079). 색인에 싣지 않는다.
+    pub archived_memories: Vec<MemoryEntry>,
     /// 관리 페이지 "기억해 줘"의 마지막 결과.
     pub last_remember: Option<LastRun>,
     /// compact 기준(꺼져 있으면 `None`)과 안전 상한.
@@ -576,6 +593,7 @@ pub fn routine_label(id: &str) -> String {
         crate::config::BACKUP_ROUTINE_ID => "세션 기록 백업".into(),
         crate::config::PERIODIC_CHECK_ROUTINE_ID => "주기 점검".into(),
         crate::config::WRAPUP_ROUTINE_ID => "하루 정리".into(),
+        crate::dream::ROUTINE_ID => "꿈(밤의 정리)".into(),
         crate::consistency::ROUTINE_ID => "메일·일정 맞춰 보기".into(),
         crate::reports::WEEKLY_ID => "주간 자기 보고".into(),
         crate::reports::EVENING_ID => "저녁 미리보기".into(),
@@ -677,6 +695,18 @@ pub fn activity_label(kind: &str) -> &'static str {
         "login_ok" => "로그인",
         "login_failed" => "로그인 실패",
         "login_input" => "로그인 입력",
+        "login_realm" => "로그인 영역",
+        "login_challenge" => "로그인: 사람 확인",
+        "login_code" => "로그인: 인증 코드",
+        "login_recipe" => "로그인 레시피",
+        "login_approval" => "로그인: 다른 기기 승인",
+        "login_via" => "로그인 수단",
+        // 화면 넘겨받기(결정 0017, 0080 C4).
+        "handover_start" => "넘겨받기 시작",
+        "handover_end" => "넘겨받기 끝",
+        "handover_extend" => "넘겨받기 연장",
+        "handover_fill" => "넘겨받기: 저장된 값 넣기",
+        "handover_record" => "넘겨받기: 순서 남기기",
         "followup_browser" => "후속 조치 브라우저 허용",
         "task_start" => "작업 맡김",
         "task_report" => "작업 보고",
@@ -684,6 +714,20 @@ pub fn activity_label(kind: &str) -> &'static str {
         "task_cancel" => "작업 취소",
         "task_failed" => "작업 처리 실패",
         "episodes_pruned" => "대화 원본 정리",
+        // 자율(결정 0078 A2).
+        "bounds" => "자율의 틀",
+        "autonomy_done" => "묻지 않고 한 일",
+        "autonomy_undo" => "자율 장부 되돌림",
+        // 묻기(결정 0078 A3).
+        "ask_card" => "묻기 카드",
+        "ask_approved" => "묻기 승인",
+        "ask_failed" => "묻기 승인 실패",
+        "ask_stale" => "묻기: 그 사이 바뀜",
+        "ask_refusal_cleared" => "거절 기억 지움",
+        // 의제(결정 0078 A2-나).
+        "agenda" => "의제",
+        // 꿈의 기억 통합(결정 0079 B2-나): 적용·보류·되돌림.
+        "dream_op" => "꿈의 기억 통합",
         _ => "기타",
     }
 }
@@ -763,6 +807,7 @@ impl ActivityFilter {
                     || kind == "shell_net"
                     || kind.starts_with("browser_")
                     || kind.starts_with("login_")
+                    || kind.starts_with("handover_")
             }
             Self::Files => kind.starts_with("file_"),
             Self::Approval => {

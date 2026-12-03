@@ -315,10 +315,11 @@ describe('애드온 화면: 검토', () => {
     expect(r.tools.some((d) => d.private)).toBe(true);
   });
 
-  it('쓰기·돈 도구는 늘 승인 카드를 거친다고 알린다', () => {
+  it('쓰기·돈 도구는 기본적으로 승인 카드를 거치고, 한도를 선언한 도구만 자율로 둘 수 있다고 알린다', () => {
     const p = page('full', '/addons');
     const text = squash(section(render(p.data, p.url), 'papers').textContent);
-    expect(text).toContain('쓰기·돈 도구는 등급을 어떻게 확정해도 쓸 때마다 승인 카드를 거칩니다.');
+    expect(text).toContain('쓰기·돈 도구는 기본적으로 쓸 때마다 승인 카드를 거칩니다.');
+    expect(text).toContain('자율(카드 없이 한도 안에서 실행)로 둘 수 있습니다');
   });
 
   it('설치 확인 둘(accept 1, 0)과 받지 않기가 판을 숨은 값으로 보낸다', () => {
@@ -402,14 +403,125 @@ describe('애드온 화면: 도구와 등급', () => {
         expect(select.value, `${t.name} 지금 등급`).toBe(t.grade);
         expect(select.required).toBe(false);
       }
-      const box = form.querySelector<HTMLInputElement>('input[type="checkbox"][name="unattended"]')!;
-      expect(box.value).toBe('on');
-      expect(box.checked, `${t.name} 사람 없이도`).toBe(t.unattended);
-      expect(squash(form.textContent)).toContain('사람 없이도(브리핑·루틴에서 부르기, 읽기만)');
+      // "사람 없이도"는 읽기 도구(선언이나 지금 등급이 읽기)와 자율로 둘 수 있는 도구에만 있다.
+      const box = form.querySelector<HTMLInputElement>('input[type="checkbox"][name="unattended"]');
+      const shown = t.effect === 'read' || t.grade === 'read' || t.can_autonomous;
+      expect(box !== null, `${t.name} 사람 없이도 상자`).toBe(shown);
+      if (box) {
+        expect(box.value).toBe('on');
+        expect(box.checked, `${t.name} 사람 없이도`).toBe(t.unattended);
+        expect(squash(form.textContent)).toContain('사람 없이도(브리핑·루틴에서도 부르기)');
+      }
       expect(squash(form.textContent)).toContain('등급 저장');
     }
     expect(a.tools.some((t) => t.unattended)).toBe(true);
     expect(a.tools.some((t) => !t.unattended)).toBe(true);
+  });
+
+  it('자율: 한도를 선언한 도구에만 상자(autonomous, value on)와 안내가 있고, 켠 도구는 "자율" 배지를 단다', () => {
+    const p = page('full', '/addons');
+    const body = render(p.data, p.url);
+    const a = find(p.data, 'toss');
+    const el = section(body, 'toss');
+    const forms = formsTo(el, '/addons/toss/tool');
+    for (const t of a.tools) {
+      const form = forms.find((f) => f.querySelector<HTMLInputElement>('input[name="tool"]')?.value === t.name)!;
+      const box = form.querySelector<HTMLInputElement>('input[type="checkbox"][name="autonomous"]');
+      expect(box !== null, `${t.name} 자율 상자`).toBe(t.can_autonomous);
+      if (box) {
+        expect(box.value).toBe('on');
+        expect(box.checked, `${t.name} 자율`).toBe(t.autonomous);
+        const text = squash(form.textContent);
+        expect(text).toContain('자율: 카드 없이 실행(애드온이 지키는 한도 안에서)');
+        expect(text).toContain('한도를 벗어나는 동작은 그대로 카드로 오고, 자율로 실행한 결과는 기록 카드로 알립니다.');
+      }
+      const row = form.closest('li')!;
+      const badges = [...row.querySelectorAll('span')].filter((s) => squash(s.textContent) === '자율');
+      expect(badges.length > 0, `${t.name} 자율 배지`).toBe(t.autonomous);
+    }
+    // 표본: 자율 돈 도구, 자율 쓰기 도구(사람 없이도 켬), 자율로 둘 수 있지만 끈 도구, 둘 수 없는 쓰기 도구가 모두 있다.
+    expect(a.tools.some((t) => t.autonomous && t.effect === 'money')).toBe(true);
+    expect(a.tools.some((t) => t.autonomous && t.effect === 'write' && t.unattended)).toBe(true);
+    expect(a.tools.some((t) => t.can_autonomous && !t.autonomous)).toBe(true);
+    expect(a.tools.some((t) => !t.can_autonomous && t.effect === 'write')).toBe(true);
+    // 읽기 도구는 자율 상자가 없다.
+    for (const t of a.tools.filter((t) => t.effect === 'read')) expect(t.can_autonomous).toBe(false);
+  });
+
+  it('엄격 모드라 카드로 도는 자율 도구에는 경고 한 줄이 있고, 그렇지 않은 도구에는 없다', () => {
+    const p = page('full', '/addons');
+    const a = find(p.data, 'toss');
+    const el = section(render(p.data, p.url), 'toss');
+    const paused = a.tools.filter((t) => t.autonomous && t.autonomy_paused);
+    expect(paused.length).toBeGreaterThan(0);
+    expect(a.tools.some((t) => t.autonomous && !t.autonomy_paused)).toBe(true);
+    for (const t of a.tools) {
+      const form = formsTo(el, '/addons/toss/tool').find((f) => f.querySelector<HTMLInputElement>('input[name="tool"]')?.value === t.name)!;
+      const text = squash(form.closest('li')!.textContent);
+      expect(text.includes('엄격 모드라 지금은 카드로 돕니다.'), `${t.name} 경고`).toBe(t.autonomous && t.autonomy_paused);
+    }
+    // 엄격 모드(alt)에서는 자율인 도구가 모두 카드로 돈다.
+    const alt = page('alt', '/addons');
+    const strict = find(alt.data, 'toss').tools.filter((t) => t.autonomous);
+    expect(strict.length).toBeGreaterThan(1);
+    expect(strict.every((t) => t.autonomy_paused)).toBe(true);
+    const text = squash(section(render(alt.data, alt.url), 'toss').textContent);
+    expect(text.split('엄격 모드라 지금은 카드로 돕니다.').length - 1).toBe(strict.length);
+  });
+
+  it('자율 멈춤이라 카드로 도는 자율 도구에는 경고 한 줄이 따로 있고, 자율 배지는 경고색이 된다', () => {
+    const HELD = '자율 멈춤이라 지금은 카드로 돕니다.';
+    const STRICT = '엄격 모드라 지금은 카드로 돕니다.';
+    // 멈추지 않은 묶음(healthy)에서는 어느 도구에도 없다.
+    const calm = page('healthy', '/addons');
+    expect(find(calm.data, 'toss').tools.some((t) => t.autonomy_held)).toBe(false);
+    expect(squash(section(render(calm.data, calm.url), 'toss').textContent)).not.toContain(HELD);
+    clear();
+
+    // 멈춘 묶음(full): 자율이면서 멈춤에 걸린 도구에만. 엄격 모드 경고와는 따로 센다.
+    const p = page('full', '/addons');
+    const a = find(p.data, 'toss');
+    const el = section(render(p.data, p.url), 'toss');
+    expect(a.tools.some((t) => t.autonomous && t.autonomy_held)).toBe(true);
+    expect(a.tools.some((t) => t.autonomous && !t.autonomy_held)).toBe(true);
+    expect(a.tools.some((t) => t.autonomous && t.autonomy_held && !t.autonomy_paused)).toBe(true);
+    for (const t of a.tools) {
+      const form = formsTo(el, '/addons/toss/tool').find((f) => f.querySelector<HTMLInputElement>('input[name="tool"]')?.value === t.name)!;
+      const row = form.closest('li')!;
+      const text = squash(row.textContent);
+      expect(text.includes(HELD), `${t.name} 경고`).toBe(t.autonomous && t.autonomy_held);
+      expect(text.includes(STRICT), `${t.name} 엄격 경고`).toBe(t.autonomous && t.autonomy_paused);
+      const badge = [...row.querySelectorAll('.badge')].find((b) => squash(b.textContent) === '자율');
+      expect(badge !== undefined, `${t.name} 자율 배지`).toBe(t.autonomous);
+      if (badge) expect(badge.classList.contains('warn'), `${t.name} 배지 색`).toBe(t.autonomy_paused || t.autonomy_held);
+    }
+    clear();
+
+    // 엄격 모드이면서 멈춘 묶음(alt): 자율인 도구마다 두 까닭이 겹친다.
+    const alt = page('alt', '/addons');
+    const autonomous = find(alt.data, 'toss').tools.filter((t) => t.autonomous);
+    expect(autonomous.length).toBeGreaterThan(1);
+    expect(autonomous.every((t) => t.autonomy_held && t.autonomy_paused)).toBe(true);
+    const text = squash(section(render(alt.data, alt.url), 'toss').textContent);
+    expect(text.split(HELD).length - 1).toBe(autonomous.length);
+    expect(text.split(STRICT).length - 1).toBe(autonomous.length);
+  });
+
+  it('도구 등급 도움말은 자율 멈춤을 걸어도 카드로 돈다고 알린다', () => {
+    const p = page('full', '/addons');
+    const text = squash(render(p.data, p.url).textContent);
+    expect(text).toContain('엄격 모드에서는 자율을 켜 두어도 카드로 돕니다.');
+    expect(text).toContain('자율 멈춤(관리 페이지 "자율")을 걸어도 카드로 돕니다.');
+  });
+
+  it('자율을 켠 채 보내면 tool·grade·autonomous·unattended가 간다', () => {
+    const p = page('full', '/addons');
+    const el = section(render(p.data, p.url), 'toss');
+    const form = formsTo(el, '/addons/toss/tool').find((f) => f.querySelector<HTMLInputElement>('input[name="tool"]')?.value === 'toss.watchlist')!;
+    expect(sent(form)).toEqual({ tool: 'toss.watchlist', grade: 'write', autonomous: 'on', unattended: 'on' });
+    const off = formsTo(el, '/addons/toss/tool').find((f) => f.querySelector<HTMLInputElement>('input[name="tool"]')?.value === 'toss.order_cancel')!;
+    // 확인 전인 도구는 등급이 빈 채고, 끈 상자(autonomous·unattended)는 본문에 들어가지 않는다.
+    expect(sent(off)).toEqual({ tool: 'toss.order_cancel', grade: '' });
   });
 
   it('돈으로 선언한 도구는 돈과 끔만 고를 수 있다(데몬이 준 등급 목록 그대로)', () => {
@@ -429,6 +541,34 @@ describe('애드온 화면: 도구와 등급', () => {
     expect(el.querySelector('form[action$="/tool"]')).toBeNull();
     expect(el.querySelector('form[action$="/settings"]')).toBeNull();
     expect(el.querySelector('form[action$="/secret"]')).toBeNull();
+  });
+});
+
+describe('애드온 화면: 돈 동작 하루 상한', () => {
+  it('쓰는 판이 있는 애드온마다 /addons/{id}/limit 폼이 있고, 지금 값을 채우고 1~500으로 제한한다', () => {
+    const p = page('full', '/addons');
+    const body = render(p.data, p.url);
+    for (const a of addonsOf(p.data).filter((a) => a.active !== null)) {
+      const forms = formsTo(section(body, a.id), `/addons/${a.id}/limit`);
+      expect(forms, a.id).toHaveLength(1);
+      expect(forms[0].getAttribute('method')).toBe('post');
+      const input = forms[0].querySelector<HTMLInputElement>('input[name="money_daily_max"]')!;
+      expect(input.getAttribute('type')).toBe('number');
+      expect(input.getAttribute('min')).toBe('1');
+      expect(input.getAttribute('max')).toBe('500');
+      expect(input.required).toBe(true);
+      expect(input.value).toBe(String(a.money_daily_max));
+      expect(sent(forms[0])).toEqual({ money_daily_max: String(a.money_daily_max) });
+      expect(squash(forms[0].textContent)).toContain('돈 동작 하루 상한(카드·자율 합)');
+    }
+    // 기본값이 아닌 값이 있는 애드온이 표본에 있다.
+    expect(new Set(addonsOf(p.data).map((a) => a.money_daily_max)).size).toBeGreaterThan(1);
+  });
+
+  it('쓰는 판이 없으면(첫 설치) 상한 폼이 없다', () => {
+    const p = page('alt', '/addons');
+    expect(find(p.data, 'papers').active).toBeNull();
+    expect(formsTo(section(render(p.data, p.url), 'papers'), '/addons/papers/limit')).toHaveLength(0);
   });
 });
 

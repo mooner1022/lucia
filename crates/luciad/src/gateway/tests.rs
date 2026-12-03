@@ -871,7 +871,7 @@ async fn calls_history_commands_and_scopes() {
             .iter()
             .map(|c| c["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["권한", "모델"]
+        ["권한", "모델", "자율"]
     );
     assert_eq!(
         (
@@ -889,6 +889,30 @@ async fn calls_history_commands_and_scopes() {
         (Some("기본"), Some("default")),
         "지금 값은 options 가운데 하나"
     );
+    // 자율(결정 0078 A2): 멈춤은 범위 없이 처리기로 가고, 다시 켜기(재개)는 범위가 있어야 한다.
+    assert_eq!(
+        (
+            listed[2]["current"].as_str(),
+            listed[2]["can_change"].as_bool()
+        ),
+        (Some("재개"), Some(false))
+    );
+    say(&mut ws, json!({"type": "call", "id": "a1", "method": "command", "params": {"name": "자율", "option": "재개"}})).await;
+    assert_eq!(hear(&mut ws).await["error"]["code"], "forbidden");
+    assert!(
+        crx.try_recv().is_err(),
+        "범위 없는 재개는 처리기로 보내지 않는다"
+    );
+    say(&mut ws, json!({"type": "call", "id": "a2", "method": "command", "params": {"name": "자율", "option": "멈춤"}})).await;
+    let cmd = crx.recv().await.unwrap();
+    assert_eq!(
+        (cmd.name.as_str(), cmd.option.as_deref()),
+        ("자율", Some("멈춤"))
+    );
+    cmd.reply
+        .send(lucia_channel::CommandReply::private("자율을 멈췄습니다."))
+        .unwrap();
+    assert_eq!(hear(&mut ws).await["data"]["text"], "자율을 멈췄습니다.");
     st.lock()
         .unwrap()
         .set_setting(crate::models::KEY, "opus", Utc::now())
@@ -2326,6 +2350,8 @@ struct FakeHandover {
     inputs: Mutex<Vec<String>>,
     fail_begin: AtomicBool,
     end_warning: Mutex<Option<String>>,
+    /// [연장]을 누른 횟수(결정 0080 C4).
+    extends: std::sync::atomic::AtomicU32,
 }
 
 impl FakeHandover {
@@ -2342,6 +2368,7 @@ impl FakeHandover {
             inputs: Mutex::default(),
             fail_begin: AtomicBool::new(false),
             end_warning: Mutex::default(),
+            extends: std::sync::atomic::AtomicU32::new(0),
         })
     }
 }
@@ -2398,9 +2425,37 @@ impl Handover for FakeHandover {
             HandInput::Text(t) => format!("text:{}", t.chars().count()),
             HandInput::Key(k) => format!("key:{k}"),
             HandInput::Scroll(d) => format!("scroll:{d}"),
+            other => format!("{other:?}"),
         };
         self.inputs.lock().unwrap().push(summary);
         Box::pin(async { Ok(()) })
+    }
+    fn extend(&self) -> crate::browser::BoxFut<'_, Result<u32, String>> {
+        let n = self.extends.load(Ordering::SeqCst);
+        let r = if n >= 3 {
+            Err("이미 3번 늘렸다".to_owned())
+        } else {
+            self.extends.store(n + 1, Ordering::SeqCst);
+            Ok(2 - n)
+        };
+        Box::pin(async move { r })
+    }
+    fn extends_left(&self) -> u32 {
+        3 - self.extends.load(Ordering::SeqCst)
+    }
+    fn fill_options<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> crate::browser::BoxFut<'a, Option<crate::browser::logins::handover::FillOptions>> {
+        let r = (tab == "t1").then(|| crate::browser::logins::handover::FillOptions {
+            account: "example.com".into(),
+            account_name: "예시".into(),
+            kinds: vec![
+                crate::browser::FillKind::Username,
+                crate::browser::FillKind::Password,
+            ],
+        });
+        Box::pin(async move { r })
     }
 }
 
@@ -2441,6 +2496,7 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
         "browser.handover.start",
         "browser.handover.input",
         "browser.handover.end",
+        "browser.handover.extend",
     ];
     let (gw, _irx, _prx) = gateway(st.clone());
     let addr = serve(&gw).await;
@@ -2521,6 +2577,15 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
         json!({"tab": "t1", "kind": "key", "key": ""}),
         json!({"tab": "t1", "kind": "key", "key": "k".repeat(21)}),
         json!({"tab": "t1", "kind": "scroll"}),
+        // 결정 0080 C4: 새 종류의 한도(관리 화면과 같은 함수).
+        json!({"tab": "t1", "kind": "key", "key": "f5"}),
+        json!({"tab": "t1", "kind": "right_click", "x": 1}),
+        json!({"tab": "t1", "kind": "hold", "x": 1, "y": 2, "ms": 100}),
+        json!({"tab": "t1", "kind": "hold", "x": 1, "y": 2, "ms": 3001}),
+        json!({"tab": "t1", "kind": "drag", "from": {"x": 1, "y": 2}}),
+        json!({"tab": "t1", "kind": "drag", "from": {"x": 1, "y": 2}, "to": {"x": -3, "y": 4}}),
+        json!({"tab": "t1", "kind": "fill"}),
+        json!({"tab": "t1", "kind": "fill", "fill": "pin"}),
     ]
     .into_iter()
     .enumerate()
@@ -2535,6 +2600,9 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
         assert_eq!(error_code(&r), "bad_params", "{bad}");
     }
     assert!(browser.inputs.lock().unwrap().is_empty());
+    // 넘겨받기 전의 연장은 `not_active`.
+    let r = call_result(&mut ws, "x0", "browser.handover.extend", json!({})).await;
+    assert_eq!(error_code(&r), "not_active");
 
     // HTTP: 화면 그림(범위 확인 → 브라우저 확인 → 넘겨받는 중인지 → 탭).
     use axum::body::Body;
@@ -2594,6 +2662,21 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
     assert_eq!(browser.begins.load(std::sync::atomic::Ordering::SeqCst), 1);
     let state = call_result(&mut ws, "s1", "browser.handover.state", json!({})).await;
     assert_eq!(state["data"]["active"], true);
+    // 결정 0080 C4: 연장 횟수, 키 목록, 그 탭의 넣기 단추(값은 싣지 않는다).
+    assert_eq!(state["data"]["extends_left"], 3);
+    assert_eq!(state["data"]["extend_max"], 3);
+    assert!(
+        state["data"]["keys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k == "home")
+    );
+    assert_eq!(
+        state["data"]["fill"],
+        json!({"tab": "t1", "account": "example.com", "account_name": "예시",
+               "kinds": ["username", "password"]})
+    );
 
     // 입력: 네 가지. 굴리는 양은 한도로 줄인다. 글은 기록하지 않고 크기만 센다.
     for (i, params) in [
@@ -2603,6 +2686,12 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
         json!({"tab": "t1", "kind": "scroll", "dy": 99999}),
         json!({"tab": "t1", "kind": "scroll", "dy": -99999}),
         json!({"tab": "t1", "kind": "text", "text": "가".repeat(2000)}),
+        json!({"tab": "t1", "kind": "right_click", "x": 5, "y": 6}),
+        json!({"tab": "t1", "kind": "hold", "x": 5, "y": 6}),
+        json!({"tab": "t1", "kind": "hold", "x": 5, "y": 6, "ms": 3000}),
+        json!({"tab": "t1", "kind": "drag", "from": {"x": 1, "y": 2}, "to": {"x": 300, "y": 2}}),
+        json!({"tab": "t1", "kind": "key", "key": "left"}),
+        json!({"tab": "t1", "kind": "fill", "fill": "password"}),
     ]
     .into_iter()
     .enumerate()
@@ -2619,9 +2708,29 @@ async fn handover_methods_need_the_scope_and_a_browser_and_run_the_whole_flow() 
             "key:enter",
             "scroll:3000",
             "scroll:-3000",
-            "text:2000"
+            "text:2000",
+            "RightClick(5,6)",
+            "Hold(5,6,1000ms)",
+            "Hold(5,6,3000ms)",
+            "Drag(1,2→300,2)",
+            "key:left",
+            "Fill(password)",
         ]
     );
+    // 연장: 세 번까지, 답은 상태다.
+    for (i, left) in [2, 1, 0].into_iter().enumerate() {
+        let r = call_result(
+            &mut ws,
+            &format!("x{}", i + 1),
+            "browser.handover.extend",
+            json!({}),
+        )
+        .await;
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["data"]["extends_left"], left);
+    }
+    let r = call_result(&mut ws, "x4", "browser.handover.extend", json!({})).await;
+    assert_eq!(error_code(&r), "failed");
 
     // 화면 그림: JPEG 그대로, 저장하지 않게 하고, `.jpg`를 붙여도 된다. 모르는 탭은 404.
     let (s, headers, body) = frame_of(path.clone(), Some(scoped.clone())).await;

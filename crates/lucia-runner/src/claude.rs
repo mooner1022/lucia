@@ -65,6 +65,10 @@ pub struct ClaudeCommand {
     /// 값을 지정해 넘길 변수. 비밀은 넣지 않는다.
     pub env: Vec<(String, String)>,
     pub timeout: Duration,
+    /// 첫 `result`를 받은 뒤 프로세스가 끝나기를 기다리는 시간. 넘으면 기다리기를 그만두고 이 프로세스를 끝낸다
+    /// ([`RunOutput::held_open`]). `claude -p`는 뒤로 넘긴 쉘 명령이 끝날 때까지 결과 뒤에도 닫히지 않는다
+    /// (공식 문서 headless "Background tasks at exit").
+    pub after_result: Duration,
 }
 
 impl ClaudeCommand {
@@ -94,6 +98,7 @@ impl ClaudeCommand {
                 .collect(),
             env: Vec::new(),
             timeout: Duration::from_secs(300),
+            after_result: Duration::from_secs(30),
         }
     }
 
@@ -222,11 +227,29 @@ impl ClaudeCommand {
             None => None,
         };
 
+        let after_result = self.after_result;
         let read_all = async {
             let mut events = Vec::new();
             let mut parse_errors = Vec::new();
             let mut lines = BufReader::new(stdout).lines();
-            while let Some(line) = lines.next_line().await.map_err(RunError::Io)? {
+            // 첫 결과를 받으면 끝날 때까지 기다리는 시간에 마감을 둔다. 결과 뒤에도 닫히지 않으면(뒤로 넘긴 일을
+            // 기다리는 등) 더 기다리지 않는다.
+            let mut deadline: Option<tokio::time::Instant> = None;
+            let mut held_open = false;
+            loop {
+                let next = match deadline {
+                    Some(at) => match tokio::time::timeout_at(at, lines.next_line()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            held_open = true;
+                            break;
+                        }
+                    },
+                    None => lines.next_line().await,
+                };
+                let Some(line) = next.map_err(RunError::Io)? else {
+                    break;
+                };
                 if let Some(file) = recorder.as_mut() {
                     file.write_all(line.as_bytes())
                         .await
@@ -236,6 +259,9 @@ impl ClaudeCommand {
                 match stream_json::parse_line(&line) {
                     Ok(Some(event)) => {
                         on_event(&event);
+                        if deadline.is_none() && matches!(event, Event::Result(_)) {
+                            deadline = Some(tokio::time::Instant::now() + after_result);
+                        }
                         if !matches!(event, Event::StreamEvent(_)) {
                             events.push(event);
                         }
@@ -247,13 +273,27 @@ impl ClaudeCommand {
             if let Some(file) = recorder.as_mut() {
                 file.flush().await.map_err(RunError::Io)?;
             }
-            let status = child.wait().await.map_err(RunError::Io)?;
-            Ok::<_, RunError>((events, parse_errors, status))
+            let waited = match deadline {
+                _ if held_open => None,
+                Some(at) => tokio::time::timeout_at(at, child.wait()).await.ok(),
+                None => Some(child.wait().await),
+            };
+            let status = match waited {
+                Some(status) => status.map_err(RunError::Io)?,
+                None => {
+                    held_open = true;
+                    // 이 프로세스(샌드박스면 호스트의 sbx exec)만 끝난다. 샌드박스 안의 claude는 부른 쪽이 끝낸다.
+                    let _ = child.start_kill();
+                    child.wait().await.map_err(RunError::Io)?
+                }
+            };
+            Ok::<_, RunError>((events, parse_errors, status, held_open))
         };
 
-        let (events, parse_errors, status) = tokio::time::timeout(self.timeout, read_all)
-            .await
-            .map_err(|_| RunError::Timeout(self.timeout))??;
+        let (events, parse_errors, status, held_open) =
+            tokio::time::timeout(self.timeout, read_all)
+                .await
+                .map_err(|_| RunError::Timeout(self.timeout))??;
         let stderr = stderr_task.await.unwrap_or_default();
 
         Ok(RunOutput {
@@ -261,6 +301,7 @@ impl ClaudeCommand {
             parse_errors,
             exit_code: status.code(),
             stderr,
+            held_open,
         })
     }
 }
@@ -312,6 +353,8 @@ pub struct RunOutput {
     pub parse_errors: Vec<String>,
     pub exit_code: Option<i32>,
     pub stderr: String,
+    /// 결과를 낸 뒤 [`ClaudeCommand::after_result`] 안에 끝나지 않아 기다리기를 그만두고 끝냈다.
+    pub held_open: bool,
 }
 
 impl RunOutput {

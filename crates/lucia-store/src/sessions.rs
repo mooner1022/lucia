@@ -10,6 +10,8 @@ pub enum SessionRole {
     Resident,
     Task,
     Routine,
+    /// 숙고(결정 0078 A2-라): Lucia가 스스로 깨어 생각하는 턴의 세션. 하루에 하나를 이어 쓰거나 턴마다 새로 쓴다.
+    Thinking,
 }
 
 impl SessionRole {
@@ -18,6 +20,7 @@ impl SessionRole {
             Self::Resident => "resident",
             Self::Task => "task",
             Self::Routine => "routine",
+            Self::Thinking => "thinking",
         }
     }
 
@@ -26,6 +29,7 @@ impl SessionRole {
             "resident" => Self::Resident,
             "task" => Self::Task,
             "routine" => Self::Routine,
+            "thinking" => Self::Thinking,
             other => return Err(StoreError::Corrupt(format!("session role {other:?}"))),
         })
     }

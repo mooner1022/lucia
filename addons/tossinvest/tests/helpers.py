@@ -87,6 +87,7 @@ def make_service(fake, tmp, timeout=5, **overrides):
 class Ctx:
     """SDK Context 대용: 실행 단계의 승인 id."""
 
-    def __init__(self, action=None):
+    def __init__(self, action=None, autonomous=False):
         self.action = action
         self.initiator = "human"
+        self.autonomous = autonomous  # 카드 없이(자율) 도는 호출

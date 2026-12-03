@@ -190,6 +190,26 @@ fn render_within(state: Arc<AdminState>, path: &str, secs: u64) -> Option<Status
     rx.recv_timeout(Duration::from_secs(secs)).ok()
 }
 
+/// 쓰기 요청 하나를 따로 스레드에서 보낸다(교착되면 `None`, [`render_within`]과 같은 까닭).
+fn post_within(state: Arc<AdminState>, path: &str, fields: &str, secs: u64) -> Option<StatusCode> {
+    let (path, fields) = (path.to_owned(), fields.to_owned());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let status = rt.block_on(async move {
+            let mut req = post(&path, true, &format!("csrf={CSRF}{fields}"));
+            req.extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 50000))));
+            router(state).oneshot(req).await.unwrap().status()
+        });
+        let _ = tx.send(status);
+    });
+    rx.recv_timeout(Duration::from_secs(secs)).ok()
+}
+
 fn location(r: &Response) -> &str {
     r.headers()
         .get("location")
@@ -247,9 +267,30 @@ const POSTS: &[(&str, &str)] = &[
     ("/run/briefing", ""),
     ("/run/backup", ""),
     ("/browser/forget?site=quasarzone", ""),
+    ("/logins/quasarzone/label", "&label=x"),
+    ("/logins/quasarzone/realm", "&host=x.example.com"),
+    ("/logins/quasarzone/realm/remove", "&host=x.example.com"),
+    ("/logins/quasarzone/confirm", ""),
+    ("/logins/quasarzone/forget", ""),
+    ("/logins/quasarzone/recipe/delete", ""),
+    ("/logins/quasarzone/recipe/retry", ""),
+    ("/logins/quasarzone/via", "&via="),
     ("/memory/tell", "&text=x"),
     ("/memory/x/delete", ""),
     ("/memory/x/rev/1/restore", ""),
+    ("/memory/x/archive", ""),
+    ("/memory/x/unarchive", ""),
+    ("/dreams/run", ""),
+    ("/dreams/ops/1/undo", ""),
+    ("/dreams/ops/1/apply", ""),
+    ("/dreams/ops/1/dismiss", ""),
+    ("/dreams/2026-12-02/undo", ""),
+    ("/dreams/suggestions/1/apply", ""),
+    ("/dreams/suggestions/1/skip", ""),
+    (
+        "/dreams/settings",
+        "&days_activity=180&days_run_tools=90&days_signals=90&days_notices=90&days_closed=180&days_revisions=180&days_skill_uses=180&keep_revisions=20",
+    ),
     ("/grants/add", "&host=example.com"),
     ("/grants/x/revoke", ""),
     ("/egress/mode", "&mode=block"),
@@ -261,6 +302,28 @@ const POSTS: &[(&str, &str)] = &[
     ("/character", "&content=x&base=y"),
     ("/character/rev/1/restore", ""),
     ("/autonomy/limits", "&daily=1"),
+    ("/autonomy/bounds", "&item=goal_create&level=quiet"),
+    ("/autonomy/preset", "&preset=current"),
+    ("/autonomy/pause", "&on=1"),
+    ("/autonomy/budget", "&daily_usd=2"),
+    ("/autonomy/ledger/1/undo", ""),
+    ("/autonomy/tasks/task-x/stop", ""),
+    ("/autonomy/agenda", "&title=x"),
+    ("/autonomy/agenda/ag-x/done", ""),
+    ("/autonomy/agenda/ag-x/drop", ""),
+    ("/autonomy/agenda/ag-x/move", "&dir=up"),
+    ("/autonomy/agenda/ag-x/delete", ""),
+    (
+        "/autonomy/ponder/settings",
+        "&mode=off&session=daily&talk=normal&daily_turns=40&turn_usd=0.15&batch_minutes=15&gap_minutes=30&afternoon=14:00",
+    ),
+    ("/autonomy/ponder/1/label", "&label=good"),
+    ("/autonomy/ponder/wake", ""),
+    ("/autonomy/zones", "&title=x"),
+    ("/autonomy/zones/goal-x/overrides", ""),
+    ("/autonomy/zones/goal-x/close", ""),
+    ("/autonomy/zones/goal-x/review", ""),
+    ("/autonomy/narrow", "&on=1"),
     ("/followups/followup-x/cancel", ""),
     ("/goals/goal-x/abandon", ""),
     ("/quiet/calendar", "&on=1"),
@@ -293,8 +356,11 @@ const POSTS: &[(&str, &str)] = &[
     ("/expressions/categories/a/delete", ""),
     ("/browser/handover/end", ""),
     ("/browser/handover/act", "&tab=x&kind=key&key=enter"),
+    ("/browser/handover/extend", ""),
+    ("/browser/handover/record", "&account=x&on=1"),
     ("/addons/x/disable", ""),
     ("/addons/x/tool", "&tool=x.q&grade=read"),
+    ("/addons/x/limit", "&money_daily_max=5"),
 ];
 
 #[tokio::test]
@@ -304,6 +370,9 @@ async fn pages_need_login() {
         "/",
         "/connections",
         "/addons",
+        "/autonomy",
+        "/dreams",
+        "/logins",
         "/activity",
         "/memory",
         "/memory/x",
@@ -429,6 +498,9 @@ async fn logged_in_pages_render_and_flash_shows_once() {
         ("/", "overview", "/"),
         ("/connections", "connections", "/connections"),
         ("/addons", "addons", "/addons"),
+        ("/autonomy", "autonomy", "/autonomy"),
+        ("/dreams", "dreams", "/dreams"),
+        ("/logins", "logins", "/logins"),
         ("/activity?kind=mail", "activity", "/activity"),
         ("/system", "system", "/system"),
         ("/work", "work", "/work"),
@@ -475,6 +547,864 @@ async fn logged_in_pages_render_and_flash_shows_once() {
     assert_eq!(v["flash"]["tone"], "bad");
     let v = page_json(&f, "/").await;
     assert!(v["flash"].is_null(), "안내는 한 번만");
+}
+
+/// 자율 화면(결정 0078): 틀과 저장소의 자율 장부가 `extra`에 실린다. 이 단계에서는 보기만 한다.
+#[tokio::test]
+async fn autonomy_page_carries_the_bounds_and_the_ledger() {
+    let f = fixture().await;
+    f.log_in();
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(v["page"], "autonomy");
+    assert_eq!(v["title"], "자율");
+    let x = &v["extra"];
+    assert_eq!(x["view"], "autonomy");
+    // 기본 묶음은 균형이다(결정 0078 A2).
+    assert_eq!(x["preset"], "균형");
+    assert_eq!(x["strict"], false);
+    assert_eq!(
+        x["bounds"].as_array().unwrap().len(),
+        crate::bounds::Item::ALL.len()
+    );
+    assert!(x["ledger"].as_array().unwrap().is_empty());
+
+    // 사람 없는 실행이 한 쓰기가 장부에 보이고, 엄격 모드면 틀이 내려간 것이 보인다.
+    {
+        let store = f.state.store();
+        crate::bounds::record(
+            &store,
+            chrono_tz::Asia::Seoul,
+            false,
+            Some("briefing-1"),
+            crate::bounds::Did {
+                tool: "memory_write",
+                item: crate::bounds::Item::MemoryTopic,
+                summary: "기억 고침: 택배([[parcel]])",
+                undo: Some(serde_json::json!({"kind": "memory", "slug": "parcel", "revision": 2})),
+                level: None,
+                builtin: false,
+            },
+            Utc::now(),
+        );
+        crate::security::set_mode(&store, crate::security::Mode::Strict, "시험", Utc::now())
+            .unwrap();
+    }
+    let v = page_json(&f, "/autonomy").await;
+    let x = &v["extra"];
+    let row = &x["ledger"][0];
+    assert_eq!(row["what"], "기억 주제·영역 갈래 쓰기");
+    assert_eq!(row["cause"], "아침 브리핑");
+    assert_eq!(row["level"], "조용히", "그때 적용된 수준");
+    assert_eq!(row["undoable"], true);
+    assert_eq!(x["counts"][0]["done"], 1);
+    assert_eq!(x["strict"], true);
+    let memory = x["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["id"] == "memory_topic")
+        .unwrap();
+    assert_eq!(memory["level"], "묻기");
+    assert_eq!(memory["lowered"], true);
+}
+
+/// 자율 화면의 폼(결정 0078 A2): 항목 하나·묶음·멈춤·예산을 고치고 장부 줄을 되돌린다. 모르는 값과 가장 넓은
+/// 수준을 넘는 값은 거절하고, 저장된 틀이 깨졌으면 항목 하나만 고치지 않고 묶음을 고르게 한다.
+#[tokio::test]
+async fn autonomy_forms_change_the_bounds_pause_budget_and_undo() {
+    use crate::bounds::{Item, Level};
+    let f = fixture().await;
+    f.log_in();
+    let form = |path: &str, fields: &str| post(path, true, &format!("csrf={CSRF}{fields}"));
+    let level = |item: Item| crate::bounds::level(&f.state.store(), item);
+
+    let r = f
+        .send(form("/autonomy/bounds", "&item=goal_create&level=quiet"))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(level(Item::GoalCreate), Some(Level::Quiet));
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("바꿨습니다"), "{}", flash_text(&v));
+    // 가장 넓은 수준을 넘거나 모르는 값은 거절한다.
+    f.send(form("/autonomy/bounds", "&item=mail_send&level=quiet"))
+        .await;
+    assert_eq!(level(Item::MailSend), Some(Level::Ask));
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("바꾸지 못했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form("/autonomy/bounds", "&item=nothing&level=quiet"))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("모르는 항목"), "{}", flash_text(&v));
+
+    // 묶음을 고르면 따로 고친 항목은 없어진다.
+    f.send(form("/autonomy/preset", "&preset=current")).await;
+    assert_eq!(level(Item::GoalCreate), Some(Level::Block));
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(v["extra"]["preset"], "지금대로");
+
+    // 깨진 틀: 항목 하나는 고치지 않는다(다른 항목이 한꺼번에 넓어지지 않게). 묶음은 고를 수 있다.
+    f.state
+        .store()
+        .set_setting(crate::bounds::KEY, "{깨짐", Utc::now())
+        .unwrap();
+    f.send(form("/autonomy/bounds", "&item=notes&level=quiet"))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("묶음을 다시"), "{}", flash_text(&v));
+    assert_eq!(level(Item::Notes), Some(Level::Ask));
+    assert_eq!(level(Item::GoalCreate), Some(Level::Ask));
+    f.send(form("/autonomy/preset", "&preset=balanced")).await;
+    assert_eq!(level(Item::GoalCreate), Some(Level::Notify));
+
+    // 멈춤과 예산.
+    f.send(form("/autonomy/pause", "&on=1")).await;
+    assert!(crate::bounds::paused(&f.state.store()));
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(v["extra"]["paused"], true);
+    f.send(form("/autonomy/pause", "&on=0")).await;
+    assert!(!crate::bounds::paused(&f.state.store()));
+    f.send(form("/autonomy/budget", "&daily_usd=2.5")).await;
+    assert_eq!(crate::bounds::autonomy_cap(&f.state.store()), Some(2.5));
+    f.send(form("/autonomy/budget", "&daily_usd=abc")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("숫자"), "{}", flash_text(&v));
+    assert_eq!(v["extra"]["budget"]["cap"], "2.50달러");
+    f.send(form("/autonomy/budget", "&daily_usd=")).await;
+    assert_eq!(
+        crate::bounds::autonomy_cap(&f.state.store()),
+        Some(crate::bounds::DEFAULT_DAILY_USD),
+        "비우면 기본값"
+    );
+    assert!(
+        f.state
+            .store()
+            .recent_activity(20)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind == "bounds" && a.summary.contains("관리 화면"))
+    );
+
+    // 장부 줄 되돌리기: 사람 없는 실행이 연 상황판 항목을 닫는다. 두 번은 하지 않는다.
+    let row = {
+        let store = f.state.store();
+        let item = crate::situation::add(
+            &store,
+            &crate::situation::AddArgs {
+                kind: "waiting",
+                summary: "택배가 오는 중",
+                hours: None,
+                links: Vec::new(),
+            },
+            Some("briefing-1"),
+            true,
+            false,
+            Utc::now(),
+            chrono_tz::Asia::Seoul,
+        )
+        .unwrap();
+        crate::bounds::record(
+            &store,
+            chrono_tz::Asia::Seoul,
+            false,
+            Some("briefing-1"),
+            crate::bounds::Did {
+                tool: "situation_add",
+                item: Item::Upkeep,
+                summary: "상황판에 적음",
+                undo: Some(serde_json::json!({"kind": "situation", "op": "add", "id": item.id})),
+                level: Some(Level::Quiet),
+                builtin: false,
+            },
+            Utc::now(),
+        )
+        .unwrap()
+    };
+    let r = f
+        .send(form(&format!("/autonomy/ledger/{row}/undo"), ""))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("되돌렸습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    assert!(f.state.store().open_situation().unwrap().is_empty());
+    let undone = &v["extra"]["ledger"][0];
+    assert_eq!(undone["undone"], true);
+    assert!(
+        undone["undone_note"]
+            .as_str()
+            .unwrap()
+            .contains("관리 화면")
+    );
+    f.send(form(&format!("/autonomy/ledger/{row}/undo"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("이미 되돌린"), "{}", flash_text(&v));
+}
+
+/// 스스로 만든 작업 멈추기(결정 0078 A2-다): 자율 화면에서 조용한 작업만 멈추고(취소로 닫고 엔진에 멈추라고
+/// 알린다), 사람이 맡긴 작업은 여기서 멈추지 않는다. 화면 데이터에 도는 것·끝난 것·한도가 실린다.
+#[tokio::test]
+async fn autonomy_task_stop_cancels_only_self_made_tasks_and_signals_the_engine() {
+    let f = fixture().await;
+    let (stops, mut stopped) = tokio::sync::mpsc::unbounded_channel();
+    f.state.set_task_stops(stops);
+    let now = Utc::now();
+    {
+        let store = f.state.store();
+        for (id, initiator, cause) in [
+            (
+                "task-q1",
+                lucia_core::Initiator::Autonomous,
+                "아침 브리핑의 메일",
+            ),
+            ("task-h1", lucia_core::Initiator::Human, ""),
+        ] {
+            store
+                .create_task(
+                    &lucia_store::NewTask {
+                        id,
+                        title: "가격 알아 두기",
+                        brief: "세 곳",
+                        initiator,
+                        source: "background",
+                        run_id: Some("briefing-1"),
+                        cause,
+                        tainted: false,
+                    },
+                    now,
+                )
+                .unwrap();
+            store
+                .move_task(id, lucia_core::TaskStatus::Running, "시작", now)
+                .unwrap();
+        }
+    }
+    f.log_in();
+    let v = page_json(&f, "/autonomy").await;
+    let own = &v["extra"]["self_tasks"];
+    assert_eq!(own["today"], 1, "{own}");
+    assert_eq!(own["limits"]["open"], "3개");
+    assert_eq!(own["limits"]["usd"], "0.50달러");
+    let open = own["open"].as_array().unwrap();
+    assert_eq!(open.len(), 1, "맡긴 작업은 싣지 않는다: {own}");
+    assert_eq!(open[0]["id"], "task-q1");
+    assert_eq!(open[0]["cause"], "아침 브리핑의 메일");
+    assert_eq!(open[0]["can_stop"], true);
+
+    let stop = |id: &str| {
+        post(
+            &format!("/autonomy/tasks/{id}/stop"),
+            true,
+            &format!("csrf={CSRF}"),
+        )
+    };
+    let r = f.send(stop("task-q1")).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&r), "/autonomy");
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("멈췄습니다"), "{}", flash_text(&v));
+    assert_eq!(
+        f.state.store().task("task-q1").unwrap().unwrap().status,
+        lucia_core::TaskStatus::Cancelled
+    );
+    let sent = stopped.try_recv().unwrap();
+    assert_eq!(sent.id, "task-q1");
+    let recent = v["extra"]["self_tasks"]["recent"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(recent[0]["status_label"], "취소");
+
+    // 맡긴 작업은 여기서 멈추지 않는다.
+    f.send(stop("task-h1")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("스스로 만든 작업이 아닙니다"),
+        "{}",
+        flash_text(&v)
+    );
+    assert_eq!(
+        f.state.store().task("task-h1").unwrap().unwrap().status,
+        lucia_core::TaskStatus::Running
+    );
+    // 이미 끝난 것은 다시 멈추지 않고 알림도 보내지 않는다.
+    f.send(stop("task-q1")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("이미 끝난"), "{}", flash_text(&v));
+    assert!(stopped.try_recv().is_err());
+
+    // "맡은 작업"의 취소도 도는 실행을 멈추라고 알린다(사용자가 맡긴 작업도).
+    f.send(post("/tasks/task-h1/cancel", true, &format!("csrf={CSRF}")))
+        .await;
+    assert_eq!(stopped.try_recv().unwrap().id, "task-h1");
+}
+
+/// 자율 화면의 의제 구역(결정 0078 A2-나): 사용자가 넣고, 순서를 바꾸고, 끝/접음으로 닫고, 닫힌 것을 지운다. 열린
+/// 것은 지우지 않고, 사용자가 한 일은 장부에 적지 않는다.
+#[tokio::test]
+async fn autonomy_agenda_forms_add_move_close_and_delete() {
+    let f = fixture().await;
+    f.log_in();
+    let form = |path: &str, fields: &str| post(path, true, &format!("csrf={CSRF}{fields}"));
+    let open = || f.state.store().agenda_open().unwrap();
+
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(v["extra"]["agenda"]["count"], 0);
+    assert_eq!(v["extra"]["agenda"]["limit"], 30);
+    let r = f
+        .send(form(
+            "/autonomy/agenda",
+            "&title=%ED%99%94%EB%B6%84+%EB%AC%BC+%EC%A3%BC%EA%B8%B0&next_step=%EB%AC%BC%EB%BF%8C%EB%A6%AC%EA%B0%9C",
+        ))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    f.send(form("/autonomy/agenda", "&title=second")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("의제에 넣었습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    let list = open();
+    assert_eq!(list.len(), 2);
+    assert_eq!(
+        (list[0].title.as_str(), list[0].next_step.as_str()),
+        ("화분 물 주기", "물뿌리개")
+    );
+    assert_eq!((list[0].origin.as_str(), list[0].tainted), ("user", false));
+    let agenda = &v["extra"]["agenda"];
+    assert_eq!(agenda["count"], 2);
+    assert_eq!(agenda["open"][0]["origin_label"], "사용자");
+    assert_eq!(agenda["open"][0]["can_up"], false);
+    assert_eq!(agenda["open"][1]["can_down"], false);
+    // 빈 제목은 넣지 않는다.
+    f.send(form("/autonomy/agenda", "&title=+")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("넣지 못했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    assert_eq!(open().len(), 2);
+
+    // 순서 바꾸기: 아래 것을 위로. 맨 위는 더 올리지 않는다. 모르는 방향은 거절한다.
+    let (first, second) = (list[0].id.clone(), list[1].id.clone());
+    f.send(form(&format!("/autonomy/agenda/{second}/move"), "&dir=up"))
+        .await;
+    assert_eq!(open()[0].id, second);
+    f.send(form(&format!("/autonomy/agenda/{second}/move"), "&dir=up"))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("더 옮기지 않았습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form(
+        &format!("/autonomy/agenda/{second}/move"),
+        "&dir=left",
+    ))
+    .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("up이나 down"), "{}", flash_text(&v));
+
+    // 열린 것은 지우지 않는다. 끝/접음으로 닫은 뒤 지운다.
+    f.send(form(&format!("/autonomy/agenda/{first}/delete"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("지우지 못했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form(&format!("/autonomy/agenda/{first}/done"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("끝으로 닫았습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form(&format!("/autonomy/agenda/{second}/drop"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("접었습니다"), "{}", flash_text(&v));
+    assert!(open().is_empty());
+    let closed = v["extra"]["agenda"]["closed"].as_array().unwrap().clone();
+    assert_eq!(closed.len(), 2);
+    assert!(closed.iter().any(|c| c["status_label"] == "끝"));
+    assert!(closed.iter().any(|c| c["status_label"] == "접음"));
+    f.send(form(&format!("/autonomy/agenda/{first}/drop"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("이미 닫힌"), "{}", flash_text(&v));
+    f.send(form(&format!("/autonomy/agenda/{first}/delete"), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("지웠습니다"), "{}", flash_text(&v));
+    assert!(f.state.store().agenda_item(&first).unwrap().is_none());
+    assert_eq!(v["extra"]["agenda"]["closed"].as_array().unwrap().len(), 1);
+    // 사용자가 한 일은 장부에 없고 활동 기록에 남는다.
+    assert!(f.state.store().autonomy_actions(10).unwrap().is_empty());
+    assert!(
+        f.state
+            .store()
+            .recent_activity(30)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind == "agenda" && a.summary.contains("관리 화면"))
+    );
+}
+
+/// 꿈 화면(결정 0079): 설정을 저장하고, "지금"은 작업 큐로 가고, 꾼 꿈이 일기에 보인다.
+#[tokio::test]
+async fn dreams_page_saves_settings_queues_a_run_and_shows_the_diary() {
+    let mut f = fixture().await;
+    f.log_in();
+    let v = page_json(&f, "/dreams").await;
+    assert_eq!(v["page"], "dreams");
+    assert_eq!(v["title"], "꿈");
+    let x = &v["extra"];
+    assert_eq!(x["view"], "dreams");
+    assert_eq!(x["enabled"], true);
+    assert_eq!(x["cleanup"], true);
+    assert!(x["nights"].as_array().unwrap().is_empty());
+
+    let form = |activity: &str, extra: &str| {
+        format!(
+            "csrf={CSRF}&days_activity={activity}&days_run_tools=90&days_signals=0&days_notices=90&days_closed=180&days_revisions=180&days_skill_uses=180&keep_revisions=30{extra}"
+        )
+    };
+    // 체크 칸을 보내지 않으면 끈 것이다: 꿈은 켜고 청소는 끈다.
+    let r = f
+        .send(post("/dreams/settings", true, &form("365", "&enabled=on")))
+        .await;
+    assert_eq!(location(&r), "/dreams");
+    {
+        let s = crate::dream::load(&f.state.store());
+        assert!(s.enabled && !s.cleanup);
+        assert_eq!(s.days_of("activity"), 365);
+        assert_eq!(s.days_of("signals"), 0);
+        assert_eq!(s.keep_revisions, 30);
+    }
+    // 잘못된 값은 아무것도 바꾸지 않는다.
+    f.send(post(
+        "/dreams/settings",
+        true,
+        &form("7", "&enabled=on&cleanup=on"),
+    ))
+    .await;
+    assert_eq!(
+        crate::dream::load(&f.state.store()).days_of("activity"),
+        365
+    );
+    assert!(!crate::dream::load(&f.state.store()).cleanup);
+
+    // "지금"은 작업 큐로 간다(대화·루틴과 겹치지 않게).
+    let r = f
+        .send(post("/dreams/run", true, &format!("csrf={CSRF}")))
+        .await;
+    assert_eq!(location(&r), "/dreams");
+    let crate::worker::Job::Routine(due) = f.jobs.try_recv().expect("작업") else {
+        panic!("루틴 작업이어야 한다")
+    };
+    assert_eq!(due.action, crate::dream::ACTION);
+    assert_eq!(due.payload["manual"], true);
+
+    // 꾼 꿈이 일기에 보인다.
+    {
+        let store = f.state.store();
+        let out = crate::dream::run(&store, chrono_tz::Asia::Seoul, Utc::now(), true);
+        assert!(out.ok, "{out:?}");
+    }
+    let v = page_json(&f, "/dreams").await;
+    let night = &v["extra"]["nights"][0];
+    assert_eq!(night["ok"], true);
+    // B2: 준비(기준점)가 먼저 돈다.
+    assert_eq!(night["stages"][0]["label"], "준비");
+    assert_eq!(night["stages"][1]["label"], "청소");
+    assert_eq!(night["stages"][1]["text"], "꺼져 있어 건너뜀");
+    assert_eq!(night["stages"][1]["state_label"], "건너뜀");
+    assert_eq!(v["extra"]["review_night"], night["night"]);
+}
+
+/// 꿈의 통합 연산(결정 0079 B2-나): 보류는 [적용]·[버리기], 물어보기는 [닫기], 적용한 연산 하나는 장부의 길로
+/// [되돌리기], 사람이 적용한 것은 연산만 되돌리고, 밤은 통째로 기준점으로 되돌린다.
+#[tokio::test]
+async fn dream_ops_are_applied_dismissed_and_undone_from_the_dreams_page() {
+    use crate::consolidate::{self, ConsolidateArgs, OpArgs};
+    use lucia_store::{MemoryAuthor, MemorySection, MemoryWrite, WriteOutcome};
+    let f = fixture().await;
+    f.log_in();
+    let form = |path: &str| post(path, true, &format!("csrf={CSRF}"));
+    let tz = chrono_tz::Asia::Seoul;
+    let now = Utc::now();
+    let night = "2026-12-02";
+    let run = "consolidate-a1";
+    let (merged, retitled, held, asked) = {
+        let store = f.state.store();
+        let put = |slug: &str, section: MemorySection, body: &str| -> i64 {
+            let title = format!("{slug} 제목");
+            let out = store
+                .write_memory(
+                    &MemoryWrite {
+                        slug,
+                        section,
+                        title: &title,
+                        summary: "요약",
+                        body,
+                    },
+                    None,
+                    MemoryAuthor::Agent,
+                    None,
+                    "시험",
+                    now - chrono::Duration::days(40),
+                )
+                .unwrap();
+            match out {
+                WriteOutcome::Created { revision }
+                | WriteOutcome::Updated { revision }
+                | WriteOutcome::Unchanged { revision } => revision,
+            }
+        };
+        let a = put("coffee", MemorySection::Topic, "라테");
+        let b = put("coffee-taste", MemorySection::Topic, "귀리 우유");
+        let t = put("drinks", MemorySection::Topic, "디카페인");
+        let me = put("me-schedule", MemorySection::Me, "9시에 출근한다");
+        store
+            .begin_dream(night, now - chrono::Duration::hours(1))
+            .unwrap();
+        store.add_dream_run(night, run).unwrap();
+        let cp: serde_json::Map<String, Value> = store
+            .memory_checkpoint()
+            .unwrap()
+            .into_iter()
+            .map(|(s, rev, archived)| (s, serde_json::json!({ "rev": rev, "archived": archived })))
+            .collect();
+        store
+            .set_dream_checkpoint(night, &Value::Object(cp))
+            .unwrap();
+        let evidence = format!("mem:me-schedule@{me}");
+        let base = |kind: &str| OpArgs {
+            kind: kind.into(),
+            reason: Some("시험 까닭".into()),
+            ..OpArgs::default()
+        };
+        let ops = vec![
+            OpArgs {
+                keep: Some("coffee".into()),
+                keep_revision: Some(a),
+                drop: Some("coffee-taste".into()),
+                drop_revision: Some(b),
+                title: Some("커피".into()),
+                summary: Some("커피 취향".into()),
+                body: Some("라테, 귀리 우유".into()),
+                ..base("merge")
+            },
+            OpArgs {
+                name: Some("drinks".into()),
+                revision: Some(t),
+                title: Some("음료 취향".into()),
+                summary: Some("디카페인".into()),
+                ..base("retitle")
+            },
+            OpArgs {
+                name: Some("me-schedule".into()),
+                revision: Some(me),
+                body: Some("10시에 출근한다".into()),
+                evidence: vec![evidence.clone()],
+                ..base("rewrite")
+            },
+            OpArgs {
+                kind: "ask".into(),
+                names: vec!["me-schedule".into()],
+                question: Some("요즘 몇 시에 출근하나요?".into()),
+                evidence: vec![evidence],
+                ..OpArgs::default()
+            },
+        ];
+        let out = consolidate::submit(&store, tz, Some(run), &ConsolidateArgs { ops }, now);
+        let ops = store.dream_ops_of_night(night).unwrap();
+        let status: Vec<&str> = ops.iter().map(|o| o.status.as_str()).collect();
+        assert_eq!(status, ["applied", "applied", "held", "ask"], "{out}");
+        (ops[0].id, ops[1].id, ops[2].id, ops[3].id)
+    };
+    let v = page_json(&f, "/dreams").await;
+    let x = &v["extra"];
+    assert_eq!(x["waiting"].as_array().unwrap().len(), 2);
+    assert_eq!(x["nights"][0]["ops"].as_array().unwrap().len(), 4);
+    assert_eq!(x["nights"][0]["ops"][0]["undoable"], true);
+    assert_eq!(x["nights"][0]["can_undo"], true);
+
+    // 보류 [적용]: 사용자가 한 일로. 두 번은 안 된다.
+    let r = f.send(form(&format!("/dreams/ops/{held}/apply"))).await;
+    assert_eq!(location(&r), "/dreams");
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).contains("[[me-schedule]] 고침"),
+        "{}",
+        flash_text(&v)
+    );
+    assert_eq!(
+        f.state.store().memory("me-schedule").unwrap().unwrap().body,
+        "10시에 출근한다"
+    );
+    f.send(form(&format!("/dreams/ops/{held}/apply"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).starts_with("적용하지 못했습니다: "),
+        "{}",
+        flash_text(&v)
+    );
+    // 물어보기 [닫기].
+    f.send(form(&format!("/dreams/ops/{asked}/dismiss"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert_eq!(flash_text(&v), "닫았습니다.");
+    assert!(v["extra"]["waiting"].as_array().unwrap().is_empty());
+    f.send(form(&format!("/dreams/ops/{asked}/dismiss"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).starts_with("바꾸지 못했습니다: "),
+        "{}",
+        flash_text(&v)
+    );
+
+    // 데몬이 적용한 연산은 장부의 되돌리기 길로(장부 줄도 되돌린 것으로).
+    f.send(form(&format!("/dreams/ops/{merged}/undo"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(flash_text(&v).contains("되돌렸"), "{}", flash_text(&v));
+    {
+        let store = f.state.store();
+        assert_eq!(store.memory("coffee").unwrap().unwrap().body, "라테");
+        assert!(
+            store
+                .memory("coffee-taste")
+                .unwrap()
+                .unwrap()
+                .archived_at
+                .is_none()
+        );
+        let op = store.dream_op(merged).unwrap().unwrap();
+        assert_eq!(op.status, "undone");
+        let row = store.autonomy_action(op.action.unwrap()).unwrap().unwrap();
+        assert!(row.undone_at.is_some());
+    }
+    // 사람이 적용한 보류는 장부 줄이 없어 연산만 되돌리고 활동 기록에 남긴다.
+    f.send(form(&format!("/dreams/ops/{held}/undo"))).await;
+    {
+        let store = f.state.store();
+        assert_eq!(
+            store.memory("me-schedule").unwrap().unwrap().body,
+            "9시에 출근한다"
+        );
+        assert_eq!(store.dream_op(held).unwrap().unwrap().status, "undone");
+        let last = &store.recent_activity(1).unwrap()[0];
+        assert_eq!(last.kind, consolidate::ACTIVITY);
+        assert!(last.summary.contains("관리 화면 꿈"), "{}", last.summary);
+    }
+    f.send(form(&format!("/dreams/ops/{held}/undo"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).starts_with("되돌리지 못했습니다: "),
+        "{}",
+        flash_text(&v)
+    );
+
+    // 밤 통째: 남은 통합(drinks의 제목)을 기준점으로. 사용자가 그 뒤에 고친 항목은 건드리지 않는다.
+    f.send(form(&format!("/dreams/{night}/undo"))).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(flash_text(&v).contains("기억 1개를"), "{}", flash_text(&v));
+    {
+        let store = f.state.store();
+        assert_eq!(
+            store.memory("drinks").unwrap().unwrap().title,
+            "drinks 제목"
+        );
+        assert_eq!(store.dream_op(retitled).unwrap().unwrap().status, "undone");
+    }
+    assert_eq!(v["extra"]["nights"][0]["can_undo"], false);
+    f.send(form("/dreams/2020-01-01/undo")).await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).starts_with("되돌리지 못했습니다: "),
+        "{}",
+        flash_text(&v)
+    );
+}
+
+/// 꿈의 제안(결정 0079 B3-나): 열린 제안은 "확인이 필요한 것"에 실리고, [진행]·[넘기기]·[확인] 뒤에는 정해진 목록으로 간다.
+#[tokio::test]
+async fn dream_suggestions_are_applied_and_skipped_from_the_dreams_page() {
+    let f = fixture().await;
+    f.log_in();
+    let form = |path: &str| post(path, true, &format!("csrf={CSRF}"));
+    let now = chrono::Utc::now();
+    let (goal_s, structure_s) = {
+        let store = f.state.store();
+        let at = now - chrono::Duration::days(30);
+        store
+            .create_goal(
+                "g1",
+                &lucia_store::NewGoal {
+                    title: "목표",
+                    purpose: "",
+                    success: "",
+                    deadline: None,
+                    interests: "",
+                    review_every_hours: 24,
+                    next_review_at: at + chrono::Duration::hours(24),
+                    conversation: None,
+                    kind: lucia_store::GoalKind::Goal,
+                },
+                at,
+            )
+            .unwrap()
+            .unwrap();
+        let item = lucia_store::ReviewItem {
+            kind: "goal_idle".into(),
+            id: "g1".into(),
+            text: String::new(),
+        };
+        let made = crate::suggestions::nightly(&store, "2026-12-03", &[item], now).made;
+        crate::suggestions::from_eval(
+            &store,
+            "eval-1",
+            "2026-12-03",
+            crate::suggestions::kind::STRUCTURE,
+            &[],
+            Some("브리핑 재료가 겹친다"),
+            Some("같은 소식이 두 블록에 실린다"),
+            "",
+            now,
+        )
+        .unwrap();
+        let open = store.open_suggestions().unwrap();
+        (made[0], open[0].id)
+    };
+    let v = page_json(&f, "/dreams").await;
+    let x = &v["extra"];
+    assert_eq!(x["suggestions"].as_array().unwrap().len(), 2);
+    assert_eq!(x["waiting_total"], 2);
+    assert_eq!(x["waiting_href"], "/dreams#dream-waiting");
+    let structure = &x["suggestions"][0];
+    assert_eq!(structure["kind"], "structure");
+    assert!(structure["apply_action"].is_null());
+    assert_eq!(structure["skip_label"], "확인");
+    assert_eq!(
+        x["suggestions"][1]["apply_action"],
+        format!("/dreams/suggestions/{goal_s}/apply")
+    );
+
+    let r = f
+        .send(form(&format!("/dreams/suggestions/{goal_s}/apply")))
+        .await;
+    assert_eq!(location(&r), "/dreams");
+    let v = page_json(&f, "/dreams").await;
+    assert!(flash_text(&v).contains("목표"), "{}", flash_text(&v));
+    assert_eq!(
+        f.state.store().goal("g1").unwrap().unwrap().status,
+        lucia_store::GoalStatus::Abandoned
+    );
+    f.send(form(&format!("/dreams/suggestions/{goal_s}/apply")))
+        .await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).starts_with("진행하지 못했습니다: "),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form(&format!("/dreams/suggestions/{structure_s}/skip")))
+        .await;
+    let v = page_json(&f, "/dreams").await;
+    assert!(
+        flash_text(&v).contains("확인했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    let x = &v["extra"];
+    assert!(x["suggestions"].as_array().unwrap().is_empty());
+    let decided = x["suggestions_decided"].as_array().unwrap();
+    assert_eq!(decided.len(), 2);
+    let labels: Vec<&str> = decided
+        .iter()
+        .map(|d| d["status_label"].as_str().unwrap())
+        .collect();
+    assert!(
+        labels.contains(&"진행함") && labels.contains(&"확인함"),
+        "{labels:?}"
+    );
+    assert!(decided.iter().all(|d| d["by_label"] == "관리 화면"));
+}
+
+/// 기억 보관함(결정 0079): 보관하면 목록에서 보관함으로 옮겨 가고, 되살리면 돌아온다.
+#[tokio::test]
+async fn memory_entries_move_to_the_archive_and_back() {
+    let f = fixture().await;
+    f.log_in();
+    f.state
+        .store()
+        .write_memory(
+            &lucia_store::MemoryWrite {
+                slug: "old-trip",
+                section: lucia_store::MemorySection::Topic,
+                title: "지난 여행",
+                summary: "숙소와 기차표",
+                body: "- 해운대",
+            },
+            None,
+            lucia_store::MemoryAuthor::Agent,
+            None,
+            "처음",
+            Utc::now(),
+        )
+        .unwrap();
+    let r = f
+        .send(post(
+            "/memory/old-trip/archive",
+            true,
+            &format!("csrf={CSRF}"),
+        ))
+        .await;
+    assert_eq!(location(&r), "/memory/old-trip");
+    let v = page_json(&f, "/memory").await;
+    assert!(v["snapshot"]["memories"].as_array().unwrap().is_empty());
+    let archived = &v["snapshot"]["archived_memories"][0];
+    assert_eq!(archived["slug"], "old-trip");
+    assert_eq!(archived["ui"]["archived"], true);
+    // 항목 화면은 그대로 열리고 보관 표시가 실린다.
+    let v = page_json(&f, "/memory/old-trip").await;
+    assert_eq!(v["extra"]["entry"]["ui"]["archived"], true);
+    {
+        let store = f.state.store();
+        let last = &store.recent_activity(1).unwrap()[0];
+        assert_eq!(last.kind, "memory_archive");
+        let history = store.memory_history("old-trip", 5).unwrap();
+        assert_eq!(history[0].author, lucia_store::MemoryAuthor::User);
+        assert_eq!(history[0].body, "- 해운대", "내용은 그대로");
+    }
+    let r = f
+        .send(post(
+            "/memory/old-trip/unarchive",
+            true,
+            &format!("csrf={CSRF}"),
+        ))
+        .await;
+    assert_eq!(location(&r), "/memory/old-trip");
+    let v = page_json(&f, "/memory").await;
+    assert_eq!(v["snapshot"]["memories"][0]["slug"], "old-trip");
+    assert!(
+        v["snapshot"]["archived_memories"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 /// 애드온 화면(제안 addons.md 4.14): 화면 자료가 `snapshot.addons`에 실리고, 쓰기는 CSRF 없이는 받지 않는다.
@@ -562,6 +1492,117 @@ async fn addons_page_carries_the_view_and_writes_need_csrf() {
         "{}",
         flash_text(&v)
     );
+}
+
+/// 자율(결정 0075)을 켜는 길은 관리 화면 하나다: 실제 애드온 묶음과 에코 애드온으로 폼 → 처리기 → 저장 → 화면 자료를 본다.
+#[tokio::test]
+async fn addon_autonomy_and_money_cap_are_set_from_the_page() {
+    let f = fixture().await;
+    f.log_in();
+    let root = f._dir.0.join("addons");
+    let addons = crate::addons::Addons::new(
+        f.state.store.clone(),
+        None,
+        crate::addons::AddonsCfg {
+            enabled: true,
+            root: root.clone(),
+            tz: chrono_tz::Asia::Seoul,
+            approval_wait: Duration::from_secs(1),
+            model_wait: Duration::from_secs(1),
+        },
+    );
+    f.state.set_addons(addons.clone());
+    let echo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../addons/echo");
+    crate::addons::install::install(&root, &f.state.store, &echo).unwrap();
+    let send = |verb: &str, form: &str| {
+        post(
+            &format!("/addons/echo/{verb}"),
+            true,
+            &format!("csrf={CSRF}&{form}"),
+        )
+    };
+    f.send(send("confirm", "version=0.2.0&accept=1")).await;
+    let tool = |v: &Value, name: &str| -> Value {
+        v["snapshot"]["addons"]["items"][0]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} 없음: {v}"))
+    };
+    let v = page_json(&f, "/addons").await;
+    let buy = tool(&v, "echo.buy");
+    assert_eq!(buy["grade"], "money", "선언대로 확정");
+    assert_eq!(buy["can_autonomous"], true, "한도를 선언한 돈 도구");
+    assert_eq!(
+        buy["autonomous"], false,
+        "선언대로 확정해도 자율은 켜지지 않는다"
+    );
+    assert_eq!(tool(&v, "echo.say")["can_autonomous"], false, "읽기");
+    assert_eq!(v["snapshot"]["addons"]["items"][0]["money_daily_max"], 20);
+
+    // 화면의 체크 칸(value="on")이 보내는 그대로.
+    f.send(send(
+        "tool",
+        "tool=echo.buy&grade=money&autonomous=on&unattended=on",
+    ))
+    .await;
+    let v = page_json(&f, "/addons").await;
+    assert!(flash_text(&v).contains("자율"), "{}", flash_text(&v));
+    let buy = tool(&v, "echo.buy");
+    assert_eq!(buy["autonomous"], true, "{buy}");
+    assert_eq!(buy["unattended"], true, "{buy}");
+    assert_eq!(buy["autonomy_paused"], false);
+    let (grade, flags) = {
+        let m = addons.active("echo").unwrap().1;
+        let t = m.tools.iter().find(|t| t.name == "echo.buy").unwrap();
+        addons.grade_of("echo", t)
+    };
+    assert_eq!(grade, crate::addons::policy::Grade::Money);
+    assert!(
+        flags.autonomous && flags.unattended,
+        "서비스가 같은 값을 본다"
+    );
+
+    // 읽기 도구에는 자율을 둘 수 없다(거절하고 바꾸지 않는다).
+    f.send(send("tool", "tool=echo.say&grade=read&autonomous=on"))
+        .await;
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(tool(&v, "echo.say")["autonomous"], false);
+    assert!(!flash_text(&v).is_empty());
+
+    // 엄격 모드면 켜 둔 자율이 멈춘 것으로 보인다.
+    crate::security::set_mode(
+        &f.state.store(),
+        crate::security::Mode::Strict,
+        "test",
+        Utc::now(),
+    )
+    .unwrap();
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(tool(&v, "echo.buy")["autonomy_paused"], true);
+
+    // 체크를 빼고 보내면(칸이 오지 않는다) 자율이 꺼진다. "사람 없이도"도 자율 없이는 돈 도구에 남지 않는다.
+    f.send(send("tool", "tool=echo.buy&grade=money&unattended=on"))
+        .await;
+    let v = page_json(&f, "/addons").await;
+    let buy = tool(&v, "echo.buy");
+    assert_eq!(buy["autonomous"], false, "{buy}");
+    assert_eq!(buy["unattended"], false, "{buy}");
+
+    // 돈 동작 하루 상한.
+    f.send(send("limit", "money_daily_max=42")).await;
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(v["snapshot"]["addons"]["items"][0]["money_daily_max"], 42);
+    assert_eq!(addons.money_daily_max("echo"), 42);
+    f.send(send("limit", "money_daily_max=501")).await;
+    let v = page_json(&f, "/addons").await;
+    assert_eq!(
+        v["snapshot"]["addons"]["items"][0]["money_daily_max"], 42,
+        "범위 밖은 받지 않는다"
+    );
+    assert!(!flash_text(&v).is_empty());
 }
 
 /// 설정 파일이 애드온을 껐으면 화면 자료가 그것을 알린다(관리 화면은 켤 수 없다).
@@ -1081,6 +2122,98 @@ async fn unknown_paths_answer_not_found_to_json() {
     assert_eq!(r.status(), StatusCode::OK);
 }
 
+/// 관리 화면 "로그인"(결정 0080): 계정의 이름표, 영역에 호스트 넣기·빼기, 로그인됨으로 표시, 잊기.
+#[tokio::test]
+async fn logins_page_edits_labels_realms_and_state() {
+    use crate::browser::fake::{FakeBrowser, FakeNotifier, FakeSecrets};
+    use crate::browser::logins::{LoginsConfig, SiteLogins};
+    let f = fixture().await;
+    f.log_in();
+    // 브라우저가 꺼져 있으면 계정이 없다.
+    let v = page_json(&f, "/logins").await;
+    assert_eq!(v["page"], "logins");
+    assert_eq!(v["extra"]["enabled"], false);
+
+    let logins = Arc::new(SiteLogins::new(
+        Arc::new(FakeBrowser::default()),
+        Arc::new(FakeSecrets::default()),
+        f.state.store.clone(),
+        Arc::new(FakeNotifier::default()),
+        None,
+        crate::browser::sites::builtin(),
+        LoginsConfig {
+            form_base: format!("http://{HOST}"),
+            input_ttl: chrono::Duration::minutes(10),
+            approval_ttl: chrono::Duration::minutes(30),
+        },
+    ));
+    f.state.set_logins(logins.clone());
+    let account = |v: &Value| v["extra"]["accounts"][0].clone();
+    let v = page_json(&f, "/logins").await;
+    assert_eq!(v["extra"]["enabled"], true);
+    let a = account(&v);
+    assert_eq!(
+        (a["id"].as_str(), a["state_label"].as_str()),
+        (Some("quasarzone"), Some("모름"))
+    );
+    assert_eq!(a["can_confirm"], true);
+
+    let send = async |path: &str, form: &str| {
+        let r = f
+            .send(post(path, true, &format!("csrf={CSRF}{form}")))
+            .await;
+        assert_eq!(location(&r), "/logins", "{path}");
+    };
+    send("/logins/quasarzone/label", "&label=main").await;
+    send("/logins/quasarzone/realm", "&host=Auth.IDP-example.net").await;
+    // 공용 접미사, 이미 든 호스트, 모르는 계정은 바꾸지 않는다.
+    send("/logins/quasarzone/realm", "&host=co.kr").await;
+    send("/logins/quasarzone/realm", "&host=auth.idp-example.net").await;
+    send("/logins/no..such/realm", "&host=x.example.com").await;
+    let a = account(&page_json(&f, "/logins").await);
+    assert_eq!(a["label"], "main");
+    assert_eq!(a["name"], "main");
+    assert_eq!(a["realm"], serde_json::json!(["auth.idp-example.net"]));
+    assert!(
+        logins
+            .site("quasarzone")
+            .unwrap()
+            .in_realm("auth.idp-example.net")
+    );
+
+    send("/logins/quasarzone/confirm", "").await;
+    let a = account(&page_json(&f, "/logins").await);
+    assert_eq!(a["state_label"], "로그인됨");
+    assert_eq!(a["can_confirm"], false);
+    assert!(!a["last_login"].as_str().unwrap().is_empty());
+
+    send(
+        "/logins/quasarzone/realm/remove",
+        "&host=auth.idp-example.net",
+    )
+    .await;
+    send("/logins/quasarzone/forget", "").await;
+    let a = account(&page_json(&f, "/logins").await);
+    assert_eq!(a["realm"], serde_json::json!([]));
+    assert_eq!(
+        a["state_label"], "모름",
+        "내장 사이트는 잊어도 목록에 남고 상태만 지운다"
+    );
+    assert_eq!(a["label"], "main");
+    let acts: Vec<String> = f
+        .state
+        .store()
+        .recent_activity(20)
+        .unwrap()
+        .into_iter()
+        .map(|a| a.kind)
+        .collect();
+    assert!(
+        acts.iter().filter(|k| *k == "login_realm").count() >= 2,
+        "{acts:?}"
+    );
+}
+
 /// 사이트 로그인 입력 링크(결정 0006): 로그인 세션 없이 열리고, 한 번만 쓰이고, 캐시·리퍼러를 남기지 않는다.
 #[tokio::test]
 async fn site_login_link_works_once_without_a_session() {
@@ -1116,6 +2249,8 @@ async fn site_login_link_works_once_without_a_session() {
         "/work",
         "/automation",
         "/browser",
+        "/logins",
+        "/autonomy",
         "/settings",
         "/settings/notify",
         "/settings/work",
@@ -1123,6 +2258,15 @@ async fn site_login_link_works_once_without_a_session() {
         let status = render_within(f.state.clone(), page, 5)
             .unwrap_or_else(|| panic!("{page}: 화면이 끝나지 않는다(저장소 잠금 교착)"));
         assert_eq!(status, StatusCode::OK, "{page}");
+    }
+    // 저장소를 잠근 채 엔진에 알리는 쓰기(결정 0078 A2-다)도 끝난다.
+    for (path, fields) in [
+        ("/autonomy/tasks/task-x/stop", ""),
+        ("/tasks/task-x/cancel", ""),
+    ] {
+        let status = post_within(f.state.clone(), path, fields, 5)
+            .unwrap_or_else(|| panic!("{path}: 끝나지 않는다(저장소 잠금 교착)"));
+        assert_eq!(status, StatusCode::SEE_OTHER, "{path}");
     }
 
     let r = f.send(get("/site-login/nope", false)).await;
@@ -1427,6 +2571,7 @@ async fn goals_show_on_the_work_page_and_can_be_abandoned() {
                 deadline: None,
                 interests: None,
                 review_every_hours: None,
+                kind: None,
             },
             None,
             Utc::now(),
@@ -4818,4 +5963,208 @@ async fn the_prefix_is_saved_under_the_messenger_key_and_the_old_key_is_dropped(
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
     let store = f.state.store();
     assert_eq!(crate::messenger::prefix(&store), None);
+}
+
+/// 로그인 화면의 2단계 수단(결정 0080, C2-나): 순서·발신자 저장, TOTP 비밀은 집 안의 세션에서만 쓰기만, 지우기.
+#[tokio::test]
+async fn logins_page_sets_factors_and_takes_the_totp_secret_only_at_home() {
+    use crate::browser::fake::{FakeBrowser, FakeNotifier, FakeSecrets};
+    use crate::browser::logins::{LoginsConfig, SiteLogins};
+    let f = fixture().await;
+    f.log_in();
+    let secrets = Arc::new(FakeSecrets::default());
+    let logins = Arc::new(SiteLogins::new(
+        Arc::new(FakeBrowser::default()),
+        secrets.clone(),
+        f.state.store.clone(),
+        Arc::new(FakeNotifier::default()),
+        None,
+        crate::browser::sites::builtin(),
+        LoginsConfig {
+            form_base: format!("http://{HOST}"),
+            input_ttl: chrono::Duration::minutes(10),
+            approval_ttl: chrono::Duration::minutes(30),
+        },
+    ));
+    f.state.set_logins(logins.clone());
+    let send = async |path: &str, form: &str| {
+        let r = f
+            .send(post(path, true, &format!("csrf={CSRF}{form}")))
+            .await;
+        assert_eq!(location(&r), "/logins", "{path}");
+    };
+    let factors =
+        async || page_json(&f, "/logins").await["extra"]["accounts"][0]["factors"].clone();
+    assert_eq!(factors().await["order"], "card");
+
+    send(
+        "/logins/quasarzone/factors",
+        "&order=mail_totp&mail_sender=%40bank.example",
+    )
+    .await;
+    let x = factors().await;
+    assert_eq!(
+        (x["order"].as_str(), x["mail_sender"].as_str()),
+        (Some("mail_totp"), Some("@bank.example"))
+    );
+    // 모르는 순서, 꼴이 틀린 발신자는 바꾸지 않는다.
+    send("/logins/quasarzone/factors", "&order=sms&mail_sender=").await;
+    send("/logins/quasarzone/factors", "&order=mail&mail_sender=bank").await;
+    assert_eq!(factors().await["order"], "mail_totp");
+
+    use crate::browser::logins::SecretStore as _;
+    const SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    let name = crate::browser::logins::factors::totp_credential("site-quasarzone");
+    // 밖에서 온 요청이나 밖에서 로그인한 세션은 넣지 못한다(집 안 주소로 온 밖의 세션은 문지기가 먼저 막는다).
+    let outside_ip = crate::public::Origin::External(std::net::IpAddr::from([8, 8, 8, 8]));
+    let home_ip = crate::public::Origin::Local(std::net::IpAddr::from([127, 0, 0, 1]));
+    assert!(super::logins::home_only(&f.state, SID, outside_ip).is_err());
+    assert!(super::logins::home_only(&f.state, SID, home_ip).is_ok());
+    f.state
+        .sessions
+        .lock()
+        .unwrap()
+        .get_mut(SID)
+        .unwrap()
+        .external = true;
+    assert!(super::logins::home_only(&f.state, SID, home_ip).is_err());
+    let _ = f
+        .send(post(
+            "/logins/quasarzone/totp",
+            true,
+            &format!("csrf={CSRF}&secret={SECRET}"),
+        ))
+        .await;
+    assert!(!secrets.exists(&name), "밖의 세션은 넣지 못한다");
+    f.state
+        .sessions
+        .lock()
+        .unwrap()
+        .get_mut(SID)
+        .unwrap()
+        .external = false;
+    send("/logins/quasarzone/totp", "&secret=not-base32!").await;
+    assert!(!secrets.exists(&name));
+    send("/logins/quasarzone/totp", &format!("&secret={SECRET}")).await;
+    assert!(secrets.exists(&name));
+    // 화면 자료에는 들어 있는지만 있다.
+    let v = page_json(&f, "/logins").await;
+    assert_eq!(v["extra"]["accounts"][0]["factors"]["totp"], true);
+    assert!(!v.to_string().contains(SECRET), "화면 자료에 비밀이 없다");
+    let acts = serde_json::to_string(&f.state.store().recent_activity(50).unwrap()).unwrap();
+    assert!(!acts.contains(SECRET));
+
+    send("/logins/quasarzone/totp/remove", "").await;
+    assert!(!secrets.exists(&name));
+    assert_eq!(factors().await["totp"], false);
+}
+
+mod recipe;
+/// 로그인 수단(결정 0080 C4).
+mod via;
+
+/// 맡은 구역(결정 0078 A4): 만들기·덮어쓰기·지금 점검·그만 맡기기·자동 좁히기 설정의 폼 왕복.
+#[tokio::test]
+async fn autonomy_zone_forms_create_override_review_close_and_set_narrowing() {
+    use crate::bounds::{Item, Level};
+    let f = fixture().await;
+    f.log_in();
+    let form = |path: &str, fields: &str| post(path, true, &format!("csrf={CSRF}{fields}"));
+
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(v["extra"]["zones"]["count"], 0);
+    assert_eq!(v["extra"]["narrow"]["on"], true);
+    f.send(form(
+        "/autonomy/zones",
+        "&title=%EC%A7%91&review_every_hours=abc",
+    ))
+    .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("시간 수"), "{}", flash_text(&v));
+    let r = f
+        .send(form(
+            "/autonomy/zones",
+            "&title=%EC%A7%91+%EA%B4%80%EB%A6%AC&purpose=x&interests=a%0Ab&review_every_hours=12",
+        ))
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let g = f.state.store().goals(false).unwrap().remove(0);
+    assert_eq!(g.kind, lucia_store::GoalKind::Zone);
+    assert_eq!((g.title.as_str(), g.review_every_hours), ("집 관리", 12));
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("맡은 구역을 만들었습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    assert_eq!(
+        v["extra"]["zones"]["items"][0]["interests"],
+        serde_json::json!(["a", "b"])
+    );
+
+    // 덮어쓰기: 넓히는 것만 남고, 모르는 항목은 거절한다.
+    let path = format!("/autonomy/zones/{}/overrides", g.id);
+    f.send(form(&path, "&goal_create=quiet&notes=")).await;
+    let zone =
+        crate::bounds::zones::from_goal(&f.state.store().goal(&g.id).unwrap().unwrap()).unwrap();
+    assert_eq!(zone.overrides.get(&Item::GoalCreate), Some(&Level::Quiet));
+    let v = page_json(&f, "/autonomy").await;
+    assert_eq!(
+        v["extra"]["zones"]["items"][0]["overrides"][0]["item"],
+        "goal_create"
+    );
+    f.send(form(&path, "&nope=quiet")).await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(flash_text(&v).contains("모르는 항목"), "{}", flash_text(&v));
+    f.send(form(&path, "")).await;
+    let zone =
+        crate::bounds::zones::from_goal(&f.state.store().goal(&g.id).unwrap().unwrap()).unwrap();
+    assert!(zone.overrides.is_empty(), "빈 폼이면 모두 틀대로");
+
+    // 구역은 완료로 닫지 않는다.
+    f.send(form(&format!("/goals/{}/done", g.id), "")).await;
+    assert!(f.state.store().goal(&g.id).unwrap().unwrap().status.open());
+
+    // 지금 점검.
+    f.send(form(&format!("/autonomy/zones/{}/review", g.id), ""))
+        .await;
+    let next = f
+        .state
+        .store()
+        .goal(&g.id)
+        .unwrap()
+        .unwrap()
+        .next_review_at
+        .unwrap();
+    assert!(next <= Utc::now() + chrono::Duration::minutes(1));
+
+    // 자동 좁히기 설정.
+    f.send(form("/autonomy/narrow", "&on=1&undos=99&days=7"))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("고치지 못했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    f.send(form("/autonomy/narrow", "&on=1&undos=3&days=5"))
+        .await;
+    let s = crate::bounds::narrow::settings(&f.state.store());
+    assert_eq!((s.on, s.undos, s.days), (true, 3, 5));
+    f.send(form("/autonomy/narrow", "&on=0")).await;
+    assert!(!crate::bounds::narrow::settings(&f.state.store()).on);
+
+    // 그만 맡기기: 닫히고, 두 번은 하지 않는다.
+    f.send(form(&format!("/autonomy/zones/{}/close", g.id), ""))
+        .await;
+    assert!(!f.state.store().goal(&g.id).unwrap().unwrap().status.open());
+    f.send(form(&format!("/autonomy/zones/{}/close", g.id), ""))
+        .await;
+    let v = page_json(&f, "/autonomy").await;
+    assert!(
+        flash_text(&v).contains("그만 맡기지 못했습니다"),
+        "{}",
+        flash_text(&v)
+    );
+    assert_eq!(v["extra"]["zones"]["count"], 0);
 }

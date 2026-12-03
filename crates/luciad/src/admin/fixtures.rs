@@ -27,7 +27,7 @@ use super::snapshot::{ActivityFilter, Flash, Page, Snapshot};
 use super::spa::{self, Standalone};
 use super::{AdminState, current_session, extra, setup};
 
-mod samples;
+pub(super) mod samples;
 
 /// 상태 묶음의 이름. `stress`는 `full`을 길고 많은 데이터로 부풀린 것이다(배치 검사용).
 pub const SETS: [&str; 6] = ["healthy", "fresh", "troubled", "full", "alt", "open"];
@@ -105,9 +105,57 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
                 true,
             ),
             Page::Browser => extra::browser_sites(),
+            // 로그인(결정 0080): 계정은 스냅숏의 브라우저 묶음에서 온다(꺼져 있으면 없다).
+            Page::Logins => {
+                let mut x =
+                    super::logins::extra(s.browser.as_ref().map(|b| b.sites.as_slice()), s.tz);
+                // 세션 지키기(결정 0080 C3).
+                let sessions = super::logins_keep::samples(&x, s.now);
+                super::logins_keep::attach(
+                    &mut x,
+                    &sessions,
+                    super::logins_keep::Keeping {
+                        stash: true,
+                        night: true,
+                    },
+                    s.tz,
+                );
+                x
+            }
             Page::Thinking => {
                 super::thinking::extra(&samples::thinking(s, samples::ThinkingShape::Plain))
             }
+            // 자율(결정 0078): 막 설치한 상태(세트 fresh)는 장부와 의제가 비어 있다. 의제(A2-나)는 묶음마다 꼴이
+            // 다르다: healthy 몇 개, troubled 외부 글 출처·깨울 조건, full·open(·stress) 한도 가까이, alt 닫힌 것만.
+            Page::Autonomy => {
+                use super::bounds::AgendaShape;
+                let marked = s.profile.name.starts_with("qz-");
+                let agenda = if s.activity.is_empty() {
+                    AgendaShape::Empty
+                } else if marked && s.security_mode == crate::security::Mode::Strict {
+                    AgendaShape::ClosedOnly
+                } else if marked {
+                    AgendaShape::Many
+                } else if s.discord.owner.is_none() {
+                    AgendaShape::External
+                } else {
+                    AgendaShape::Few
+                };
+                super::bounds::extra(&super::bounds::sample(
+                    s.now,
+                    s.tz,
+                    marked,
+                    s.activity.is_empty(),
+                    agenda,
+                ))
+            }
+            // 꿈(결정 0079): 막 설치한 상태(세트 fresh)는 꾼 적이 없다.
+            Page::Dreams => super::dreams::extra(&super::dreams::sample(
+                s.now,
+                s.tz,
+                s.profile.name.starts_with("qz-"),
+                s.activity.is_empty(),
+            )),
             _ => Value::Null,
         };
         add(page.path(), page.path(), 200, page, Some(&flash), extra);
@@ -159,6 +207,20 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
         Page::Memory,
         None,
         extra::memory_entry(&entry, &revisions),
+    );
+    // 보관함에 있는 항목(결정 0079): 되살리기 단추가 보인다.
+    let archived = s
+        .archived_memories
+        .first()
+        .cloned()
+        .unwrap_or_else(|| samples::healthy().archived_memories[0].clone());
+    add(
+        "memory/archived",
+        &format!("/memory/{}", archived.slug),
+        200,
+        Page::Memory,
+        None,
+        extra::memory_entry(&archived, &revisions[..1]),
     );
     add(
         "memory/missing",
@@ -305,13 +367,56 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
         // 넘겨받는 중이 아니면 탭 목록이 없다(처리기와 같다).
         let shown: &[crate::browser::Tab] = if left.is_some() { &tabs } else { &[] };
         let refresh = (auto && left.is_some()).then_some(3);
+        // 결정 0080 C4: 넣기 단추·연장·녹화·끌기 시작점. 하는 중이 아니면 처리기처럼 비어 있다.
+        let account = || (samples::q("hand-account"), samples::q("hand-account-name"));
+        let choices = vec![
+            account(),
+            (
+                samples::q("hand-account-two"),
+                samples::q("hand-account-two-name"),
+            ),
+        ];
+        let fill = |kinds: &[crate::browser::FillKind]| {
+            Some(crate::browser::logins::handover::FillOptions {
+                account: account().0,
+                account_name: account().1,
+                kinds: kinds.to_vec(),
+            })
+        };
+        let more = match name {
+            "handover/active" => extra::HandoverMore {
+                mode: "click".into(),
+                fill: fill(&crate::browser::FillKind::ALL),
+                extends_left: 2,
+                record_choices: choices,
+                ..extra::HandoverMore::default()
+            },
+            "handover/auto" => extra::HandoverMore {
+                mode: "drag".into(),
+                drag: Some((120, 340)),
+                fill: fill(&[
+                    crate::browser::FillKind::Username,
+                    crate::browser::FillKind::Password,
+                ]),
+                extends_left: 0,
+                record: Some(crate::browser::logins::handover::RecordState {
+                    account: account().0,
+                    account_name: account().1,
+                    steps: 3,
+                    skipped: true,
+                    text_skipped: true,
+                }),
+                record_choices: choices,
+            },
+            _ => extra::HandoverMore::default(),
+        };
         add(
             name,
             &url,
             200,
             Page::Browser,
             None,
-            extra::handover(available, left, shown, tab, auto, refresh),
+            extra::handover(available, left, shown, tab, auto, refresh, &more),
         );
     }
     out
@@ -806,6 +911,11 @@ fn answer(state: &AdminState, headers: &HeaderMap, uri: &Uri) -> Option<Response
         .get("x-fixture-set")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("full");
+    // `live`: 시험 데이터 대신 실제 처리기가 임시 저장소로 답한다. 쓴 것이 화면에 다시 보여야 하는 흐름 시험
+    // (`e2e/flows.mjs`의 자율·의제 단계)이 쓴다. 저장소는 그 단계가 끝나면 원래대로 돌려 둔다.
+    if set == "live" {
+        return None;
+    }
     static CACHE: Mutex<BTreeMap<String, Arc<Vec<FixturePage>>>> = Mutex::new(BTreeMap::new());
     let list = CACHE
         .lock()

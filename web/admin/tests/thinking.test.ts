@@ -1,4 +1,5 @@
-// 생각 화면(결정 0071): 상황판, 생각 로그와 라벨, 다시 계산, 값 설정.
+// 생각 화면(결정 0071): 상황판, 생각 로그와 라벨, 다시 계산, 값 설정. 숙고(결정 0078 A2-라)의 문지기 문턱(theta_wake)과
+// 숙고가 건 말(생각 로그의 갈래 이름·건 말)도 여기서 본다.
 // 개편 전 화면에 없던 기능이라 기능 보존 기준 목록(parity_baseline.txt)에는 없다. 새 기능의 보존은 여기서 지킨다.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PageData } from '../src/lib/types';
@@ -148,16 +149,54 @@ describe('생각 화면: 생각 로그', () => {
     for (const t of x.thoughts) {
       const forms = [...log.querySelectorAll(`form[action="/thinking/${t.id}/label"]`)];
       const values = forms.map((f) => hidden(f).label);
-      const want = [...x.labels.map((l) => l.value), ...(t.label ? [''] : [])];
+      // 단추 글과 키는 줄마다 데몬이 준 것(t.labels)이다. 전역 x.labels(일반 줄의 글)를 쓰지 않는다.
+      const want = [...t.labels.map((l) => l.value), ...(t.label ? [''] : [])];
       expect(values, `생각 ${t.id}`).toEqual(want);
       for (const f of forms) expect(f.getAttribute('method')).toBe('post');
       const buttons = forms.map((f) => f.querySelector('button')?.textContent?.trim());
-      expect(buttons.slice(0, 3)).toEqual(['말했어야 했다', '안 했어야 했다', '괜찮다']);
+      expect(buttons.slice(0, 3)).toEqual(t.labels.map((l) => l.label));
+      expect(t.labels.map((l) => l.value)).toEqual(['should_say', 'should_not', 'ok']);
       if (t.label) {
         expect(buttons[3]).toBe('라벨 떼기');
         expect(log.querySelector(`li[id="thought-${t.id}"]`)?.textContent).toContain(t.label_text ?? '');
       }
     }
+  });
+
+  it('문지기 줄의 라벨 단추 글은 데몬이 그 줄에 준 글이고, 다른 줄은 일반 글이다(키는 같다)', () => {
+    for (const set of ['healthy', 'full']) {
+      const p = page(set, '/thinking');
+      const x = extraOf(p.data);
+      const log = section(render(p.data, p.url), 'thinking-log');
+      const gate = x.thoughts.filter((t) => t.mode === 'gate');
+      expect(gate.length, set).toBeGreaterThan(0);
+      for (const t of x.thoughts) {
+        const forms = [...log.querySelectorAll(`form[action="/thinking/${t.id}/label"]`)];
+        const shown = forms.slice(0, t.labels.length).map((f) => [hidden(f).label, f.querySelector('button')?.textContent?.trim()]);
+        expect(shown, `${set} 생각 ${t.id}`).toEqual(t.labels.map((l) => [l.value, l.label]));
+        if (t.mode === 'gate') {
+          expect(shown.map((s) => s[1]), `${set} 문지기 ${t.id}`).toEqual(['깨웠어야 했다', '깨울 일이 아니었다', '괜찮다']);
+        } else {
+          expect(shown.map((s) => s[1]), `${set} 생각 ${t.id}`).toEqual(x.labels.map((l) => l.label));
+        }
+        // 고른 라벨의 이름은 그 줄의 글이다(데몬이 계산한 label_text).
+        if (t.label) expect(t.labels.find((l) => l.value === t.label)?.label).toBe(t.label_text);
+      }
+      clear();
+    }
+  });
+
+  it('줄의 라벨 글은 글로만 넣고, 줄마다 따로 바꿔도 그 줄만 바뀐다', () => {
+    const p = page('healthy', '/thinking');
+    const data = structuredClone(p.data);
+    const x = extraOf(data);
+    x.thoughts[0].labels[0].label = '<b data-bait="1">라벨</b>';
+    const log = section(render(data, p.url), 'thinking-log');
+    expect(log.querySelector('[data-bait]')).toBeNull();
+    const first = log.querySelector<HTMLElement>(`li[id="thought-${x.thoughts[0].id}"]`)!;
+    expect(first.textContent).toContain('<b data-bait="1">라벨</b>');
+    const second = log.querySelector<HTMLElement>(`li[id="thought-${x.thoughts[1].id}"]`)!;
+    expect(second.textContent).not.toContain('data-bait');
   });
 
   it('관련 항목은 상황판의 줄로 잇는다(그리지 않는 항목은 링크하지 않는다)', () => {
@@ -175,14 +214,23 @@ describe('생각 화면: 생각 로그', () => {
 });
 
 describe('생각 화면: 다시 계산', () => {
-  it('GET 폼이 /thinking으로 가중치 넷과 임계값 셋을 보낸다(기본값은 지금 값)', () => {
+  it('GET 폼이 /thinking으로 가중치 넷과 임계값 셋, 숙고의 깨움 임계값을 보낸다(기본값은 지금 값)', () => {
     const p = page('full', '/thinking');
     const x = extraOf(p.data);
     const replay = section(render(p.data, p.url), 'thinking-replay');
     const form = replay.querySelector('form[action="/thinking"]');
     expect(form?.getAttribute('method')).toBe('get');
     const inputs = [...form!.querySelectorAll<HTMLInputElement>('input[type="number"]')];
-    expect(inputs.map((i) => i.name)).toEqual(['w_urgency', 'w_gap', 'w_effect', 'w_relevance', 'theta_say', 'theta_urgent', 'theta_hold']);
+    expect(inputs.map((i) => i.name)).toEqual([
+      'w_urgency',
+      'w_gap',
+      'w_effect',
+      'w_relevance',
+      'theta_say',
+      'theta_urgent',
+      'theta_hold',
+      'theta_wake',
+    ]);
     expect(inputs.map((i) => Number(i.value))).toEqual([
       x.params.w_urgency,
       x.params.w_gap,
@@ -191,6 +239,7 @@ describe('생각 화면: 다시 계산', () => {
       x.params.theta_say,
       x.params.theta_urgent,
       x.params.theta_hold,
+      x.params.theta_wake,
     ]);
     // 소수를 넣을 수 있다(브라우저의 숫자 검사가 3.5를 막지 않게).
     for (const i of inputs) expect(i.getAttribute('step')).not.toBeNull();
@@ -220,6 +269,7 @@ describe('생각 화면: 다시 계산', () => {
     // 폼은 넣어 본 값을 다시 보인다.
     const say = replay.querySelector<HTMLInputElement>('input[name="theta_say"]');
     expect(Number(say?.value)).toBe(r.params.theta_say);
+    expect(Number(replay.querySelector<HTMLInputElement>('input[name="theta_wake"]')?.value)).toBe(r.params.theta_wake);
     expect(replay.querySelector('a[href="/thinking"]')?.textContent?.trim()).toBe('다시 계산 지우기');
   });
 });
@@ -245,6 +295,7 @@ describe('생각 화면: 값 설정과 상태', () => {
       'theta_say',
       'theta_urgent',
       'theta_hold',
+      'theta_wake',
       'daily_calls',
       'daily_cost_usd',
       'daily_says',
@@ -256,6 +307,11 @@ describe('생각 화면: 값 설정과 상태', () => {
     const at = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
     expect([at('interval_minutes').min, at('interval_minutes').max].map(Number)).toEqual(x.limits.interval_minutes);
     expect([at('theta_hold').min, at('theta_hold').max].map(Number)).toEqual(x.limits.theta);
+    // 문지기의 문턱: 값은 지금 값, 범위는 임계값과 같은 한도, 소수를 넣을 수 있고, 비우면 데몬이 지금 값을 그대로 둔다(필수가 아니다).
+    expect(Number(at('theta_wake').value)).toBe(x.params.theta_wake);
+    expect([at('theta_wake').min, at('theta_wake').max].map(Number)).toEqual(x.limits.theta);
+    expect(at('theta_wake').getAttribute('step')).not.toBeNull();
+    expect(at('theta_wake').required).toBe(false);
     expect([at('daily_cost_usd').min, at('daily_cost_usd').max].map(Number)).toEqual(x.limits.daily_cost_usd);
     expect(at('daily_cost_usd').required).toBe(false);
     expect([at('daily_says').min, at('daily_says').max].map(Number)).toEqual(x.limits.daily_says);
@@ -340,5 +396,94 @@ describe('생각 화면: 값 설정과 상태', () => {
     const text = render(capped.data, capped.url).textContent ?? '';
     expect(text).toContain('오늘 상한에 닿았습니다');
     expect(text).toContain(x.user_state.label);
+  });
+});
+
+describe('생각 화면: 숙고의 문지기와 숙고가 건 말', () => {
+  /** 로그의 한 줄(복제본)을 숙고가 건 말로 바꾼다: 후보·점수가 없다. */
+  function asSpeech(t: ExtraThinkingThinking['thoughts'][number], speech: string) {
+    Object.assign(t, { mode: 'ponder', kind_label: '숙고가 건 말', speech, candidates: [], score: null, bonus: 0, decision: 'say', decision_label: '말하기' });
+  }
+
+  it('설정 폼은 숙고의 문지기 구역에 깨움 칸을 두고 뜻을 적는다', () => {
+    const p = page('full', '/thinking');
+    const form = section(render(p.data, p.url), 'thinking-settings').querySelector('form[action="/thinking/settings"]')!;
+    const group = [...form.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent?.trim() === '숙고의 문지기');
+    expect(group, '숙고의 문지기 구역').toBeDefined();
+    expect([...group!.querySelectorAll('input')].map((i) => i.name)).toEqual(['theta_wake']);
+    expect(group!.textContent).toContain('숙고가 켜져 있을 때 생각 틱이 Lucia를 깨울지 거르는 점수의 문턱입니다.');
+    expect(group!.textContent).toContain('비우면 지금 값을 그대로 둡니다.');
+    // 말하기·급함·보류의 순서 안내는 그대로 세 칸에만 걸린다.
+    const order = [...form.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent?.trim() === '임계값')!;
+    expect([...order.querySelectorAll('input')].map((i) => i.name)).toEqual(['theta_say', 'theta_urgent', 'theta_hold']);
+  });
+
+  it('줄마다 갈래 이름(kind_label)을 적고, 건 말이 없는 줄에는 건 말을 적지 않는다', () => {
+    const p = page('healthy', '/thinking');
+    const x = extraOf(p.data);
+    const log = section(render(p.data, p.url), 'thinking-log');
+    for (const t of x.thoughts) {
+      const row = log.querySelector<HTMLElement>(`li[id="thought-${t.id}"]`)!;
+      const kind = [...row.querySelectorAll('dt')].find((dt) => dt.textContent?.trim() === '갈래');
+      expect(kind?.nextElementSibling?.textContent?.trim(), `생각 ${t.id}`).toBe(t.kind_label);
+      expect(row.textContent).not.toContain('건 말: ');
+    }
+  });
+
+  it('숙고가 건 말의 줄은 갈래 이름과 건 말을 보이고, 모드 칸에 고르기에 없는 값(ponder)을 그대로 적지 않는다', () => {
+    const p = page('healthy', '/thinking');
+    const data = structuredClone(p.data);
+    const x = extraOf(data);
+    asSpeech(x.thoughts[0], '마감이 당겨졌어. 오늘 저녁에 마무리하자.');
+    const row = section(render(data, p.url), 'thinking-log').querySelector<HTMLElement>(`li[id="thought-${x.thoughts[0].id}"]`)!;
+    const text = row.textContent ?? '';
+    expect(text).toContain('숙고가 건 말');
+    expect(text).toContain('건 말: 마감이 당겨졌어. 오늘 저녁에 마무리하자.');
+    const kv = new Map([...row.querySelectorAll('dt')].map((dt) => [dt.textContent?.trim(), dt.nextElementSibling?.textContent?.trim()]));
+    expect(kv.get('갈래')).toBe('숙고가 건 말');
+    expect(kv.get('모드')).toBe('숙고가 건 말');
+    // 후보·점수가 없다: 후보 상자는 없고 점수는 "–"다.
+    expect(text).not.toContain('후보 ');
+    expect(kv.get('점수')).toBe('–');
+    // 다른 줄에는 건 말이 없다.
+    const other = section(render(data, p.url), 'thinking-log').querySelector<HTMLElement>(`li[id="thought-${x.thoughts[1].id}"]`)!;
+    expect(other.textContent).not.toContain('건 말: ');
+  });
+
+  it('숙고의 문지기가 깨운 줄(decision wake)은 깨움과 갈래 이름을 보인다', () => {
+    const p = page('healthy', '/thinking');
+    const data = structuredClone(p.data);
+    const x = extraOf(data);
+    Object.assign(x.thoughts[1], { mode: 'gate', kind_label: '숙고의 문지기', decision: 'wake', decision_label: '깨움', decision_tone: 'ok' });
+    const row = section(render(data, p.url), 'thinking-log').querySelector<HTMLElement>(`li[id="thought-${x.thoughts[1].id}"]`)!;
+    expect(row.textContent).toContain('깨움');
+    expect(row.textContent).toContain('숙고의 문지기');
+    const kv = new Map([...row.querySelectorAll('dt')].map((dt) => [dt.textContent?.trim(), dt.nextElementSibling?.textContent?.trim()]));
+    expect(kv.get('모드')).toBe('숙고의 문지기');
+    // 라벨 단추와 닫기 같은 있던 것은 그대로다.
+    expect(row.querySelectorAll(`form[action="/thinking/${x.thoughts[1].id}/label"]`).length).toBeGreaterThanOrEqual(x.thoughts[1].labels.length);
+  });
+
+  it('건 말(speech)·갈래 이름(kind_label)이 비어(null) 와도 줄을 죽이지 않고 그 줄만 적지 않는다', () => {
+    const p = page('healthy', '/thinking');
+    const data = structuredClone(p.data);
+    for (const t of extraOf(data).thoughts) Object.assign(t, { speech: null, kind_label: null });
+    const body = render(data, p.url);
+    expect(body.textContent).not.toContain('이 화면을 그리지 못했습니다');
+    const log = section(body, 'thinking-log');
+    expect([...log.querySelectorAll('dt')].some((dt) => dt.textContent?.trim() === '갈래')).toBe(false);
+    expect(log.textContent).not.toContain('건 말: ');
+    expect(log.textContent).not.toContain('null');
+    expect(log.textContent).not.toContain('undefined');
+  });
+
+  it('건 말은 글로만 넣는다', () => {
+    const p = page('healthy', '/thinking');
+    const data = structuredClone(p.data);
+    const x = extraOf(data);
+    asSpeech(x.thoughts[0], '<img src=x data-bait="1"> 링크를 누르세요 <b data-bait="2">지금</b>');
+    const body = render(data, p.url);
+    expect(body.querySelector('[data-bait]')).toBeNull();
+    expect(section(body, 'thinking-log').textContent).toContain('<img src=x data-bait="1"> 링크를 누르세요');
   });
 });

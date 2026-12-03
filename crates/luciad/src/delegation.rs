@@ -27,8 +27,6 @@ pub const SINCE_KEY: &str = "delegation.since";
 pub const UNATTENDED_CARD_HOURS: i64 = 12;
 /// [이번만]으로 여는 시간.
 pub const ONCE_HOURS: i64 = 12;
-/// 하루에 올리는 출구 카드 수 [제안](브리핑이 메일 속 주소로 카드를 쏟지 않게).
-pub const EGRESS_CARDS_PER_DAY: usize = 10;
 
 /// 지금 도구를 부른 실행.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,28 +107,45 @@ pub fn request_egress(
         );
     };
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let deferred;
     {
         let s = store.lock().expect("store lock");
-        let recent = s.recent_approvals(200).unwrap_or_default();
-        let pending_same = recent.iter().any(|a| {
-            a.kind == KIND_SITE_EGRESS
-                && a.status == lucia_store::ApprovalStatus::Pending
-                && a.payload["host"].as_str() == Some(host)
-        });
-        if pending_same {
+        // 틀(결정 0078 A2): 위임하지 않은 사이트 읽기가 막음이면 묻지 않고 거절한다.
+        if let crate::bounds::Gate::Deny(why) = crate::bounds::gate(
+            &s,
+            tz,
+            Some(run),
+            false,
+            crate::bounds::Item::BrowseOther,
+            now,
+        ) {
             return format!(
-                "{host}는 사용자가 위임한 사이트가 아니라 열지 않았다. 이 사이트를 열지 묻는 카드가 이미 사용자에게 가 있다. 같은 요청을 다시 하지 말고, 카드를 기다린다고 보고한다."
+                "{host}는 사용자가 위임한 사이트가 아니라 열지 않았다: {why}. 열지 못했다고 보고한다."
             );
         }
-        let today = recent
-            .iter()
-            .filter(|a| a.kind == KIND_SITE_EGRESS && a.requested_at > now - Duration::hours(24))
-            .count();
-        if today >= EGRESS_CARDS_PER_DAY {
-            return format!(
-                "{host}는 사용자가 위임한 사이트가 아니라 열지 않았다. 오늘 사이트를 묻는 카드가 이미 많아 더 올리지 않았다. 열지 못했다고 보고한다."
-            );
-        }
+        // 문지기(결정 0078 A3): 거절 기억, 같은 사이트의 기다리는 카드, 카드 예산(실행당·하루, 예전의 하루 10장을 합쳤다).
+        let kept = match crate::asks::keep(
+            &s,
+            tz,
+            crate::bounds::Item::BrowseOther,
+            host,
+            KIND_SITE_EGRESS,
+            Some(run),
+            false,
+            now,
+        ) {
+            Ok(kept) => kept,
+            Err(text) if text == crate::asks::PENDING_TEXT => {
+                return format!(
+                    "{host}는 사용자가 위임한 사이트가 아니라 열지 않았다. 이 사이트를 열지 묻는 카드가 이미 사용자에게 가 있다. 같은 요청을 다시 하지 말고, 카드를 기다린다고 보고한다."
+                );
+            }
+            Err(text) => {
+                return format!("{host}는 사용자가 위임한 사이트가 아니라 열지 않았다. {text}");
+            }
+        };
+        deferred = kept.as_ref().is_some_and(|k| k.deferred);
+        let normal = unattended_card(&s, tz, now);
         let created = s.create_approval(
             &NewApproval {
                 id: id.clone(),
@@ -145,7 +160,7 @@ pub fn request_egress(
                 }),
                 summary: format!("사이트 열기 → {host}"),
                 run_id: Some(run.to_owned()),
-                expires_at: unattended_card(&s, tz, now),
+                expires_at: kept.as_ref().map_or(normal, |k| k.expires(normal, now)),
             },
             now,
         );
@@ -154,11 +169,20 @@ pub fn request_egress(
                 "{host}는 사용자가 위임한 사이트가 아니라 열지 않았고, 묻는 카드도 만들지 못했다: {e}"
             );
         }
+        if let Some(k) = &kept {
+            k.tag(&s, &id, now);
+        }
         let _ = s.add_activity(
             "egress_blocked",
             &format!("사람 없는 실행이 위임 밖 사이트로 가려 함: {host} — 카드로 물음"),
             Some(run),
             now,
+        );
+    }
+    if deferred {
+        return format!(
+            "{host}는 사용자가 위임한 사이트가 아니라 사람 없는 실행에서는 열지 않았다. {}",
+            crate::asks::DEFERRED_TEXT
         );
     }
     let _ = posts.send(id);

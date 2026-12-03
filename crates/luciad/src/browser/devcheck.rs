@@ -21,6 +21,23 @@
 //!    - 프록시: 사설 주소로 풀리는 이름의 하위 요청·넘겨주기가 막히는지.
 //!    - 내려받기(결정 0057, `LUCIA_BROWSER_CHECK_ONLY=downloads`로 이것만): 브라우저는 받지 않고 시작하려던 주소를
 //!      알리는지(링크 누르기, 파일 주소 바로 열기), PDF 주소가 빈 화면으로 열리는지.
+//!    - 로그인 폼 찾기(결정 0080, `LUCIA_BROWSER_CHECK_ONLY=forms`로 이것만): 프레임 안의 폼(같은 사이트, 로그인 영역
+//!      안의 다른 호스트. 영역 밖이면 넣지 않음), 로그인 단추가 여는 새 창과 가려 둔 폼, 열린 섀도 DOM, 가입 폼이
+//!      곁에 있는 로그인, 폼 밖의 아이디 칸, 비밀번호 바꾸기 폼(넣지 않음), 표지 쿠키로 이미 로그인됨을 아는 것.
+//!    - 2단계 수단(C2-나, `LUCIA_BROWSER_CHECK_ONLY=otp`로 이것만): 데몬과 시험 서버의 TOTP 코드가 같은지(시계),
+//!      실제 로그인 관리자로 저장된 로그인의 코드 단계를 시험 비밀의 TOTP로 카드 없이 넘는 것, 틀린 비밀이면 다음 칸에
+//!      한 번 더 넣고 그래도 안 되면 카드로 묻는 것(비밀은 활동 기록에 없음).
+//!    - 로그인 레시피(결정 0080 C2, `LUCIA_BROWSER_CHECK_ONLY=recipe`로 이것만): 녹화 API로 고르는 대화상자 뒤의 폼·
+//!      프레임 안의 폼·다른 호스트의 폼·새 창의 폼에서 레시피를 만들고 재생, 깨진 변형과 영역 밖([`recipe`]).
+//!    - 기다리는 로그인(결정 0080 C4, `LUCIA_BROWSER_CHECK_ONLY=wait`로 이것만): 비밀번호 뒤 다른 기기 승인 화면(/login28,
+//!      QR 변형)을 알아보는지, 실제 로그인 관리자가 따로 기다려 승인이 오면 로그인됨으로 적는지, 오지 않으면 "사람 필요",
+//!      밤에는 기다리지 않는지, 녹화에 승인 기다리기 단계가 적히는지([`wait`]).
+//!    - 다른 계정으로 로그인(결정 0080 C4, `LUCIA_BROWSER_CHECK_ONLY=via`로 이것만): 그 회사(localhost) 계정의 세션으로
+//!      서비스(127.0.0.1)에 비밀 없이 로그인하는 레시피를 녹화하고(동의 화면은 카드), 재생하고, 그 회사 세션이 풀렸으면
+//!      그 계정부터 다시 로그인하는지([`via`]).
+//!    - 넘겨받기 고치기(결정 0080 C4, PoC PR6, `LUCIA_BROWSER_CHECK_ONLY=handover`로 이것만): 끌기·오른쪽 누르기·
+//!      길게 누르기와 새 키, 저장된 값 넣기의 칸·호스트 확인(iframe·새 창 포함), 좌표·초점을 레시피 이름으로, 화면 밀어
+//!      주기와 가상 인증기(패스키)는 재기만([`handover`]).
 //!
 //! Chrome은 루프백을 프록시로 보내지 않으므로 시험 페이지에 바로 닿는다. 그래서 이 점검만 시험 출처를 주소
 //! 검사에서 뺀다([`Egress::with_dev_origin`]).
@@ -40,15 +57,40 @@ use super::tools::{Gate, classify, classify_focus, classify_hit};
 use super::{Act, Browser, BrowserError, Element, Expect, Focus, LoginResult, PageView, Point};
 use crate::config::Config;
 
+/// 넘겨받기 고치기 점검(결정 0080 C4, PoC PR6).
+mod handover;
+mod recipe;
+/// 세션 지키기 점검(결정 0080 C3).
+mod stash;
+/// 다른 계정으로 로그인 점검(결정 0080 C4).
+mod via;
+/// 기다리는 로그인 점검(결정 0080 C4).
+mod wait;
+
 const FIXTURE_USER: &str = "tester";
 const FIXTURE_PASSWORD: &str = "fixture pw-1";
 const FIXTURE: &str = "http://127.0.0.1:8000";
 
 /// 시험용 서버(VM 안 127.0.0.1:8000).
 const FIXTURE_SERVER: &str = r#"# lucia-fixture: 시험용 로그인·동작 페이지
-import http.server, urllib.parse
+import http.server, json, urllib.parse
 USER, PW = "tester", "fixture pw-1"
 POSTS = [0]
+# /login28: 비밀번호 뒤 다른 기기 승인 대기(결정 0080 C4). 승인은 12초 뒤 저절로 온다(never=1이면 오지 않는다).
+APPROVE = {"at": 0.0}
+APPROVE28 = """<!doctype html><meta charset=utf-8><title>앱 승인</title><p>카카오톡 앱에서 로그인 요청을 승인해 주세요.</p>%s
+<script>setInterval(()=>fetch('/approve28/state').then(r=>r.text()).then(t=>{if(t==='ok')location.href='/approve28/done'}),1000)</script>"""
+QR28 = '<canvas width=200 height=200 style="width:200px;height:200px;background:black"></canvas>'
+# 다른 계정으로 로그인(결정 0080 C4): 서비스는 127.0.0.1, 그 회사는 localhost(다른 사이트). 동의는 처음 한 번만.
+CONSENT = [False]
+SVC = """<!doctype html><meta charset=utf-8><title>쇼핑 로그인</title><p>쇼핑에 로그인하세요</p>
+<button type=button onclick="location.href='http://localhost:8000/oauth'">회사로 로그인</button>"""
+CONSENT_PAGE = """<!doctype html><meta charset=utf-8><title>동의</title><p>쇼핑이 회사 계정의 다음 정보를 요청합니다: 닉네임, 이메일.</p>
+<button type=button onclick="location.href='/consent-ok'">동의하고 계속하기</button>"""
+COMPANY = """<!doctype html><meta charset=utf-8><title>회사 로그인</title>
+<form method=post action=/company-login><div><input name=login_id autocomplete=username placeholder=아이디></div>
+<div><input type=password name=password placeholder=비밀번호></div><button>로그인</button></form>
+<p class=invalid-feedback>%s</p>"""
 PAGE = """<!doctype html><meta charset=utf-8><title>시험 로그인</title>
 <form id=frm method=post action=/login>
 <input id=login_id name=login_id type=text oninput="t()">
@@ -98,6 +140,17 @@ OTP = """<!doctype html><meta charset=utf-8><title>시험 인증</title>
 <form method=post action=/otp><label for=otp>인증 번호</label>
 <input id=otp name=otp inputmode=numeric autocomplete=one-time-code maxlength=6>
 <button>확인</button></form><p class=invalid-feedback>%s</p>"""
+# /login27 → /totp: 2단계 수단(C2-나). RFC 6238 부록 B의 시험 비밀로 지금 칸과 앞뒤 한 칸의 코드를 받는다.
+import base64, hashlib, hmac, struct, time
+TOTP_KEY = base64.b32decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+def totp_ok(code):
+    now = int(time.time()) // 30
+    for s in (now - 1, now, now + 1):
+        h = hmac.new(TOTP_KEY, struct.pack(">Q", s), hashlib.sha1).digest()
+        o = h[-1] & 15
+        if code == "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 1000000): return True
+    return False
+TOTP_PAGE = OTP.replace("action=/otp", "action=/totp")
 ACT = """<!doctype html><meta charset=utf-8><title>시험 동작</title>
 <a id=next href=/page2>다음 쪽</a>
 <button id=more aria-expanded=false onclick="this.setAttribute('aria-expanded','true');document.getElementById('extra').hidden=false">펼쳐 보기</button>
@@ -148,6 +201,92 @@ INNER = """<!doctype html><meta charset=utf-8><title>위젯</title><body style="
 <form method=post action="http://127.0.0.1:8000/login"><input name=login_id placeholder=아이디 style="position:absolute;left:10px;top:110px;width:200px;height:30px"><input type=password name=password placeholder=비밀번호 style="position:absolute;left:10px;top:150px;width:200px;height:30px"></form>
 <div style="height:1500px"></div>
 <script>send.onclick=()=>fetch('http://127.0.0.1:8000/hit',{method:'POST',mode:'no-cors'})</script>"""
+# 결정 0080: 프레임 안의 폼(같은 사이트 /login16, 다른 호스트 /login17), 로그인 단추가 여는 새 창(/login18 → /login19),
+# 가려 둔 폼(/login20, 로그인돼도 그 주소에 머문다), 열린 섀도 DOM(/login21), 가입 폼이 곁에 있는 로그인(/login22),
+# 비밀번호 바꾸기(/login23), 폼 밖의 아이디 칸(/login24).
+FORM2 = """<form method=post action=/login><div><input name=login_id autocomplete=username placeholder=아이디></div>
+<div><input type=password name=password placeholder=비밀번호></div>
+<label><input type=checkbox name=remember> 로그인 상태 유지</label><button>로그인</button></form>"""
+FRAMED = """<!doctype html><meta charset=utf-8><title>시험 프레임 로그인</title><p>아래에서 로그인하세요</p>
+<iframe src="%s" style="width:420px;height:220px;border:0"></iframe>"""
+OPENER = """<!doctype html><meta charset=utf-8><title>시험 새 창 폼</title><p>손님</p>
+<a href=/login19 onclick="window.open('/login19','loginwin','width=500,height=400');return false;">로그인</a>"""
+PAGE19 = PAGE2.replace("action=/login>", "action=/login?popup=1>")
+REVEAL = """<!doctype html><meta charset=utf-8><title>시험 가려 둔 폼</title>
+<button type=button onclick="document.getElementById('m').hidden=false">로그인</button><div id=m hidden>""" + FORM2 + "</div>"
+SHADOW = """<!doctype html><meta charset=utf-8><title>시험 섀도 로그인</title><div id=host></div>
+<script>document.getElementById('host').attachShadow({mode:'open'}).innerHTML = %s;</script>"""
+TWO = """<!doctype html><meta charset=utf-8><title>시험 로그인과 가입</title>""" + FORM2 + """
+<form method=post action=/post><input name=new_id placeholder=새아이디><input type=password name=p1><input type=password name=p2><button>가입</button></form>"""
+CHANGE = """<!doctype html><meta charset=utf-8><title>시험 비밀번호 바꾸기</title>
+<form method=post action=/post><input name=login_id><input type=password name=old><input type=password name=p1><input type=password name=p2><button>바꾸기</button></form>"""
+OUTSIDE = """<!doctype html><meta charset=utf-8><title>시험 폼 밖 아이디</title><input id=u autocomplete=username placeholder=아이디>
+<form id=f method=post action=/login><input type=hidden name=login_id><input type=password name=password>
+<label><input type=checkbox name=remember> 로그인 상태 유지</label><button>로그인</button></form>
+<script>document.getElementById('f').onsubmit=function(){ this.elements['login_id'].value=document.getElementById('u').value; }</script>"""
+# 결정 0080 C4(PoC PR6): 끌어서 맞추는 슬라이더(/login29). pointer 이벤트로 손잡이를 끝까지, 움직임 세 번 이상
+# 끌어야 통과한다. /login30은 오른쪽 누르기·길게 누르기를 알아보는 판과 저장된 값 넣기의 칸(아이디·비밀번호·메모,
+# 다른 사이트 iframe의 로그인 폼, 새 창 단추). /webauthn은 가상 인증기로 패스키 만들기·쓰기를 해 보는 페이지.
+SLIDER = """<!doctype html><meta charset=utf-8><title>시험 슬라이더</title>
+<style>body{margin:0} #track{position:absolute;left:40px;top:120px;width:300px;height:40px;background:#ddd} #knob{position:absolute;left:0;top:0;width:40px;height:40px;background:#36c;touch-action:none}</style>
+<p id=r>밀어서 맞추세요</p><div id=track><div id=knob></div></div>
+<script>
+const k = document.getElementById('knob'), r = document.getElementById('r'), max = 260;
+let down = null, moves = 0, pos = 0;
+k.addEventListener('pointerdown', e => { down = e.clientX - pos; moves = 0; k.setPointerCapture(e.pointerId); });
+k.addEventListener('pointermove', e => { if (down === null || !(e.buttons & 1)) return; moves++; pos = Math.max(0, Math.min(max, e.clientX - down)); k.style.left = pos + 'px'; });
+k.addEventListener('pointerup', e => { if (down === null) return; down = null; if (pos >= max - 2 && moves >= 3) r.textContent = '통과 ' + moves; else { r.textContent = '다시 ' + moves; pos = 0; k.style.left = '0px'; } });
+</script>"""
+PAD = """<!doctype html><meta charset=utf-8><title>시험 누르기 방식</title>
+<style>body{margin:0} #r{position:absolute;left:40px;top:0;margin:8px 0} #pad{position:absolute;left:40px;top:60px;width:400px;height:100px;background:#eee} .f{position:absolute;left:40px;width:200px;height:28px} #poke{position:absolute;left:480px;top:60px;width:120px;height:40px} #open{position:absolute;left:480px;top:120px;width:120px;height:40px} #fr{position:absolute;left:40px;top:340px;width:420px;height:220px;border:0}</style>
+<p id=r></p><div id=pad>여기를 누르세요</div>
+<input id=u class=f style="top:200px" name=login_id autocomplete=username placeholder=아이디>
+<input id=p class=f style="top:240px" type=password name=password placeholder=비밀번호>
+<input id=memo class=f style="top:280px" placeholder=메모>
+<iframe id=fr src="http://localhost:8000/login30?form=1"></iframe>
+<button id=poke type=button onclick="this.style.background = this.style.background ? '' : 'orange'">색 바꾸기</button>
+<button id=open type=button onclick="window.open('/login30?form=1', 'hand', 'width=500,height=400')">새 창</button>
+<script>
+const s = {context: 0, right: 0, clicks: 0, hold_ms: null}, r = document.getElementById('r'), pad = document.getElementById('pad');
+const show = () => { r.textContent = JSON.stringify(s); };
+let t0 = 0;
+pad.addEventListener('contextmenu', e => { e.preventDefault(); s.context++; show(); });
+pad.addEventListener('mousedown', e => { if (e.button === 2) { s.right++; show(); } });
+pad.addEventListener('pointerdown', e => { if (e.button === 0) t0 = performance.now(); });
+pad.addEventListener('pointerup', e => { if (e.button === 0 && t0) { s.hold_ms = Math.round(performance.now() - t0); t0 = 0; show(); } });
+pad.addEventListener('click', () => { s.clicks++; show(); });
+show();
+</script>"""
+# 로그인 여부와 관계없이 늘 같은 폼(/login30?form=1: iframe과 새 창 안의 칸).
+PADFORM = """<!doctype html><meta charset=utf-8><title>시험 넣기 폼</title>
+<form method=post action=/login><input name=login_id autocomplete=username placeholder=아이디>
+<input type=password name=password placeholder=비밀번호><button>로그인</button></form>"""
+PASSKEY = """<!doctype html><meta charset=utf-8><title>시험 패스키</title><p id=r>?</p>
+<script>
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+window.passkeyProbe = async () => {
+  const out = {secure: window.isSecureContext, api: !!(window.PublicKeyCredential && navigator.credentials), host: location.host};
+  try {
+    const c = await navigator.credentials.create({publicKey: {challenge: rnd(32), rp: {name: 'lucia devcheck'}, user: {id: rnd(16), name: 'devcheck', displayName: 'devcheck'},
+      pubKeyCredParams: [{type: 'public-key', alg: -7}], authenticatorSelection: {residentKey: 'required', userVerification: 'required'}, timeout: 15000}});
+    out.create = 'ok ' + c.type;
+  } catch (e) { out.create = 'err ' + e.name + ': ' + e.message; }
+  try {
+    const g = await navigator.credentials.get({publicKey: {challenge: rnd(32), userVerification: 'required', timeout: 15000}});
+    out.get = 'ok ' + g.type;
+  } catch (e) { out.get = 'err ' + e.name + ': ' + e.message; }
+  document.getElementById('r').textContent = JSON.stringify(out);
+  return JSON.stringify(out);
+};
+</script>"""
+# 결정 0080 C2: 로그인 폼 앞에 고르는 대화상자가 있는 페이지(/login25, 고르기 전에는 폼이 없다)와
+# 그 [다음] 단추를 없앤 변형(/login26, 레시피 재생이 그 단계에서 깨지는지 본다).
+CHOOSER = """<!doctype html><meta charset=utf-8><title>시험 학교 고르기</title>
+<div id=d role=dialog aria-label="학교 선택"><p>학교를 고르세요</p>
+<select id=school aria-label=학교><option value="">고르기</option><option value=t>시험 학교</option><option value=o>다른 학교</option></select>
+%s</div><div id=m></div>
+<script>function go(){ if(document.getElementById('school').value!=='t') return; document.getElementById('d').hidden=true; document.getElementById('m').innerHTML=%s; }</script>"""
+NEXT = "<button type=button id=next onclick=go()>다음</button>"
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, headers=()):
@@ -158,6 +297,74 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         logged = "lucia_fixture=ok" in (self.headers.get("Cookie") or "")
         path = self.path
+        wrong = "아이디 또는 비밀번호가 다릅니다." if "error=1" in path else ""
+        if path.startswith("/login29"): return self.send(200, SLIDER)
+        if path.startswith("/login30"): return self.send(200, PADFORM if "form=1" in path else PAD)
+        if path.startswith("/webauthn"): return self.send(200, PASSKEY)
+        if path.startswith("/login28"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, PAGE2 % "")
+        approved = APPROVE["at"] and time.time() >= APPROVE["at"]
+        if path.startswith("/approve28/state"): return self.send(200, "ok" if approved else "wait")
+        if path.startswith("/approve28/done"):
+            if not approved: return self.send(302, "", [("Location", "/login28")])
+            APPROVE["at"] = 0.0
+            return self.send(302, "", [("Location", "/"), ("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
+        cookie = self.headers.get("Cookie") or ""
+        if path.startswith("/via-reset"):
+            CONSENT[0] = False; APPROVE["at"] = 0.0; return self.send(200, "<p>reset</p>")
+        if path.startswith("/svc-login"):
+            if "svc_session=ok" in cookie: return self.send(302, "", [("Location", "/svc-home")])
+            return self.send(200, SVC)
+        if path.startswith("/svc-cb"):
+            return self.send(302, "", [("Location", "/svc-home"), ("Set-Cookie", "svc_session=ok; Path=/; Max-Age=3600")])
+        if path.startswith("/svc-home"):
+            return self.send(200, "<title>쇼핑 홈</title><p>%s</p>" % ("쇼핑 로그인됨" if "svc_session=ok" in cookie else "쇼핑 손님"))
+        if path.startswith("/oauth"):
+            if "lucia_company=ok" not in cookie: return self.send(302, "", [("Location", "/company-login")])
+            if CONSENT[0]: return self.send(302, "", [("Location", "http://127.0.0.1:8000/svc-cb")])
+            return self.send(200, CONSENT_PAGE)
+        if path.startswith("/consent-ok"):
+            if "lucia_company=ok" not in cookie: return self.send(302, "", [("Location", "/company-login")])
+            CONSENT[0] = True
+            return self.send(302, "", [("Location", "http://127.0.0.1:8000/svc-cb")])
+        if path.startswith("/company-login"):
+            if "lucia_company=ok" in cookie: return self.send(302, "", [("Location", "/company-home")])
+            return self.send(200, COMPANY % wrong)
+        if path.startswith("/company-home"):
+            return self.send(200, "<title>회사 홈</title><p>%s</p>" % ("회사 로그인됨" if "lucia_company=ok" in cookie else "회사 손님"))
+        if path.startswith("/login16"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, FRAMED % "/login2")
+        if path.startswith("/login17"): return self.send(200, FRAMED % "http://localhost:8000/login2")
+        if path.startswith("/login18"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, OPENER)
+        if path.startswith("/login19"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, PAGE19 % wrong)
+        if path.startswith("/login20"):
+            if logged: return self.send(200, "<title>시험 가려 둔 폼</title><p>로그인됨</p>")
+            return self.send(200, REVEAL)
+        if path.startswith("/login21"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, SHADOW % json.dumps(FORM2))
+        if path.startswith("/login22"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, TWO)
+        if path.startswith("/login23"): return self.send(200, CHANGE)
+        if path.startswith("/login24"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, OUTSIDE)
+        if path.startswith("/login25"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, CHOOSER % (NEXT, json.dumps(FORM2)))
+        if path.startswith("/login26"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, CHOOSER % ("", json.dumps(FORM2)))
+        if path.startswith("/login27"):
+            if logged: return self.send(302, "", [("Location", "/")])
+            return self.send(200, PAGE2 % "")
         if path.startswith("/login3"):
             if logged: return self.send(302, "", [("Location", "/act")])
             return self.send(200, STEP % STEP_SPA)
@@ -170,6 +377,11 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.send(200, PAGE2 % "")
         if path.startswith("/otp"):
             return self.send(200, OTP % ("인증 번호가 다릅니다." if "error=1" in path else ""))
+        if path.startswith("/totp-check"):
+            code = urllib.parse.parse_qs(urllib.parse.urlparse(path).query).get("code", [""])[0]
+            return self.send(200, "<title>totp</title><p>%s</p>" % ("맞음" if totp_ok(code) else "다름"))
+        if path.startswith("/totp"):
+            return self.send(200, TOTP_PAGE % ("인증 번호가 다릅니다." if "error=1" in path else ""))
         if path.startswith("/login11"):
             if logged: return self.send(302, "", [("Location", "/")])
             return self.send(200, PAGE11 % '<input type=image src="/nope.png" alt="" style="width:80px;height:30px">')
@@ -239,6 +451,10 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/post"):
             POSTS[0] += 1; return self.send(302, "", [("Location", "/act")])
         f = urllib.parse.parse_qs(raw)
+        if self.path.startswith("/company-login"):
+            if f.get("login_id") == [USER] and f.get("password") == [PW]:
+                return self.send(302, "", [("Location", "/company-home"), ("Set-Cookie", "lucia_company=ok; Path=/; Max-Age=3600")])
+            return self.send(302, "", [("Location", "/company-login?error=1")])
         if self.path.startswith("/launcher"):
             if f.get("user_id") != [USER] or f.get("user_password") != [PW]:
                 return self.send(200, "<title>login launcher</title><p>현재 입력하신 아이디가 등록되어 있지 않거나, 아이디 또는 비밀번호를 잘못 입력 하셨습니다.</p>")
@@ -249,12 +465,25 @@ class H(http.server.BaseHTTPRequestHandler):
             if f.get("otp") == ["424242"]:
                 return self.send(302, "", [("Location", "/"), ("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
             return self.send(302, "", [("Location", "/otp?error=1")])
+        if self.path.startswith("/totp"):
+            if totp_ok((f.get("otp") or [""])[0]):
+                return self.send(302, "", [("Location", "/"), ("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
+            return self.send(302, "", [("Location", "/totp?error=1")])
         if self.path.startswith("/login4/next"):
             who = (f.get("login_id") or [""])[0].replace("<", "").replace('"', "")
             return self.send(200, PAGE4B % (who, who))
         ok = f.get("login_id") == [USER] and f.get("password") == [PW] and f.get("remember") == ["on"]
         referer = self.headers.get("Referer") or ""
-        back = "/login2" if "login2" in referer else "/login"
+        back = "/login19" if "login19" in referer else "/login2" if "login2" in referer else "/login"
+        # /login19: 새 창 안의 폼. 맞으면 원래 창을 옮기고 스스로 닫는다(결정 0080).
+        if ok and "popup=1" in self.path:
+            return self.send(200, "<title>login done</title><script>opener.location.href='/';self.close();</script>", [("Set-Cookie", "lucia_fixture=ok; Path=/; Max-Age=3600")])
+        # /login28: 비밀번호가 맞으면 다른 기기 승인 대기 화면(결정 0080 C4).
+        if ok and "login28" in referer:
+            APPROVE["at"] = time.time() + (10**9 if "never=1" in referer else 12)
+            return self.send(200, APPROVE28 % (QR28 if "qr=1" in referer else ""))
+        # /login27: 비밀번호가 맞으면 TOTP 단계로(C2-나).
+        if ok and "login27" in referer: return self.send(302, "", [("Location", "/totp")])
         # /login8: 비밀번호가 맞으면 인증 번호 단계로(결정 0017).
         if ok and "login8" in referer: return self.send(302, "", [("Location", "/otp")])
         # /login13: 비밀번호 뒤 사람 확인(캡차) 화면. 비밀번호 칸은 없다(2026-11-18 네이버와 같은 모양).
@@ -277,6 +506,7 @@ fn fixture_site() -> SiteProfile {
         name: "시험 로그인".into(),
         origin: FIXTURE.into(),
         hosts: vec!["127.0.0.1".into()],
+        realm_domain: None,
         login: LoginForm {
             url: format!("{FIXTURE}/login"),
             path: "/login".into(),
@@ -285,6 +515,7 @@ fn fixture_site() -> SiteProfile {
             remember: Some("#login-check".into()),
             submit: Some("#btn-login".into()),
             auto: false,
+            marker_cookie: None,
         },
     }
 }
@@ -294,6 +525,14 @@ fn fixture_generic() -> SiteProfile {
     fixture_generic_at("/login2")
 }
 
+/// 로그인 영역에 다른 호스트를 넣은 일반 프로필(결정 0080): 다른 호스트의 프레임에 든 폼을 본다.
+fn fixture_realm_at(path: &str, more: &[&str], marker: Option<&str>) -> SiteProfile {
+    let mut site = fixture_generic_at(path);
+    site.hosts.extend(more.iter().map(|h| (*h).to_owned()));
+    site.login.marker_cookie = marker.map(str::to_owned);
+    site
+}
+
 fn fixture_generic_at(path: &str) -> SiteProfile {
     let attr = |v: &str| format!("[{}=\"{v}\"]", super::sites::AUTO_ATTR);
     SiteProfile {
@@ -301,6 +540,7 @@ fn fixture_generic_at(path: &str) -> SiteProfile {
         name: "127.0.0.1".into(),
         origin: FIXTURE.into(),
         hosts: vec!["127.0.0.1".into()],
+        realm_domain: None,
         login: LoginForm {
             url: format!("{FIXTURE}{path}"),
             path: path.into(),
@@ -309,6 +549,7 @@ fn fixture_generic_at(path: &str) -> SiteProfile {
             remember: Some(attr("remember")),
             submit: Some(attr("submit")),
             auto: true,
+            marker_cookie: None,
         },
     }
 }
@@ -1003,6 +1244,169 @@ async fn frames_section(browser: &SbxBrowser) -> anyhow::Result<()> {
 
 /// 새 창으로 로그인하는 사이트(결정 0068): 제출이 연 창을 닫지 않고 따라가, 그 창이 보인 오류는 거절로, 원래 창을
 /// 옮기고 닫히면 원래 창으로, 다음 단계를 띄우면 열어 둔 채 사람에게 넘긴다.
+/// 폼 찾기 넓히기(결정 0080): 프레임 안·다른 호스트의 프레임·로그인 단추가 여는 새 창·가려 둔 폼·열린 섀도 DOM,
+/// 가입 폼이 곁에 있는 로그인, 폼 밖의 아이디 칸, "로그인됨" 표지. `LUCIA_BROWSER_CHECK_ONLY=forms`로 이것만 돈다.
+async fn form_login_section(browser: &SbxBrowser) -> anyhow::Result<()> {
+    let logout = async || {
+        let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    };
+    let wrong = |r: &LoginResult| matches!(r, LoginResult::Rejected(why) if why.contains("다릅니다") && !why.contains("wrong pw"));
+
+    // ----- 프레임 안의 폼(같은 사이트) -----
+    logout().await;
+    let framed = fixture_generic_at("/login16");
+    let r = browser.login(&framed, FIXTURE_USER, "wrong pw").await?;
+    check(
+        wrong(&r),
+        "프레임 안의 폼: 틀린 비밀번호는 프레임의 글로 거절",
+        format!("{r:?}"),
+    )?;
+    let r = browser
+        .login(&framed, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    let home = browser.open(&format!("{FIXTURE}/"), None).await?;
+    check(
+        r == LoginResult::LoggedIn && home.text.contains("로그인됨"),
+        "프레임 안의 폼: 찾아서 로그인",
+        format!("{r:?} · {}", home.text),
+    )?;
+    check(
+        browser.login_marks().iter().any(|n| n == "lucia_fixture"),
+        "로그인하면 새로 생긴 쿠키 이름을 표지 후보로 남김",
+        format!("{:?}", browser.login_marks()),
+    )?;
+
+    // ----- 다른 호스트의 프레임(별도 프로세스): 로그인 영역 안일 때만 -----
+    logout().await;
+    let clear_other = async || {
+        let _ = browser
+            .check_call(
+                "Network.deleteCookies",
+                serde_json::json!({"name": "lucia_fixture", "domain": "localhost"}),
+            )
+            .await;
+    };
+    clear_other().await;
+    let outside = fixture_generic_at("/login17");
+    let r = browser
+        .login(&outside, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await;
+    check(
+        r.is_err(),
+        "다른 호스트의 프레임: 로그인 영역 밖이면 넣지 않음",
+        format!("{r:?}"),
+    )?;
+    let realm = fixture_realm_at("/login17", &["localhost"], None);
+    let r = browser.login(&realm, FIXTURE_USER, "wrong pw").await?;
+    check(
+        wrong(&r),
+        "다른 호스트의 프레임: 영역 안이면 찾고, 틀린 비밀번호는 거절",
+        format!("{r:?}"),
+    )?;
+    let r = browser
+        .login(&realm, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    let view = browser.view().await?;
+    check(
+        r == LoginResult::LoggedIn
+            && view
+                .elements
+                .iter()
+                .all(|e| e.value.as_deref() != Some(FIXTURE_USER)),
+        "다른 호스트의 프레임: 그 프레임에 넣고 로그인(바깥 문서의 칸에는 넣지 않음)",
+        format!("{r:?}"),
+    )?;
+    clear_other().await;
+
+    // ----- 로그인 단추가 여는 새 창 안의 폼 -----
+    logout().await;
+    let opener = fixture_generic_at("/login18");
+    let r = browser.login(&opener, FIXTURE_USER, "wrong pw").await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        wrong(&r) && tabs.len() == 1,
+        "새 창 안의 폼: 틀린 비밀번호는 그 창의 글로 거절하고 창을 닫음",
+        format!("{r:?} · 탭 {}개", tabs.len()),
+    )?;
+    let r = browser
+        .login(&opener, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    let home = browser.view().await?;
+    let tabs = browser.handover_tabs().await?;
+    check(
+        r == LoginResult::LoggedIn && home.text.contains("로그인됨") && tabs.len() == 1,
+        "새 창 안의 폼: 로그인 단추를 눌러 열린 창에 넣고 로그인",
+        format!("{r:?} · {} · 탭 {}개", home.url, tabs.len()),
+    )?;
+
+    // ----- 로그인 단추가 여는 가려 둔 폼, "로그인됨" 표지 -----
+    logout().await;
+    let reveal = fixture_realm_at("/login20", &[], Some("lucia_fixture"));
+    let r = browser.login(&reveal, FIXTURE_USER, "wrong pw").await?;
+    check(
+        wrong(&r),
+        "가려 둔 폼: 로그인 단추를 눌러 연 폼, 틀린 비밀번호",
+        format!("{r:?}"),
+    )?;
+    let r = browser
+        .login(&reveal, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    check(
+        r == LoginResult::LoggedIn,
+        "가려 둔 폼: 로그인",
+        format!("{r:?}"),
+    )?;
+    // 로그인돼도 그 주소에 머무는 사이트: 로그인 칸이 없고 표지 쿠키가 있으면 이미 로그인된 것이다.
+    let r = browser
+        .login(&reveal, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    check(
+        r == LoginResult::AlreadyLoggedIn,
+        "로그인 주소에 머무는 사이트: 표지 쿠키로 이미 로그인됨을 앎",
+        format!("{r:?}"),
+    )?;
+
+    // ----- 열린 섀도 DOM, 가입 폼이 곁에 있는 로그인, 폼 밖의 아이디 칸 -----
+    for (path, what) in [
+        ("/login21", "열린 섀도 DOM 안의 폼"),
+        (
+            "/login22",
+            "비밀번호 칸이 여럿: 비밀번호 칸이 하나뿐인 폼을 고름",
+        ),
+        ("/login24", "폼 밖의 아이디 칸(autocomplete=username)"),
+    ] {
+        logout().await;
+        let site = fixture_generic_at(path);
+        let r = browser.login(&site, FIXTURE_USER, "wrong pw").await?;
+        check(
+            wrong(&r),
+            &format!("{what}: 틀린 비밀번호"),
+            format!("{r:?}"),
+        )?;
+        let r = browser.login(&site, FIXTURE_USER, FIXTURE_PASSWORD).await?;
+        let home = browser.open(&format!("{FIXTURE}/"), None).await?;
+        check(
+            r == LoginResult::LoggedIn && home.text.contains("로그인됨"),
+            &format!("{what}: 로그인"),
+            format!("{r:?}"),
+        )?;
+    }
+    logout().await;
+    let r = browser
+        .login(
+            &fixture_generic_at("/login23"),
+            FIXTURE_USER,
+            FIXTURE_PASSWORD,
+        )
+        .await;
+    check(
+        matches!(&r, Err(BrowserError::Failed(why)) if why.contains("여러 개")),
+        "비밀번호 칸이 여럿인 폼 하나(비밀번호 바꾸기)에는 넣지 않음",
+        format!("{r:?}"),
+    )?;
+    Ok(())
+}
+
 async fn popup_login_section(browser: &SbxBrowser) -> anyhow::Result<()> {
     let direct = fixture_generic_at("/login14");
     let choose = fixture_generic_at("/login15");
@@ -1082,9 +1486,168 @@ async fn posts(browser: &SbxBrowser) -> anyhow::Result<String> {
     Ok(v.text)
 }
 
+/// 시험용 TOTP 비밀(RFC 6238 부록 B의 것. 실제 비밀이 아니다). 시험 서버의 `TOTP_KEY`와 같다.
+const FIXTURE_TOTP: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+/// 점검용 비밀 저장소(메모리, 점검이 끝나면 사라진다).
+#[derive(Default)]
+struct CheckSecrets(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl super::logins::SecretStore for CheckSecrets {
+    fn read<'a>(&'a self, name: &'a str) -> super::BoxFut<'a, anyhow::Result<Option<String>>> {
+        let v = self.0.lock().unwrap().get(name).cloned();
+        Box::pin(async move { Ok(v) })
+    }
+    fn write<'a>(&'a self, name: &'a str, value: &'a str) -> super::BoxFut<'a, anyhow::Result<()>> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), value.trim().to_owned());
+        Box::pin(async { Ok(()) })
+    }
+    fn remove<'a>(&'a self, name: &'a str) -> super::BoxFut<'a, anyhow::Result<()>> {
+        self.0.lock().unwrap().remove(name);
+        Box::pin(async { Ok(()) })
+    }
+    fn exists(&self, name: &str) -> bool {
+        self.0.lock().unwrap().contains_key(name)
+    }
+}
+
+/// 점검용 알림(보내지 않는다).
+struct CheckNotes;
+
+impl super::logins::Notifier for CheckNotes {
+    fn notify(&self, _text: String) -> super::BoxFut<'_, bool> {
+        Box::pin(async { true })
+    }
+}
+
+type CheckLogins = (
+    Arc<super::logins::SiteLogins>,
+    tokio::sync::mpsc::UnboundedReceiver<String>,
+    Arc<std::sync::Mutex<lucia_store::Store>>,
+);
+
+/// 실제 로그인 관리자(메모리 저장소): 시험 계정에 로그인을 저장하고 수단을 TOTP → 카드로, TOTP 비밀을 `secret`으로.
+async fn otp_logins(
+    browser: &Arc<SbxBrowser>,
+    site: &SiteProfile,
+    secret: &str,
+) -> anyhow::Result<CheckLogins> {
+    let store = Arc::new(std::sync::Mutex::new(lucia_store::Store::open_in_memory()?));
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shared: Arc<dyn Browser> = browser.clone();
+    let logins = Arc::new(super::logins::SiteLogins::new(
+        shared,
+        Arc::new(CheckSecrets::default()),
+        store.clone(),
+        Arc::new(CheckNotes),
+        Some(tx),
+        vec![site.clone()],
+        super::logins::LoginsConfig {
+            form_base: "http://127.0.0.1:8780/".into(),
+            input_ttl: chrono::Duration::minutes(10),
+            approval_ttl: chrono::Duration::minutes(30),
+        },
+    ));
+    logins
+        .save_for_check(site, FIXTURE_USER, FIXTURE_PASSWORD)
+        .await?;
+    logins
+        .set_factors(&site.id, "totp", "")
+        .map_err(|e| anyhow::anyhow!(e))?;
+    logins
+        .set_totp_secret(&site.id, secret)
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    Ok((logins, rx, store))
+}
+
+fn activity_of(store: &std::sync::Mutex<lucia_store::Store>) -> String {
+    store
+        .lock()
+        .unwrap()
+        .recent_activity(50)
+        .unwrap_or_default()
+        .iter()
+        .map(|a| a.summary.clone())
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// 2단계 수단(C2-나, `LUCIA_BROWSER_CHECK_ONLY=otp`로 이것만): 실제 브라우저와 실제 로그인 관리자로 저장된
+/// 로그인의 코드 단계를 TOTP로 넘는다. 시험 서버(`/login27` → `/totp`)는 시험 비밀의 코드만 받는다.
+async fn otp_section(browser: &Arc<SbxBrowser>) -> anyhow::Result<()> {
+    use super::logins::SavedLogin;
+    // 데몬과 시험 서버가 같은 코드를 내는가(VM과 호스트의 시계가 어긋나면 여기서 드러난다).
+    let now = chrono::Utc::now().timestamp();
+    let code = crate::totp::code_now(FIXTURE_TOTP, now)
+        .ok_or_else(|| anyhow::anyhow!("시험 TOTP 비밀이 base32가 아니다"))?;
+    let page = browser
+        .open(&format!("{FIXTURE}/totp-check?code={code}"), None)
+        .await?;
+    check(
+        page.text.contains("맞음"),
+        "2단계 수단: 데몬과 시험 서버의 TOTP 코드가 같음(시계)",
+        format!(
+            "칸에 남은 {}초 · {:?}",
+            crate::totp::seconds_left(now),
+            page.text
+        ),
+    )?;
+    let mut site = fixture_generic_at("/login27");
+    site.id = "totp-fixture".into();
+    site.name = "시험 TOTP".into();
+
+    // 맞는 비밀: 카드 없이 넘는다.
+    let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    let (logins, mut posts, store) = otp_logins(browser, &site, FIXTURE_TOTP).await?;
+    let started = std::time::Instant::now();
+    let r = logins.login_saved(&site.id).await;
+    let acts = activity_of(&store);
+    let home = browser.open(&format!("{FIXTURE}/"), None).await?;
+    check(
+        matches!(&r, Ok(SavedLogin::LoggedIn(_)))
+            && posts.try_recv().is_err()
+            && acts.contains("TOTP로 2단계를 넘었다")
+            && home.text.contains("로그인됨"),
+        "2단계 수단: 저장된 로그인의 코드 단계를 TOTP로 카드 없이 넘음",
+        format!("{r:?} · {}초 · 활동 {acts:?}", started.elapsed().as_secs()),
+    )?;
+
+    // 틀린 비밀: 다음 칸에 한 번 더 넣고, 그래도 안 되면 카드로 묻는다(사람이 승인한 다시 로그인).
+    let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    const WRONG: &str = "JBSWY3DPEHPK3PXPJBSWY3DP";
+    let (logins, mut posts, store) = otp_logins(browser, &site, WRONG).await?;
+    let started = std::time::Instant::now();
+    let r = logins.login_saved(&site.id).await;
+    let acts = activity_of(&store);
+    let cards = std::iter::from_fn(|| posts.try_recv().ok()).count();
+    check(
+        matches!(&r, Ok(SavedLogin::NeedsCode(_)))
+            && cards == 1
+            && acts.contains("TOTP가 거절돼 카드로 묻는다")
+            && !acts.contains(WRONG)
+            && !acts.contains(FIXTURE_TOTP),
+        "2단계 수단: 틀린 TOTP는 다음 칸에 한 번 더, 그래도 거절되면 카드(비밀은 기록에 없음)",
+        format!(
+            "{r:?} · 카드 {cards}장 · {}초 · 활동 {acts:?}",
+            started.elapsed().as_secs()
+        ),
+    )?;
+    let _ = browser.open(&format!("{FIXTURE}/logout"), None).await;
+    Ok(())
+}
+
 pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
     let cancel = CancellationToken::new();
-    let egress = Arc::new(Egress::default().with_dev_origin(FIXTURE));
+    // 다른 계정으로 로그인 점검(결정 0080 C4)의 "그 회사"는 같은 시험 서버의 다른 사이트(localhost)다.
+    let egress = Arc::new(
+        Egress::default()
+            .with_dev_origin(FIXTURE)
+            .with_dev_origin("http://localhost:8000"),
+    );
     let proxy = Proxy::system(egress.clone());
     proxy
         .clone()
@@ -1217,6 +1780,55 @@ pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
     // 새 창으로 로그인하는 사이트(결정 0068): LUCIA_BROWSER_CHECK_ONLY=popup 이면 이것만 돈다.
     if only == "popup" {
         let r = popup_login_section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 폼 찾기 넓히기(결정 0080): LUCIA_BROWSER_CHECK_ONLY=forms 면 이것만 돈다.
+    if only == "forms" {
+        let r = form_login_section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 2단계 수단(C2-나): LUCIA_BROWSER_CHECK_ONLY=otp 면 이것만 돈다.
+    if only == "otp" {
+        let r = otp_section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 로그인 레시피(결정 0080 C2): LUCIA_BROWSER_CHECK_ONLY=recipe 면 이것만 돈다.
+    if only == "recipe" {
+        let r = recipe::recipe_section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 기다리는 로그인(결정 0080 C4): LUCIA_BROWSER_CHECK_ONLY=wait 면 이것만 돈다.
+    if only == "wait" {
+        let r = wait::section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 다른 계정으로 로그인(결정 0080 C4): LUCIA_BROWSER_CHECK_ONLY=via 면 이것만 돈다.
+    if only == "via" {
+        let r = via::section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 넘겨받기 고치기(결정 0080 C4, PoC PR6): LUCIA_BROWSER_CHECK_ONLY=handover 면 이것만 돈다.
+    if only == "handover" {
+        let r = handover::section(&browser).await;
+        browser.shutdown().await;
+        cancel.cancel();
+        return r;
+    }
+    // 세션 지키기(결정 0080 C3): LUCIA_BROWSER_CHECK_ONLY=stash 면 이것만 돈다(브라우저를 여러 번 죽였다 띄운다).
+    if only == "stash" {
+        let r = stash::section(&browser).await;
         browser.shutdown().await;
         cancel.cancel();
         return r;
@@ -1470,6 +2082,8 @@ pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
         "인증 코드: 코드 칸이 없으면 넣지 않음",
         format!("{r:?}"),
     )?;
+    // ----- 2단계 수단(C2-나) -----
+    otp_section(&browser).await?;
 
     // 뒤 검사를 위해 다시 로그인해 둔다.
     let _ = browser
@@ -1525,9 +2139,13 @@ pub async fn run(cfg: &Config, skip_site: bool) -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("넘겨받지 않은 상태의 입력이 통과했다"))?;
         check(r.is_ok(), "넘겨받지 않으면 입력을 받지 않음", String::new())?;
     }
+    // ----- 넘겨받기 고치기(결정 0080 C4, PoC PR6) -----
+    handover::section(&browser).await?;
 
     // ----- 새 창으로 로그인하는 사이트(결정 0068) -----
     popup_login_section(&browser).await?;
+    form_login_section(&browser).await?;
+    recipe::recipe_section(&browser).await?;
     let _ = browser
         .login(&generic, FIXTURE_USER, FIXTURE_PASSWORD)
         .await?;

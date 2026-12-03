@@ -300,8 +300,9 @@ pub fn line(event: &Value, tz: Tz) -> String {
 }
 
 /// 카드 한 장을 저장한다(보이는 것 = 하는 것: 연산·일정 ID·본문을 고정).
+/// 만료와 카드 내용 더하기를 받는다(사람 없는 실행의 카드, 결정 0078 A3-나).
 #[allow(clippy::too_many_arguments)]
-pub fn request_card(
+pub fn request_card_with(
     store: &lucia_store::Store,
     op: &str,
     event_id: Option<&str>,
@@ -311,8 +312,18 @@ pub fn request_card(
     run: Option<&str>,
     now: DateTime<Utc>,
     tz: Tz,
+    expires_at: DateTime<Utc>,
+    extra: impl FnOnce(&mut Value),
 ) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let mut payload = json!({
+        "op": op,
+        "event": event_id,
+        "body": body,
+        "before": before,
+        "why": clip(why, 300),
+    });
+    extra(&mut payload);
     let shown = match op {
         "create" => line(body, tz),
         _ => before.map(|b| line(b, tz)).unwrap_or_default(),
@@ -327,16 +338,10 @@ pub fn request_card(
             &lucia_store::NewApproval {
                 id: id.clone(),
                 kind: KIND.into(),
-                payload: json!({
-                    "op": op,
-                    "event": event_id,
-                    "body": body,
-                    "before": before,
-                    "why": clip(why, 300),
-                }),
+                payload,
                 summary: format!("{label}: {shown}"),
                 run_id: run.map(str::to_owned),
-                expires_at: now + Duration::hours(CARD_HOURS),
+                expires_at,
             },
             now,
         )
@@ -363,6 +368,8 @@ pub fn record(
         "update" => "일정 고침",
         _ => "일정 지움",
     };
+    // 자율 장부(결정 0078)는 여기서 적지 않는다: 묻지 않고 한 쓰기는 도구([`Tool::done`])가 판정의 수준으로 적고,
+    // 카드 승인 뒤의 쓰기는 사람이 시킨 일이다.
     let _ = store.add_activity(
         "calendar_write",
         &crate::mask::global().mask(&format!("{label}: {what}")),
@@ -404,6 +411,9 @@ impl<T: lucia_precheck::google::TokenProvider> CalendarExec
 
 // ---------- 도구 ----------
 
+/// 틀(결정 0078)에서 일정 쓰기가 묻기일 때 카드의 까닭.
+const BOUNDS_ASK: &str = "틀에서 묻기로 둔 일정 쓰기";
+
 /// 도구 하나의 결과에 필요한 것(MCP 서버가 넘긴다).
 pub struct Tool<'a> {
     pub assist: &'a lucia_precheck::google::assist::GoogleAssist<crate::google_auth::GoogleAuth>,
@@ -424,6 +434,8 @@ impl Tool<'_> {
     fn may_ask(&self) -> bool {
         self.grants
             .allows_grade(lucia_core::Grade::ExternalWrite, false)
+            // 사람 없는 실행의 밖으로 나가는 카드(결정 0078 A3-나 1절): 지우기·참석자 있는 일정.
+            || self.grants.outward_cards()
     }
 
     fn card(
@@ -439,21 +451,96 @@ impl Tool<'_> {
                 "{why}이라 사용자 승인이 필요한데, 이 실행에서는 승인 카드를 올릴 수 없다. 사용자에게 알려 대화에서 하게 한다."
             );
         }
+        let deferred;
         let created = match self.store.lock() {
-            Ok(store) => request_card(
-                &store,
-                op,
-                event,
-                body,
-                before,
-                why,
-                self.run.as_deref(),
-                Utc::now(),
-                self.tz,
-            ),
+            Ok(store) => {
+                let now = Utc::now();
+                // 문지기(결정 0078 A3): 사람 없는 실행이면 거절 기억·같은 종류·카드 예산을 본다.
+                // 새 일정은 대상이 없어 제목의 앞부분으로 가린다(A3-나: 한 번 거절해도 일정 만들기 전체가 막히지 않게).
+                let created_key;
+                let (item, key) = match (op, event) {
+                    ("delete", Some(e)) => (crate::bounds::Item::CalendarDelete, e),
+                    (_, Some(e)) => (crate::bounds::Item::CalendarOwn, e),
+                    _ => {
+                        created_key = crate::asks::text_key(
+                            "calendar_create",
+                            body["summary"].as_str().unwrap_or(""),
+                        );
+                        (crate::bounds::Item::CalendarOwn, created_key.as_str())
+                    }
+                };
+                // 남에게 닿는 것(지우기, 참석자 있는 일정)은 사람 없는 실행이면 자율 멈춤에 카드도 올리지 않는다.
+                let outward = !self.grants.human
+                    && (op == "delete"
+                        || body["attendees"].as_array().is_some_and(|a| !a.is_empty())
+                        || before
+                            .and_then(|b| b["attendees"].as_array())
+                            .is_some_and(|a| !a.is_empty()));
+                let kept = if outward {
+                    crate::outward::admit(
+                        &store,
+                        self.tz,
+                        item,
+                        key,
+                        KIND,
+                        self.run.as_deref(),
+                        now,
+                    )
+                } else {
+                    crate::asks::keep(
+                        &store,
+                        self.tz,
+                        item,
+                        key,
+                        KIND,
+                        self.run.as_deref(),
+                        self.grants.human,
+                        now,
+                    )
+                };
+                let kept = match kept {
+                    Ok(kept) => kept,
+                    Err(text) => {
+                        return format!("{why}이라 사용자 승인이 필요한데 묻지 않았다. {text}");
+                    }
+                };
+                deferred = kept.as_ref().is_some_and(|k| k.deferred);
+                let expires_at = if outward {
+                    crate::outward::expires(&store, self.tz, kept.as_ref(), now)
+                } else {
+                    now + Duration::hours(CARD_HOURS)
+                };
+                let run = self.run.as_deref();
+                request_card_with(
+                    &store,
+                    op,
+                    event,
+                    body,
+                    before,
+                    why,
+                    run,
+                    now,
+                    self.tz,
+                    expires_at,
+                    |p| {
+                        if outward {
+                            crate::outward::mark(p, kept.as_ref(), run);
+                        }
+                    },
+                )
+                .inspect(|id| {
+                    if let Some(k) = &kept {
+                        k.tag(&store, id, now);
+                    }
+                })
+            }
             Err(_) => return "저장소를 쓸 수 없다.".into(),
         };
         match created {
+            Ok(_) if deferred => format!(
+                "{why}이라 사용자 승인이 필요하다. {}",
+                crate::asks::DEFERRED_TEXT
+            ),
             Ok(id) => {
                 // 권한 모드(결정 0040): 해제이고 사람이 대화 중이면 카드 없이 데스크가 바로 한다.
                 let auto = self.store.lock().is_ok_and(|store| {
@@ -475,8 +562,31 @@ impl Tool<'_> {
         }
     }
 
-    /// 묻지 않고 한 쓰기를 남기고, 사람 없는 실행이면 소식으로 알린다.
-    fn done(&self, op: &str, id: &str, before: Option<&Value>, after: Option<&Value>) {
+    /// 사람 없는 실행의 쓰기 하나를 틀로 판정한다(결정 0078 A2).
+    fn gate(&self, item: crate::bounds::Item) -> crate::bounds::Gate {
+        match self.store.lock() {
+            Ok(store) => crate::bounds::gate(
+                &store,
+                self.tz,
+                self.run.as_deref(),
+                self.grants.human,
+                item,
+                Utc::now(),
+            ),
+            Err(_) if self.grants.human => crate::bounds::Gate::Free,
+            Err(_) => crate::bounds::Gate::Deny("저장소를 읽지 못해 틀을 볼 수 없다".into()),
+        }
+    }
+
+    /// 묻지 않고 한 쓰기를 남기고, 사람 없는 실행이면 장부에 적고 소식으로 알린다.
+    fn done(
+        &self,
+        op: &str,
+        id: &str,
+        before: Option<&Value>,
+        after: Option<&Value>,
+        level: Option<crate::bounds::Level>,
+    ) {
         let now = Utc::now();
         let Ok(store) = self.store.lock() else {
             return;
@@ -490,6 +600,36 @@ impl Tool<'_> {
             self.run.as_deref(),
             now,
             self.tz,
+        );
+        let what = after
+            .or(before)
+            .map(|e| line(e, self.tz))
+            .unwrap_or_default();
+        crate::bounds::record(
+            &store,
+            self.tz,
+            self.grants.human,
+            self.run.as_deref(),
+            crate::bounds::Did {
+                tool: if op == "create" {
+                    "calendar_create"
+                } else {
+                    "calendar_update"
+                },
+                item: crate::bounds::Item::CalendarOwn,
+                summary: &format!(
+                    "{}: {what}",
+                    if op == "create" {
+                        "일정 추가"
+                    } else {
+                        "일정 고침"
+                    }
+                ),
+                undo: Some(json!({"kind": "calendar", "op": op, "event": id, "before": before})),
+                level,
+                builtin: false,
+            },
+            now,
         );
         if !self.grants.human {
             let what = after
@@ -508,6 +648,10 @@ impl Tool<'_> {
     }
 
     pub async fn create(&self, args: &CalendarCreate) -> String {
+        let gate = self.gate(crate::bounds::Item::CalendarOwn);
+        if let Some(why) = gate.denied() {
+            return why;
+        }
         let body = match create_body(args, self.tz) {
             Ok(b) => b,
             Err(e) => return format!("만들지 않았다: {e}"),
@@ -518,6 +662,9 @@ impl Tool<'_> {
         if self.strict() {
             return self.card("create", None, &body, None, "권한 모드가 엄격");
         }
+        if let crate::bounds::Gate::Card(_) = gate {
+            return self.card("create", None, &body, None, BOUNDS_ASK);
+        }
         match self.assist.create_event(&body).await {
             Ok(created) => {
                 let id = created
@@ -525,7 +672,7 @@ impl Tool<'_> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
-                self.done("create", &id, None, Some(&created));
+                self.done("create", &id, None, Some(&created), gate.level());
                 format!("일정을 추가했다: {} (id {id}).", line(&created, self.tz))
             }
             Err(e) => crate::mask::global().mask(&format!("추가하지 못했다: {e}")),
@@ -533,6 +680,10 @@ impl Tool<'_> {
     }
 
     pub async fn update(&self, args: &CalendarUpdate) -> String {
+        let gate = self.gate(crate::bounds::Item::CalendarOwn);
+        if let Some(why) = gate.denied() {
+            return why;
+        }
         let id = args.id.trim();
         let current = match self.assist.get_event(id).await {
             Ok(Some(e)) => e,
@@ -555,9 +706,12 @@ impl Tool<'_> {
                 "권한 모드가 엄격",
             );
         }
+        if let crate::bounds::Gate::Card(_) = gate {
+            return self.card("update", Some(id), &body, Some(&current), BOUNDS_ASK);
+        }
         match self.assist.patch_event(id, &body).await {
             Ok(after) => {
-                self.done("update", id, Some(&current), Some(&after));
+                self.done("update", id, Some(&current), Some(&after), gate.level());
                 format!("일정을 고쳤다: {}.", line(&after, self.tz))
             }
             Err(e) => crate::mask::global().mask(&format!("고치지 못했다: {e}")),
@@ -565,6 +719,9 @@ impl Tool<'_> {
     }
 
     pub async fn delete(&self, args: &CalendarDelete) -> String {
+        if let Some(why) = self.gate(crate::bounds::Item::CalendarDelete).denied() {
+            return why;
+        }
         let id = args.id.trim();
         let current = match self.assist.get_event(id).await {
             Ok(Some(e)) => e,
@@ -582,6 +739,192 @@ mod tests {
 
     fn tz() -> Tz {
         chrono_tz::Asia::Seoul
+    }
+
+    /// 결정 0078 A2: 사람 없는 실행의 일정 쓰기는 틀을 먼저 본다. 막음이면 Google을 부르지 않고 거절하고, 묻기면
+    /// 카드로 묻는다(카드를 올릴 수 있는 실행만). 지우기도 막음이면 카드 없이 거절한다. 스스로 시작한 실행은
+    /// 자율 멈춤에 걸린다.
+    #[tokio::test]
+    async fn unattended_calendar_writes_follow_the_bounds() {
+        use crate::bounds::{Item, Level};
+        let dir = std::env::temp_dir().join(format!(
+            "lucia-calendar-bounds-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let creds = std::sync::Arc::new(crate::credentials::Credentials::new(
+            dir.clone(),
+            crate::mask::global().clone(),
+        ));
+        let http = reqwest::Client::new();
+        // 닿지 않는 주소: 틀에서 멈추거나 카드로 가면 Google을 부르지 않는다.
+        let assist = lucia_precheck::google::assist::GoogleAssist::new(
+            http.clone(),
+            crate::google_auth::GoogleAuth::new(creds, http),
+            "http://127.0.0.1:9/gmail",
+            "http://127.0.0.1:9/calendar",
+        );
+        let store = std::sync::Mutex::new(lucia_store::Store::open_in_memory().unwrap());
+        let (posts, mut posted) = tokio::sync::mpsc::unbounded_channel();
+        let tool = |grants, run: &str| Tool {
+            assist: &assist,
+            store: &store,
+            posts: &posts,
+            grants,
+            run: Some(run.to_owned()),
+            tz: tz(),
+        };
+        let set = |item: Item, level: Level| {
+            let s = store.lock().unwrap();
+            let mut b = crate::bounds::load(&s);
+            b.set(item, level).unwrap();
+            crate::bounds::save(&s, &b, "시험", Utc::now()).unwrap();
+        };
+        let create = CalendarCreate {
+            title: "치과".into(),
+            start: "2026-12-05 19:00".into(),
+            end: None,
+            location: None,
+            description: None,
+            attendees: None,
+        };
+        let followup = crate::agent::RunProfile::Followup.grants();
+        set(Item::CalendarOwn, Level::Block);
+        let out = tool(followup, "followup-c1").create(&create).await;
+        assert!(out.contains("하지 않았다") && out.contains("막음"), "{out}");
+        set(Item::CalendarOwn, Level::Ask);
+        let out = tool(followup, "followup-c2").create(&create).await;
+        assert!(out.contains("Discord 카드로 물었다"), "{out}");
+        assert!(posted.try_recv().is_ok());
+        // 브리핑도 카드를 올릴 수 있다(결정 0078 A3-나): 같은 일정을 묻는 카드가 이미 있어 다시 묻지 않는다.
+        let out = tool(crate::agent::RunProfile::Background.grants(), "briefing-c3")
+            .create(&create)
+            .await;
+        assert!(out.contains("이미 물어 두었다"), "{out}");
+        set(Item::CalendarDelete, Level::Block);
+        let out = tool(followup, "followup-c4")
+            .delete(&CalendarDelete {
+                id: "ev1".into(),
+                reason: "취소됨".into(),
+            })
+            .await;
+        assert!(out.contains("하지 않았다") && out.contains("막음"), "{out}");
+        crate::bounds::set_paused(&store.lock().unwrap(), true, "시험", Utc::now()).unwrap();
+        let out = tool(followup, "think-do-c5").create(&create).await;
+        assert!(out.contains("자율 멈춤"), "{out}");
+        assert_eq!(
+            store.lock().unwrap().recent_approvals(10).unwrap().len(),
+            1,
+            "카드는 묻기 한 번뿐"
+        );
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .autonomy_actions(5)
+                .unwrap()
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 결정 0078 A3-나 1절: 사람 없는 실행(브리핑 범위)의 참석자 있는 일정은 카드로만 간다. 카드에는 사람 없는 실행
+    /// 표시가 있고 사람 없는 실행의 만료(12시간 이상)다. 엄격 모드에서도 카드다. 지울 일정 카드는 참석자 수를 보인다.
+    #[tokio::test]
+    async fn unattended_attendee_events_go_only_through_a_card() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let dir = std::env::temp_dir().join(format!(
+            "lucia-calendar-outward-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let creds = std::sync::Arc::new(crate::credentials::Credentials::new(
+            dir.clone(),
+            crate::mask::global().clone(),
+        ));
+        let http = reqwest::Client::new();
+        let assist = lucia_precheck::google::assist::GoogleAssist::new(
+            http.clone(),
+            crate::google_auth::GoogleAuth::new(creds, http),
+            "http://127.0.0.1:9/gmail",
+            "http://127.0.0.1:9/calendar",
+        );
+        let store = std::sync::Mutex::new(lucia_store::Store::open_in_memory().unwrap());
+        let (posts, mut posted) = tokio::sync::mpsc::unbounded_channel();
+        crate::security::set_mode(
+            &store.lock().unwrap(),
+            crate::security::Mode::Strict,
+            "시험",
+            Utc::now(),
+        )
+        .unwrap();
+        crate::situation::mark_tainted("briefing-out1");
+        let tool = Tool {
+            assist: &assist,
+            store: &store,
+            posts: &posts,
+            grants: crate::agent::RunProfile::Background.grants(),
+            run: Some("briefing-out1".to_owned()),
+            tz: tz(),
+        };
+        let out = tool
+            .create(&CalendarCreate {
+                title: "면담".into(),
+                start: "2026-12-05 15:00".into(),
+                end: None,
+                location: None,
+                description: None,
+                attendees: Some(vec!["prof@example.com".into()]),
+            })
+            .await;
+        assert!(out.contains("카드로 물었다"), "{out}");
+        let id = posted.try_recv().unwrap();
+        let a = store.lock().unwrap().approval(&id).unwrap().unwrap();
+        assert_eq!(a.payload["unattended"]["tainted"], true, "{}", a.payload);
+        assert_eq!(a.payload["defer_quiet"], true);
+        assert!(a.expires_at > Utc::now() + Duration::hours(11));
+        let card = crate::outward::finish_card(
+            &a,
+            crate::approvals::calendar_card(
+                &a,
+                lucia_core::ConversationId("dm".into()),
+                tz(),
+                crate::approvals::CardState::Open,
+            ),
+        );
+        assert!(card.body.contains("밖에서 온 글"), "{}", card.body);
+        assert!(
+            card.fields.iter().any(|f| f.name == "참석자"),
+            "{:?}",
+            card.fields
+        );
+        // 지울 일정 카드: 제목·때·참석자 수.
+        let mut del = a.clone();
+        del.payload = json!({
+            "op": "delete",
+            "event": "ev1",
+            "body": {},
+            "before": {"summary": "면담", "start": {"dateTime": "2026-12-05T15:00:00+09:00"},
+                       "attendees": [{"email": "x@example.com"}, {"email": "y@example.com"}]},
+            "why": "취소",
+        });
+        let card = crate::approvals::calendar_card(
+            &del,
+            lucia_core::ConversationId("dm".into()),
+            tz(),
+            crate::approvals::CardState::Open,
+        );
+        assert!(
+            card.fields
+                .iter()
+                .any(|f| f.name == "참석자" && f.value == "2명"),
+            "{:?}",
+            card.fields
+        );
+        assert!(
+            card.fields.iter().any(|f| f.value.contains("면담")),
+            "{:?}",
+            card.fields
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

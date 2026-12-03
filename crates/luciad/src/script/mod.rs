@@ -87,6 +87,8 @@ const NEVER: &[&str] = &[
     // 로그인과 위임은 스크립트가 하지 않는다(결정 0028 I1).
     "browser_login",
     "site_grant_propose",
+    // 로그인 레시피 녹화도 사람이 대화 중일 때만(결정 0080 C2).
+    "login_recipe",
 ];
 
 /// 스크립트에서 부를 수 없는 도구인가.

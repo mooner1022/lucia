@@ -4,8 +4,10 @@
   import {
     ActionForm,
     Badge,
+    Board,
     Button,
     Callout,
+    Cell,
     CheckField,
     Cluster,
     CodeBlock,
@@ -13,21 +15,19 @@
     Disclosure,
     Empty,
     Grid,
-    Item,
-    Items,
     Jump,
     KV,
     KVRow,
     Page,
     PostButton,
+    Row,
     Section,
     SelectField,
     Table,
-    Row,
-    Cell,
     Text,
     TextArea,
     TextField,
+    Tile,
     Time,
     TONE_ICON,
   } from '../ui';
@@ -166,7 +166,7 @@
     </Table>
   {/if}
   <Text size="sm" tone="muted" block>
-    쓰기·돈 도구는 등급을 어떻게 확정해도 쓸 때마다 승인 카드를 거칩니다. 비공개 도구는 여러 사람이 보는 대화에서 부르지 않습니다.
+    쓰기·돈 도구는 기본적으로 쓸 때마다 승인 카드를 거칩니다. 애드온이 스스로 한도를 지킨다고 선언한 도구만, 확인한 뒤 자율(카드 없이 한도 안에서 실행)로 둘 수 있습니다. 비공개 도구는 여러 사람이 보는 대화에서 부르지 않습니다.
   </Text>
   {#if addons.disabled_by_config}
     <Text size="sm" tone="muted" block>설정 파일이 애드온을 꺼 두어 지금은 설치 확인을 할 수 없습니다. 받지 않기는 할 수 있습니다.</Text>
@@ -197,21 +197,30 @@
   {#if a.tools.length === 0}
     <Empty>쓰는 판에 선언한 도구가 없습니다.</Empty>
   {:else}
-    <Items>
+    <!-- 도구마다 타일 하나: 이름·등급·도는지만 보이고, 누르면 설명과 등급 폼이 창으로 열린다. -->
+    <Board min="md">
       {#each a.tools as t (t.name)}
-        <Item icon={TONE_ICON[toolTone(t)]} tone={toolTone(t)}>
+        <Tile icon={TONE_ICON[toolTone(t)]} tone={toolTone(t)}>
           {#snippet heading()}
             <code>{t.name}</code>
             {#if t.private}{' '}<Badge tone="info" plain>비공개</Badge>{/if}
             {#if t.changed}{' '}<Badge tone="warn">선언이 바뀌어 다시 확인</Badge>{/if}
           {/snippet}
-          <p>{t.description}</p>
-          <p>{`선언한 효과: ${t.effect_label}`}</p>
+          {t.description}
           {#snippet end()}
+            {#if t.autonomous}<Badge tone={t.autonomy_paused || t.autonomy_held ? 'warn' : 'info'}>자율</Badge>{/if}
             <Badge tone={toolTone(t)}>{t.grade_label}</Badge>
             {#if t.served}<Badge tone="ok" plain>돌고 있음</Badge>{:else}<Badge tone="muted" plain>내주지 않음</Badge>{/if}
           {/snippet}
-          {#snippet extra()}
+          {#snippet detail()}
+            <p>{t.description}</p>
+            <p>{`선언한 효과: ${t.effect_label}`}</p>
+            {#if t.autonomous && t.autonomy_paused}
+              <Text size="sm" tone="warn" block>엄격 모드라 지금은 카드로 돕니다.</Text>
+            {/if}
+            {#if t.autonomous && t.autonomy_held}
+              <Text size="sm" tone="warn" block>자율 멈춤이라 지금은 카드로 돕니다.</Text>
+            {/if}
             <ActionForm action={post(a, 'tool')}>
               <input type="hidden" name="tool" value={t.name} />
               <SelectField
@@ -224,13 +233,44 @@
               >
                 {#snippet action()}<Button type="submit">등급 저장</Button>{/snippet}
               </SelectField>
-              <CheckField name="unattended" value="on" checked={t.unattended} label="사람 없이도(브리핑·루틴에서 부르기, 읽기만)" />
+              {#if t.can_autonomous}
+                <CheckField
+                  name="autonomous"
+                  value="on"
+                  checked={t.autonomous}
+                  label="자율: 카드 없이 실행(애드온이 지키는 한도 안에서)"
+                  help="한도를 벗어나는 동작은 그대로 카드로 오고, 자율로 실행한 결과는 기록 카드로 알립니다."
+                />
+              {/if}
+              {#if t.effect === 'read' || t.grade === 'read' || t.can_autonomous}
+                <CheckField name="unattended" value="on" checked={t.unattended} label="사람 없이도(브리핑·루틴에서도 부르기)" />
+              {/if}
             </ActionForm>
           {/snippet}
-        </Item>
+        </Tile>
       {/each}
-    </Items>
+    </Board>
   {/if}
+{/snippet}
+
+<!-- 돈 동작의 하루 상한: 승인 카드로 한 것과 자율로 실행한 것을 함께 센다. -->
+{#snippet limitForm(a: Addon)}
+  <h3>돈 동작 상한</h3>
+  <ActionForm action={post(a, 'limit')}>
+    <TextField
+      label="돈 동작 하루 상한(카드·자율 합)"
+      help="승인 카드로 한 것과 자율로 실행한 것을 함께 센 하루 상한입니다. 1~500번."
+      type="number"
+      name="money_daily_max"
+      min={1}
+      max={500}
+      value={a.money_daily_max}
+      required
+      width="sm"
+    >
+      {#snippet action()}<Button type="submit">상한 저장</Button>{/snippet}
+    </TextField>
+  </ActionForm>
 {/snippet}
 
 <!-- 비밀: 값은 다시 보이지 않는다. 넣기와 지우기는 따로 보낸다. -->
@@ -240,17 +280,24 @@
     <Text size="sm" tone="muted" block>이 애드온은 비밀 값을 쓰지 않습니다.</Text>
   {:else}
     <Text size="sm" tone="muted" block>저장한 값은 다시 보이지 않습니다. 바꾸려면 새 값을 넣고 저장합니다.</Text>
-    <Items>
+    <!-- 비밀마다 타일 하나: 들어 있는지만 보이고, 누르면 새 값 넣기·지우기가 창으로 열린다. -->
+    <Board min="md">
       {#each a.secrets as sec (sec.name)}
         {@const tone = sec.present ? 'ok' : sec.required ? 'warn' : 'muted'}
-        <Item icon="lock" {tone}>
-          {#snippet heading()}
-            {sec.label}
+        <Tile title={sec.label} icon="lock" {tone}>
+          {sec.about}
+          {#snippet end()}
             <Badge {tone}>{sec.present ? '들어 있음' : '비어 있음'}</Badge>
             {#if sec.required}<Badge tone="info" plain>필수</Badge>{/if}
           {/snippet}
-          {sec.about}
-          {#snippet end()}
+          {#snippet detail()}
+            <p>{sec.about}</p>
+            <ActionForm action={post(a, 'secret')}>
+              <input type="hidden" name="name" value={sec.name} />
+              <TextField label={`${sec.label} 새 값`} type="password" name="value" autocomplete="off" required>
+                {#snippet action()}<Button type="submit">저장</Button>{/snippet}
+              </TextField>
+            </ActionForm>
             {#if sec.present}
               <Confirm
                 action={post(a, 'secret')}
@@ -262,17 +309,9 @@
               />
             {/if}
           {/snippet}
-          {#snippet extra()}
-            <ActionForm action={post(a, 'secret')}>
-              <input type="hidden" name="name" value={sec.name} />
-              <TextField label={`${sec.label} 새 값`} type="password" name="value" autocomplete="off" required>
-                {#snippet action()}<Button type="submit">저장</Button>{/snippet}
-              </TextField>
-            </ActionForm>
-          {/snippet}
-        </Item>
+        </Tile>
       {/each}
-    </Items>
+    </Board>
   {/if}
 {/snippet}
 
@@ -358,6 +397,7 @@
       <Text size="sm" tone="muted" block>설치 확인을 마치면 도구, 설정, 비밀을 여기서 다룹니다.</Text>
     {:else}
       {@render toolList(a)}
+      {@render limitForm(a)}
       <h3>설정</h3>
       {#if a.settings.length === 0}
         <Text size="sm" tone="muted" block>이 애드온에는 설정 칸이 없습니다.</Text>
@@ -414,8 +454,14 @@
     <p>
       도구마다 애드온이 선언한 효과(읽기·쓰기·돈)와 사용자가 확정한 등급이 따로 있고, 데몬은 확정한 등급만 믿습니다. 확인 전과 끔 등급의 도구는 부를 수 없습니다.
     </p>
+    <p>읽기 등급은 카드 없이 부릅니다. 쓰기와 돈 등급은 기본적으로 부를 때마다 승인 카드를 거칩니다.</p>
     <p>
-      읽기 등급은 카드 없이 부릅니다. 쓰기와 돈 등급은 부를 때마다 승인 카드를 거칩니다. 사람 없이 도는 브리핑·루틴에서는 "사람 없이도"를 켠 읽기 도구만 부릅니다.
+      자율은 애드온이 스스로 한도를 지킨다고 선언한 쓰기·돈 도구에만 둘 수 있습니다. 자율 도구는 카드 없이, 애드온이 지키는 한도 안에서 실행하고 결과를 기록 카드로 알립니다.
+      한도를 벗어나는 동작은 그대로 카드로 옵니다. 엄격 모드에서는 자율을 켜 두어도 카드로 돕니다. 돈 동작에는 카드와 자율을 합친 하루 상한이 따로 있습니다.
+      자율 멈춤(관리 페이지 "자율")을 걸어도 카드로 돕니다.
+    </p>
+    <p>
+      사람 없이 도는 브리핑·루틴에서는 "사람 없이도"를 켠 도구만 부릅니다. 읽기 도구와 자율로 둔 쓰기·돈 도구에 켤 수 있습니다.
     </p>
     <p>선언이 바뀐 업데이트의 도구는 다시 확인 전으로 돌아가므로 등급을 다시 정해야 합니다.</p>
   </Disclosure>

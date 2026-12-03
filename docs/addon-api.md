@@ -54,26 +54,37 @@ private = true                 # 사용자의 비공개 자료를 돌려준다
 timeout = 20                   # 답 시간(초, 1~120, 기본 40)
 params = '{"type": "object", "properties": {"symbols": {"type": "array", "items": {"type": "string"}}}, "required": ["symbols"]}'
 # 쓰기·돈 도구: approval_ttl = 300  (카드 수명 초. 돈 60~1800 기본 300, 쓰기 60~86400 기본 1800)
+# 쓰기·돈 도구: self_limited = true  (스스로 한도를 지킨다. 그래야 사용자가 "자율"을 켤 수 있다, 3장·결정 0075)
 ```
 
 - `params`는 JSON Schema 객체(`type = "object"`)다. TOML 표(`[tool.params]`)나 JSON 글로 쓴다. 4 KB까지.
 - **`effect`는 애드온의 주장일 뿐이다.** 사용자가 관리 화면에서 도구마다 등급을 확정해야 부를 수 있다(3장).
-- 선언이 바뀌면(설명·인자·효과·비공개) 그 도구는 다시 확인 전으로 돌아간다.
+- 선언이 바뀌면(설명·인자·효과·비공개·한도 선언) 그 도구는 다시 확인 전으로 돌아간다.
+- `self_limited`는 쓰기·돈 도구에만 쓴다. 적으면 애드온이 약속하는 것: 사용자가 정한 한도(설정)를 넘는 동작은 준비에서
+  거절하고, 한도 밖의 동작(예: 맡기지 않은 자산을 건드림)은 `proposal.confirm = true`로 카드를 청하고, 실행 직전에 한도를
+  다시 본다. 데몬은 서비스를 모르므로 이 한도를 셀 수 없다. **카드 없이 실행할 때는 이 코드가 곧 경계다.**
 
 ## 3. 등급과 부르는 실행
 
-| 확정 등급 | 사람이 대화 중 | 맡긴 일(작업·대화에서 건 후속 조치) | 맡긴 일의 스크립트 | 사람 없는 실행(브리핑·루틴·루틴이 깨운 실행) |
-|---|---|---|---|---|
-| 읽기 + "사람 없이도" | 부른다 | 부른다 | 부른다 | 부른다 |
-| 읽기 | 부른다 | 부른다 | 부른다 | 거부 |
-| 쓰기 | 승인 카드 | 승인 카드 | 거부 | 거부 |
-| 돈 | 승인 카드(권한 모드 무관) | 거부 | 거부 | 거부 |
-| 확인 전·끔 | 거부 | 거부 | 거부 | 거부 |
+| 확정 등급 | 사람이 대화 중 | 맡긴 일(작업·대화에서 건 후속 조치) | 맡긴 일의 스크립트 | 사람 없는 실행(브리핑·루틴·루틴이 깨운 실행) | 사람 없는 스크립트 |
+|---|---|---|---|---|---|
+| 읽기 + "사람 없이도" | 부른다 | 부른다 | 부른다 | 부른다 | 부른다 |
+| 읽기 | 부른다 | 부른다 | 부른다 | 거부 | 거부 |
+| 쓰기·돈 + 자율 + "사람 없이도" | 카드 없이 실행 | 카드 없이 실행 | 거부 | 카드 없이 실행 | 거부 |
+| 쓰기·돈 + 자율 | 카드 없이 실행 | 카드 없이 실행 | 거부 | 거부 | 거부 |
+| 쓰기 | 승인 카드 | 승인 카드 | 거부 | 거부 | 거부 |
+| 돈 | 승인 카드(권한 모드 무관) | 거부 | 거부 | 거부 | 거부 |
+| 확인 전·끔 | 거부 | 거부 | 거부 | 거부 | 거부 |
 
 - 선언이 읽기면 읽기·끔만 둘 수 있다(쓰기로 올리면 준비 단계가 없어 부를 수 없다). 쓰기는 읽기·쓰기·돈·끔, 돈은 돈·끔만.
-- `private` 도구는 여러 사람이 보는 대화(서버 채널, 단체방)에서 거부한다. 돈 도구는 어느 대화인지 확인하지 못했거나 공개
-  대화이거나 이름으로만 보낸 사람을 아는 브리지 대화면 거부한다.
-- 돈 도구는 애드온마다 하루 20번까지 카드를 올린다.
+- **자율**(결정 0075): 사용자가 관리 화면에서 도구마다 켠다(기본 꺼짐). `self_limited`를 선언한 쓰기·돈 도구만 켤 수 있고,
+  CLI `--accept-declared`는 켜지 않는다. 자율 도구는 승인 카드 대신 버튼 없는 기록 카드를 남기고 바로 실행한다. 애드온이
+  `proposal.confirm`으로 카드를 청하면 그 한 건은 카드로 간다(카드를 올릴 수 없는 실행이면 거부). 엄격 모드면 자율이 꺼진다.
+  스크립트는 자율로 실행하지 않는다(읽기로 조건을 보고 `lucia.wake`로 Lucia를 깨운다). Code mode 포그라운드는 대화로 본다.
+- `private` 도구는 여러 사람이 보는 대화(서버 채널, 단체방)에서 거부한다. 돈 도구는 공개 대화이거나 이름으로만 보낸 사람을
+  아는 브리지 대화면 거부하고, 카드로 갈 때는 어느 대화인지 확인하지 못해도 거부한다.
+- 돈 동작(카드와 자율을 함께)은 애드온마다 하루 상한이 있다. 기본 20번, 관리 화면에서 1~500으로 바꾼다.
+- 같은 내용(도구·실행 내용)의 요청이 카드로 기다리거나 실행 중이면 새로 만들지 않는다.
 
 ## 4. 프로토콜
 
@@ -89,9 +100,10 @@ params = '{"type": "object", "properties": {"symbols": {"type": "array", "items"
  "timezone": "Asia/Seoul", "tools": ["toss.quote", "…"]}
 {"type": "invoke", "id": "d-1a2b3c4d5e6f", "tool": "toss.quote", "phase": "read", "params": {…},
  "context": {"initiator": "human"}, "timeout": 20}
-{"type": "invoke", "id": "d-…", "tool": "toss.order_place", "phase": "prepare", "params": {…}, "context": {…}, "timeout": 30}
+{"type": "invoke", "id": "d-…", "tool": "toss.order_place", "phase": "prepare", "params": {…},
+ "context": {"initiator": "human", "autonomous": true}, "timeout": 30}
 {"type": "invoke", "id": "d-…", "tool": "toss.order_place", "phase": "commit", "action": "<승인 id 32자>",
- "params": {…가린 인자…}, "payload": {…카드에 보인 그대로…}, "context": {"initiator": "approved"}, "timeout": 40}
+ "params": {…가린 인자…}, "payload": {…카드에 보인 그대로…}, "context": {"initiator": "approved", "autonomous": true}, "timeout": 40}
 {"type": "config", "settings": {…새 값 전부…}, "changed": ["max_order_krw"]}
 {"type": "ping", "id": 7}
 {"type": "shutdown"}
@@ -99,8 +111,11 @@ params = '{"type": "object", "properties": {"symbols": {"type": "array", "items"
 
 - `init`은 첫 줄 하나다. **비밀은 이 줄로만 간다**(환경 변수·명령줄에 없다).
 - `initiator`: `human`(사람이 대화 중), `delegated`(맡긴 일), `autonomous`(사람 없는 실행), `approved`(승인된 실행).
-- `commit`은 사용자가 카드에서 승인한 뒤에만 온다. **`payload`만으로 실행한다**(준비 때의 상태나 `params`를 쓰지 않는다).
-  `action`은 바깥 서비스의 중복 막기 키로 쓴다.
+- `context.autonomous`(쓰기·돈의 `prepare`·`commit`): 참이면 카드 없이 실행되는 호출이다(사용자가 그 도구를 자율로 뒀다).
+  애드온은 이때 한도를 더 엄격히 보고, 한도 밖이면 거절하거나 `proposal.confirm`으로 카드를 청한다.
+- `commit`은 사용자가 카드에서 승인했거나 자율 도구의 준비가 끝난 뒤에만 온다. **`payload`만으로 실행한다**(준비 때의
+  상태나 `params`를 쓰지 않는다). `action`은 바깥 서비스의 중복 막기 키로 쓴다. 자율 실행이면 데몬이 그 사이 자율이
+  꺼지지 않았는지 다시 보고 보낸다.
 - 비밀이 바뀌면 데몬이 애드온을 다시 띄운다. 설정은 `config`로 온다.
 
 ### 애드온 → 데몬
@@ -122,7 +137,7 @@ params = '{"type": "object", "properties": {"symbols": {"type": "array", "items"
 - `proposal`: `title`은 한 줄 120자, `lines`는 12줄·200자까지, `payload`는 보기 좋게 편 JSON 1,500자까지(넘으면 데몬이
   카드를 만들지 않는다). **`payload`는 실행될 내용 전체다**: 카드에 그대로 보이고 승인되면 그대로 `commit`에 온다.
   바깥 서비스에 보낼 요청 말고 애드온의 장부용 칸(예: 토스 애드온의 `est_krw`·`book`)을 함께 실어도 되지만, `commit`은
-  이 `payload`만으로 실행해야 한다.
+  이 `payload`만으로 실행해야 한다. `confirm: true`는 "이 한 건은 사용자가 승인해야 한다"는 뜻이다(자율 도구여도 카드).
 - 30초마다 오는 `ping`에 10초 안에 `pong`하지 않으면 끝낸다. 분당 60번, 한꺼번에 4개까지 부탁한다.
 
 ## 5. SDK
@@ -138,8 +153,8 @@ def say(params, ctx):
 
 @addon.action("echo.buy")                    # 쓰기·돈
 class Buy:
-    def prepare(self, params, ctx):          # 부수 효과 없이 확인·계산만 → Proposal
-        return Proposal(title="…", lines=["…"], payload={…})
+    def prepare(self, params, ctx):          # 부수 효과 없이 확인·계산만 → Proposal. ctx.autonomous = 카드 없는 호출
+        return Proposal(title="…", lines=["…"], payload={…}, confirm=False)  # confirm=True: 이 건은 카드로
     def commit(self, payload, ctx):          # 카드에 보인 payload 그대로 실행. ctx.action = 승인 id
         return Result(text="…", data={…})
 
@@ -193,3 +208,10 @@ luciad addon enable|disable <id> --config <설정 파일>
 5. 사용자가 [실행]을 누르면 데몬이 판·선언·등급이 그대로인지 보고 `commit`을 보낸다(늦은 승인은 실행하지 않는다).
 6. 결과가 카드에 남고, 기다리던 대화 실행이 받거나(35초 안), 아니면 1분 뒤 이어 하기 후속 조치가 그 대화에서 알린다.
 7. `commit` 중에 프로세스가 죽거나 시간을 넘기면 "결과 모름"이다. 데몬은 다시 보내지 않는다. 애드온의 조회 도구로 확인한다.
+
+자율 도구는 3·4·5 대신(결정 0075):
+
+- 데몬이 `context.autonomous = true`로 `prepare`를 보내고, `proposal.confirm`이 거짓이면 카드 없는 승인 요청을 만든다.
+  데스크가 바로 판·선언·등급·자율이 그대로인지 보고 `commit`을 보낸다.
+- 결과는 같은 `addon_call`이 받는다(시간 안에 끝나지 않으면 부탁 id로 `addon_result`). 알림 받을 곳에는 버튼 없는 기록
+  카드가 남는다. 방해 금지 시간에 한 것은 모아 뒀다가 끝나면 한 메시지로 보낸다.

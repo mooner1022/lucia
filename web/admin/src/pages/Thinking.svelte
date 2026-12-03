@@ -5,6 +5,7 @@
   import {
     ActionForm,
     Badge,
+    Board,
     Button,
     Callout,
     Cell,
@@ -15,8 +16,6 @@
     Empty,
     FieldSet,
     Grid,
-    Item,
-    Items,
     Jump,
     KV,
     KVRow,
@@ -30,11 +29,13 @@
     Table,
     Text,
     TextField,
+    Tile,
     TONE_ICON,
   } from '../ui';
 
   // 생각(결정 0071): 생각 틱의 지금 상태, 상황판, 생각 로그와 라벨, 다시 계산, 값 설정.
-  // 상황판과 생각 로그는 길어질 수 있어 두 단으로 나누지 않고 화면 너비를 다 쓴다. 폼(다시 계산, 값 설정)은 뒤에 둔다.
+  // 상황판은 실제 상황판처럼 종류마다 한 칸씩 타일을 늘어놓고(Board), 생각 로그는 한 줄에 하나씩 촘촘히 놓는다.
+  // 둘 다 요약만 보이고, 누르면 자세한 것(출처·때·닫기, 점수·후보·라벨)이 창으로 열린다. 폼(다시 계산, 값 설정)은 뒤에 둔다.
   // 이름·결정·전달의 글은 데몬이 싣는다(`admin/thinking.rs`). 화면은 목록에서 찾기만 한다.
   let { data }: { data: PageData<ExtraThinkingThinking> } = $props();
   const x = $derived(data.extra);
@@ -59,24 +60,35 @@
 
   const fixed = (v: number | null | undefined, digits = 2) => (typeof v === 'number' ? v.toFixed(digits) : '–');
   const toneOf = (t: Thought): Tone => (['ok', 'warn', 'muted', 'info', 'bad'].includes(t.decision_tone) ? (t.decision_tone as Tone) : 'muted');
-  const modeLabel = (mode: string) => x.modes.find((m) => m.value === mode)?.label ?? mode;
+  // 모드 이름: 고르기에 없는 갈래(문지기, 숙고가 건 말)는 데몬이 준 줄의 갈래 이름(`kind_label`)으로 적는다.
+  const modeLabel = (mode: string, fallback?: string | null) => x.modes.find((m) => m.value === mode)?.label ?? (fallback || mode);
+  // 숙고가 건 말의 글(그대로 보낸 글). 다른 줄은 비어(null) 온다. 외부 글에 닿은 실행이 쓴 글이라 글로만 넣는다.
+  const speechOf = (t: Thought) => (typeof t.speech === 'string' ? t.speech : '');
   // 생각 로그의 상황판 변화(diff)는 줄마다 하나다.
   const lines = (text: string) => text.split('\n').filter((l) => l.trim() !== '');
 </script>
 
-<!-- 상황판 항목 하나: 출처·때, 이 항목을 계기로 한 생각, 닫기 -->
+<!-- 상황판 항목 하나: 타일에는 글·출처·때와 표시만, 자세히 창에 출처·때·잇기·이 항목을 계기로 한 생각·닫기 -->
 {#snippet sitItem(i: SitItem)}
-  <Item id={i.id} title={i.summary}>
+  <Tile id={i.id} title={i.summary} tone={i.tainted ? 'warn' : 'muted'}>
     {i.source_label}
     {#if i.starts}{' · 시작 '}{i.starts}{/if}
-    {#if i.review}{' · 다시 볼 때 '}{i.review}{/if}
     {#if i.expires}{' · 만료 '}{i.expires}{/if}
-    {#if i.score !== null && i.score !== undefined}{' · 점수 '}{fixed(i.score)}{/if}
     {#snippet end()}
       {#if i.tainted}<Badge tone="warn" plain>외부 글</Badge>{/if}
       {#if i.status !== 'open'}<Badge plain>{i.status_label}</Badge>{/if}
+      {#if i.score !== null && i.score !== undefined}<span>{'점수 '}{fixed(i.score)}</span>{/if}
+      {#if i.thoughts.length > 0}<span>{`생각 ${i.thoughts.length}`}</span>{/if}
     {/snippet}
-    {#snippet extra()}
+    {#snippet detail()}
+      <KV>
+        <KVRow label="출처">{i.source_label}</KVRow>
+        {#if i.starts}<KVRow label="시작">{i.starts}</KVRow>{/if}
+        {#if i.review}<KVRow label="다시 볼 때">{'다시 볼 때 '}{i.review}</KVRow>{/if}
+        {#if i.expires}<KVRow label="만료">{i.expires}</KVRow>{/if}
+        {#if i.score !== null && i.score !== undefined}<KVRow label="점수">{fixed(i.score)}</KVRow>{/if}
+        <KVRow label="업데이트">{i.updated}</KVRow>
+      </KV>
       {#if i.links.length > 0}
         <Text size="sm" tone="muted" block>{'잇기: '}{i.links.join(', ')}</Text>
       {/if}
@@ -95,16 +107,13 @@
           {#if i.discardable}
             <PostButton action={`/situation/${i.id}/discard`} icon="trash" variant="ghost-danger">버리기</PostButton>
           {/if}
-          <Text size="sm" tone="muted">{'업데이트 '}{i.updated}</Text>
         </Cluster>
         {#if i.discardable}
           <Text size="sm" tone="muted" block>대화에서 주운 항목입니다. 버리면 같은 글은 90일 동안 다시 줍지 않습니다.</Text>
         {/if}
-      {:else}
-        <Text size="sm" tone="muted" block>{'업데이트 '}{i.updated}</Text>
       {/if}
     {/snippet}
-  </Item>
+  </Tile>
 {/snippet}
 
 <!-- 생각 하나의 후보들: 글, 계기, 기준별 점수와 이유, 순위, 제안 행동 -->
@@ -146,7 +155,7 @@
 {#snippet labelButtons(t: Thought)}
   <Cluster>
     <Text size="sm" tone="muted">이 결정은</Text>
-    {#each x.labels as l}
+    {#each t.labels as l}
       <PostButton
         action={`/thinking/${t.id}/label`}
         fields={{ label: l.value }}
@@ -230,7 +239,7 @@
     {#if x.prepared}
       <Section id="thinking-prepared" title="준비해 둔 것" icon="sun" hint={x.prepared.date}>
         {#snippet lead()}유휴 시간 준비의 결과입니다. 다음 아침 브리핑에 넣고 지웁니다.{/snippet}
-        {#each lines(x.prepared.text) as line}<Text block>{line}</Text>{/each}
+        {#each lines(x.prepared.text ?? '') as line}<Text block>{line}</Text>{/each}
       </Section>
     {/if}
   </Columns>
@@ -239,21 +248,26 @@
     {#snippet lead()}
       Lucia가 실행 사이에도 들고 있는 지금 상황입니다. 외부 글에서 온 항목은 데이터로만 다룹니다.
     {/snippet}
-    {#each x.kinds as k}
-      <h3>{k.label}</h3>
-      {#if k.items.length === 0}
-        <Text size="sm" tone="muted" block>없음</Text>
-      {:else}
-        <Items>
-          {#each k.items as i (i.id)}{@render sitItem(i)}{/each}
-        </Items>
-      {/if}
-    {/each}
+    <!-- 종류마다 한 칸(넓으면 옆으로 나란히, 좁으면 아래로). 칸 안에 그 종류의 타일이 놓인다. -->
+    <Grid min="sm" gap={3}>
+      {#each x.kinds as k}
+        <Stack gap={2}>
+          <h3>{k.label}</h3>
+          {#if k.items.length === 0}
+            <Text size="sm" tone="muted" block>없음</Text>
+          {:else}
+            <Board min="sm">
+              {#each k.items as i (i.id)}{@render sitItem(i)}{/each}
+            </Board>
+          {/if}
+        </Stack>
+      {/each}
+    </Grid>
     {#if x.closed.length > 0}
       <Disclosure summary={`최근 닫힌 항목 ${x.closed.length}개`}>
-        <Items>
+        <Board min="md">
           {#each x.closed as i (i.id)}{@render sitItem(i)}{/each}
-        </Items>
+        </Board>
       </Disclosure>
     {/if}
   </Section>
@@ -265,18 +279,23 @@
     {#if x.thoughts.length === 0}
       <Empty>아직 남은 생각이 없습니다. 생각 틱이 모델을 부르면 여기에 한 줄씩 남습니다.</Empty>
     {:else}
-      <Items>
+      <Board rows>
         {#each x.thoughts as t (t.id)}
-          <Item id={`thought-${t.id}`} icon={TONE_ICON[toneOf(t)]} tone={toneOf(t)}>
+          <Tile id={`thought-${t.id}`} icon={TONE_ICON[toneOf(t)]} tone={toneOf(t)} wide>
             {#snippet heading()}
               {t.at}{' · '}<Badge tone={toneOf(t)} plain>{t.decision_label}</Badge>
             {/snippet}
             {t.decision_reason}
             {#snippet end()}
               {#if t.label_text}<Badge tone="info" plain>{t.label_text}</Badge>{/if}
+              {#if t.kind_label}<span>{t.kind_label}</span>{/if}
+              <span>{'점수 '}{fixed(t.score)}</span>
             {/snippet}
-            {#snippet extra()}
+            {#snippet detail()}
+              <Text block>{t.decision_reason}</Text>
+              {#if speechOf(t)}<Text block>{'건 말: '}{speechOf(t)}</Text>{/if}
               <KV>
+                {#if t.kind_label}<KVRow label="갈래">{t.kind_label}</KVRow>{/if}
                 <KVRow label="발동 이유">{t.reason_texts.length > 0 ? t.reason_texts.join(' · ') : '–'}</KVRow>
                 <KVRow label="사용자 상태">{t.user_state_label}</KVRow>
                 {#if t.level_label}
@@ -301,7 +320,7 @@
                     {/each}
                   </KVRow>
                 {/if}
-                <KVRow label="모드">{modeLabel(t.mode)}</KVRow>
+                <KVRow label="모드">{modeLabel(t.mode, t.kind_label)}</KVRow>
               </KV>
               {#if lines(t.diff).length > 0}
                 <Disclosure summary="상황판 변화">
@@ -313,9 +332,9 @@
               {#if t.candidates.length > 0}{@render candidates(t)}{/if}
               {@render labelButtons(t)}
             {/snippet}
-          </Item>
+          </Tile>
         {/each}
-      </Items>
+      </Board>
     {/if}
   </Section>
 
@@ -340,6 +359,7 @@
         <TextField label="말하기 임계값" type="number" name="theta_say" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={tried.theta_say} />
         <TextField label="급함 임계값" type="number" name="theta_urgent" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={tried.theta_urgent} />
         <TextField label="보류 임계값" type="number" name="theta_hold" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={tried.theta_hold} />
+        <TextField label="깨움 임계값(숙고의 문지기)" type="number" name="theta_wake" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={tried.theta_wake} />
       </Grid>
       <Button type="submit" icon="refresh">다시 계산</Button>
     </ActionForm>
@@ -437,6 +457,14 @@
           <TextField label="말하기" type="number" name="theta_say" min={limits.theta[0]} max={limits.theta[1]} step="0.05" required value={p.theta_say} />
           <TextField label="급함" type="number" name="theta_urgent" min={limits.theta[0]} max={limits.theta[1]} step="0.05" required value={p.theta_urgent} />
           <TextField label="보류" type="number" name="theta_hold" min={limits.theta[0]} max={limits.theta[1]} step="0.05" required value={p.theta_hold} />
+        </Grid>
+      </FieldSet>
+      <FieldSet
+        legend="숙고의 문지기"
+        help="숙고가 켜져 있을 때 생각 틱이 Lucia를 깨울지 거르는 점수의 문턱입니다. 이 점수를 넘는 계기가 깨움이 됩니다. 비우면 지금 값을 그대로 둡니다."
+      >
+        <Grid min="xs" gap={3}>
+          <TextField label="깨움" type="number" name="theta_wake" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={p.theta_wake} />
         </Grid>
       </FieldSet>
       <FieldSet legend="생각 틱 하루 상한" help="닿으면 그날은 시간 조건이 있는 틱만 모델을 부르고, 하루 한 번 알립니다.">

@@ -19,6 +19,8 @@
 //! | 후속 조치 | 열림, 시각이 아직 안 됨 | `scheduled` |
 //! | 후속 조치 | 열림, 시각이 지남(발사 중) | `running` |
 //! | 후속 조치 | 함·취소·실패 | `done`·`cancelled`·`failed` |
+//!
+//! 작업 줄에는 Lucia가 스스로 만든 작업(조용한 작업, 결정 0078 A2-다)인지(`quiet`)와 그 계기(`cause`)가 붙는다.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,6 +117,8 @@ struct Item {
     state: &'static str,
     note: Option<String>,
     updated_at: DateTime<Utc>,
+    /// 작업만: 스스로 만든 작업인가, 그 계기(결정 0078 A2-다). 다른 종류는 `None`.
+    quiet: Option<(bool, Option<String>)>,
 }
 
 impl Item {
@@ -123,14 +127,19 @@ impl Item {
     }
 
     fn view(&self) -> Value {
-        json!({
+        let mut v = json!({
             "id": self.id,
             "kind": self.kind,
             "title": self.title,
             "state": self.state,
             "note": self.note,
             "updated_at": self.updated_at.to_rfc3339_opts(SecondsFormat::Secs, true),
-        })
+        });
+        if let Some((quiet, cause)) = &self.quiet {
+            v["quiet"] = json!(quiet);
+            v["cause"] = json!(cause);
+        }
+        v
     }
 }
 
@@ -177,6 +186,7 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
                 .as_ref()
                 .map_or(g.updated_at, |l| l.at.max(g.updated_at)),
             note: last.and_then(|l| line(&l.text, NOTE_MAX)),
+            quiet: None,
         });
     }
 
@@ -215,6 +225,7 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
             },
             updated_at: t.updated_at,
             note,
+            quiet: Some((crate::tasks::is_quiet(&t), line(&t.cause, NOTE_MAX))),
         });
     }
 
@@ -239,6 +250,7 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
             },
             updated_at: f.closed_at.unwrap_or(f.created_at),
             note: f.result.as_deref().and_then(|r| line(r, NOTE_MAX)),
+            quiet: None,
         });
     }
 
@@ -293,6 +305,7 @@ mod tests {
                     review_every_hours: 24,
                     next_review_at: now + Span::hours(24),
                     conversation: None,
+                    kind: lucia_store::GoalKind::Goal,
                 },
                 now,
             )
@@ -310,6 +323,8 @@ mod tests {
                     initiator: Initiator::Human,
                     source: "chat",
                     run_id: None,
+                    cause: "",
+                    tainted: false,
                 },
                 now,
             )
@@ -337,6 +352,36 @@ mod tests {
         list.iter()
             .find(|v| v["id"] == id)
             .unwrap_or_else(|| panic!("{id}가 없다: {list:?}"))
+    }
+
+    /// 스스로 만든 작업(결정 0078 A2-다)은 작업 줄에 표시와 계기가 붙는다. 다른 종류에는 그 칸이 없다.
+    #[test]
+    fn task_items_say_whether_lucia_made_them_herself() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        task(&store, "task-h", "맡긴 일", now);
+        store
+            .create_task(
+                &NewTask {
+                    id: "task-q",
+                    title: "알아 둘 일",
+                    brief: "본문",
+                    initiator: Initiator::Autonomous,
+                    source: "background",
+                    run_id: Some("think-do-1"),
+                    cause: "아침 브리핑의 메일",
+                    tainted: false,
+                },
+                now,
+            )
+            .unwrap();
+        goal(&store, "goal-1", "목표", now);
+        let list = build(&store, now).unwrap();
+        assert_eq!(by_id(&list, "t-task-q")["quiet"], true);
+        assert_eq!(by_id(&list, "t-task-q")["cause"], "아침 브리핑의 메일");
+        assert_eq!(by_id(&list, "t-task-h")["quiet"], false);
+        assert!(by_id(&list, "t-task-h")["cause"].is_null());
+        assert!(by_id(&list, "g-goal-1").get("quiet").is_none());
     }
 
     #[test]

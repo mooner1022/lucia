@@ -143,6 +143,7 @@
       </Section>
 
       <Section id="logins" title="저장된 로그인" icon="lock">
+        {#snippet lead()}계정마다의 로그인 영역과 지금 로그인돼 있는지는 <a href="/logins">로그인</a> 화면에서 봅니다.{/snippet}
         {#if b.sites.length === 0}
           <Empty>로그인이 필요한 사이트가 아직 없습니다.</Empty>
         {:else}

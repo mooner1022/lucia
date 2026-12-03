@@ -27,7 +27,12 @@ pub const FEEDBACK_HOURS: i64 = 12;
 pub fn quiet_expiry(kind: &str) -> bool {
     matches!(
         kind,
-        FEEDBACK_KIND | NUDGE_KIND | crate::reports::SUGGESTION_KIND | crate::thought_card::KIND
+        FEEDBACK_KIND
+            | NUDGE_KIND
+            | crate::reports::SUGGESTION_KIND
+            | crate::thought_card::KIND
+            | crate::autonomy_card::KIND
+            | crate::morning::KIND
     )
 }
 
@@ -373,6 +378,18 @@ pub fn create(
     let id = format!("nudge-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
     match store.create_nudge(&id, &title, due, &note, goal, run, now) {
         Ok(Ok(())) => {
+            crate::bounds::note(
+                store,
+                crate::bounds::Did {
+                    tool: "nudge_create",
+                    item: crate::bounds::Item::Upkeep,
+                    summary: &format!("마감 챙기기 {id}: {title}"),
+                    undo: Some(serde_json::json!({"kind": "nudge", "op": "create", "id": id})),
+                    level: None,
+                    builtin: false,
+                },
+                now,
+            );
             let _ = store.add_activity(
                 "nudge_create",
                 &crate::mask::global().mask(&format!("마감 챙기기 {id}: {title}")),
@@ -392,6 +409,19 @@ pub fn create(
 pub fn done(store: &Store, id: &str, run: Option<&str>, now: DateTime<Utc>) -> String {
     match store.close_nudge(id.trim(), "done", now) {
         Ok(true) => {
+            crate::bounds::note(
+                store,
+                crate::bounds::Did {
+                    tool: "nudge_done",
+                    item: crate::bounds::Item::Upkeep,
+                    summary: &format!("마감 처리함 {}", id.trim()),
+                    // 닫은 마감을 다시 여는 길이 없어 되돌릴 자료는 두지 않는다.
+                    undo: None,
+                    level: None,
+                    builtin: false,
+                },
+                now,
+            );
             let _ = store.add_activity(
                 "nudge_done",
                 &format!("마감 처리함 {}", id.trim()),

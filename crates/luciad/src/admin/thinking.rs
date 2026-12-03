@@ -220,6 +220,8 @@ fn decision_label(d: &str) -> &'static str {
         "do" => "하기",
         "hold" => "보류",
         "silent" => "침묵",
+        // 숙고의 문지기(결정 0078 A2-라)가 숙고를 깨웠다.
+        "wake" => "깨움",
         _ => "모름",
     }
 }
@@ -251,7 +253,16 @@ fn deliver_label(d: &str) -> &'static str {
 }
 
 /// 실제 전달(`live`)의 상태 이름. `None`은 그림자에서 남긴 생각(보내지 않음)이다.
-fn delivery_label(d: Option<&str>) -> &'static str {
+/// 생각 로그 줄의 갈래 이름(결정 0078 A2-라).
+fn thought_kind_label(mode: &str) -> &'static str {
+    match mode {
+        crate::ponder::SPEECH_MODE => "숙고가 건 말",
+        th::GATE_MODE => "숙고의 문지기",
+        _ => "생각 틱",
+    }
+}
+
+pub(super) fn delivery_label(d: Option<&str>) -> &'static str {
     match d {
         None => "그림자(보내지 않음)",
         Some("pending") => "보낼 차례를 기다림",
@@ -277,6 +288,29 @@ pub const LABELS: [(&str, &str); 3] = [
 
 fn label_text(l: &str) -> &'static str {
     LABELS.iter().find(|(k, _)| *k == l).map_or("", |(_, v)| v)
+}
+
+/// 문지기 줄의 라벨 이름(결정 0079 B4): 키는 [`LABELS`]와 같고 글만 "깨움"으로 읽는다.
+pub const GATE_LABELS: [(&str, &str); 3] = [
+    ("should_say", "깨웠어야 했다"),
+    ("should_not", "깨울 일이 아니었다"),
+    ("ok", "괜찮다"),
+];
+
+/// 줄의 갈래에 맞는 라벨 이름표(문지기 줄은 [`GATE_LABELS`]).
+fn labels_for(mode: &str) -> &'static [(&'static str, &'static str); 3] {
+    if mode == th::GATE_MODE {
+        &GATE_LABELS
+    } else {
+        &LABELS
+    }
+}
+
+fn label_text_for(mode: &str, l: &str) -> &'static str {
+    labels_for(mode)
+        .iter()
+        .find(|(k, _)| *k == l)
+        .map_or("", |(_, v)| v)
 }
 
 fn source_label(s: &str) -> &'static str {
@@ -403,6 +437,10 @@ fn thought(t: &Thought, tz: Tz) -> Value {
         "id": t.id,
         "at": t.at.with_timezone(&tz).format("%m-%d %H:%M").to_string(),
         "mode": t.mode,
+        // 줄의 갈래(결정 0078 A2-라): 숙고가 건 말, 문지기, 생각 틱.
+        "kind_label": thought_kind_label(&t.mode),
+        // 숙고가 건 말(그 줄만 글이 있다. 바깥 글에 닿은 실행이 쓴 글이라 글로만 보인다).
+        "speech": t.speech,
         "reasons": t.reasons,
         "reason_texts": reason_texts,
         "diff": unescape(&t.diff),
@@ -421,7 +459,9 @@ fn thought(t: &Thought, tz: Tz) -> Value {
         "calls": t.calls,
         "cost_usd": t.cost_usd,
         "label": t.label,
-        "label_text": t.label.as_deref().map(label_text),
+        "label_text": t.label.as_deref().map(|l| label_text_for(&t.mode, l)),
+        // 이 줄의 라벨 단추(결정 0079 B4: 문지기 줄은 "깨웠어야 했다 / 깨울 일이 아니었다 / 괜찮다").
+        "labels": labels_for(&t.mode).iter().map(|(k, l)| json!({"value": k, "label": l})).collect::<Vec<_>>(),
         "delivery": t.delivery,
         "delivery_label": delivery_label(t.delivery.as_deref()),
         "delivered_at": local(t.delivered_at, tz),
@@ -440,6 +480,8 @@ fn params_json(p: &Params) -> Value {
         "theta_say": p.theta_say,
         "theta_urgent": p.theta_urgent,
         "theta_hold": p.theta_hold,
+        // 숙고의 문지기 문턱(결정 0078 A2-라).
+        "theta_wake": p.theta_wake,
         "daily_calls": p.daily_calls,
         "daily_cost_usd": p.daily_cost,
         "replace_signals": p.replace_signals,
@@ -590,6 +632,9 @@ pub struct SettingsForm {
     daily_cost_usd: String,
     daily_says: String,
     daily_dos: String,
+    /// 문지기의 문턱(결정 0078 A2-라). 비우면(폼에 칸이 없으면) 그대로 둔다.
+    #[serde(default)]
+    theta_wake: String,
     // 체크 칸: 켜면 값이 오고, 끄면 칸이 오지 않는다.
     #[serde(default)]
     replace_signals: Option<String>,
@@ -687,6 +732,10 @@ pub fn save_settings(store: &Store, f: &SettingsForm, now: DateTime<Utc>) -> Res
     if hold > say || say > urgent {
         return Err("임계값은 보류 ≤ 말하기 ≤ 급함 순서여야 합니다.".into());
     }
+    let wake = match f.theta_wake.trim() {
+        "" => None,
+        t => Some(number(t, "깨움 임계값", THETA_RANGE.0..=THETA_RANGE.1)?),
+    };
     let cost = match f.daily_cost_usd.trim() {
         "" => None,
         t => Some(number(
@@ -708,6 +757,11 @@ pub fn save_settings(store: &Store, f: &SettingsForm, now: DateTime<Utc>) -> Res
         None => store.delete_setting(keys::DAILY_COST),
     }
     .map_err(|e| e.to_string())?;
+    if let Some(w) = wake {
+        store
+            .set_setting(keys::THETA_WAKE, &w.to_string(), now)
+            .map_err(|e| e.to_string())?;
+    }
     // 플래그: 이벤트는 입력·떡밥 줍기·유휴 시간 준비는 모두 기본 켜짐이고 "off"일 때만 꺼진다.
     // 기본값과 같으면 설정을 지운다.
     let flags = [
@@ -923,6 +977,7 @@ mod tests {
             daily_cost_usd: String::new(),
             daily_says: "8".into(),
             daily_dos: "20".into(),
+            theta_wake: String::new(),
             replace_signals: None,
             pickup: Some("on".into()),
             idle_prep: Some("on".into()),
@@ -1082,6 +1137,95 @@ mod tests {
                 v["replay"]["disagree_after"].clone()
             ),
             (json!(1), json!(0))
+        );
+    }
+
+    /// 문지기의 문턱(결정 0078 A2-라): 저장 폼에 칸이 오면 범위를 보고 저장하고, 비면 그대로 둔다. 화면 값과 다시
+    /// 계산에도 실린다. 숙고가 건 말은 이름표와 글(`speech`)로 보이고 다시 계산에서 빠진다.
+    #[test]
+    fn theta_wake_is_saved_and_ponder_speeches_are_named() {
+        let s = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let mut f = form("live", "4", "5", "2.5");
+        f.theta_wake = "3.5".into();
+        save_settings(&s, &f, now).unwrap();
+        assert!((Params::load(&s).theta_wake - 3.5).abs() < 1e-9);
+        f.theta_wake = String::new();
+        save_settings(&s, &f, now).unwrap();
+        assert!(
+            (Params::load(&s).theta_wake - 3.5).abs() < 1e-9,
+            "비면 그대로"
+        );
+        f.theta_wake = "7".into();
+        assert!(save_settings(&s, &f, now).is_err());
+        assert!((Params::load(&s).theta_wake - 3.5).abs() < 1e-9);
+        let id = s
+            .add_thought(
+                &lucia_store::NewThought {
+                    mode: crate::ponder::SPEECH_MODE,
+                    decision: "say",
+                    candidates: json!([]),
+                    speech: Some("과제 마감이 내일이야"),
+                    delivery: Some("pending"),
+                    ..lucia_store::NewThought::default()
+                },
+                now,
+            )
+            .unwrap();
+        s.label_thought(id, Some("ok"), now).unwrap();
+        let mut o = BTreeMap::new();
+        o.insert("theta_wake".to_owned(), "2.5".to_owned());
+        let v = extra(&load(&s, chrono_tz::Asia::Seoul, now, Some(&o)));
+        assert_eq!(v["params"]["theta_wake"], json!(3.5));
+        assert_eq!(v["replay"]["params"]["theta_wake"], json!(2.5));
+        assert_eq!(
+            v["replay"]["total"], 0,
+            "숙고가 건 말은 다시 계산하지 않는다"
+        );
+        let row = &v["thoughts"][0];
+        assert_eq!(row["kind_label"], "숙고가 건 말");
+        assert_eq!(row["speech"], "과제 마감이 내일이야");
+        assert_eq!(row["delivery_label"], "보낼 차례를 기다림");
+        assert_eq!(row["labels"][0]["label"], "말했어야 했다");
+    }
+
+    /// 결정 0079 B4: 문지기 줄의 라벨 단추 글은 "깨웠어야 했다 / 깨울 일이 아니었다 / 괜찮다"(키는 그대로).
+    #[test]
+    fn gate_rows_carry_wake_label_texts() {
+        let s = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let id = s
+            .add_thought(
+                &lucia_store::NewThought {
+                    mode: th::GATE_MODE,
+                    decision: "silent",
+                    candidates: json!([]),
+                    ..lucia_store::NewThought::default()
+                },
+                now,
+            )
+            .unwrap();
+        s.label_thought(id, Some("should_not"), now).unwrap();
+        let v = extra(&load(&s, chrono_tz::Asia::Seoul, now, None));
+        let row = &v["thoughts"][0];
+        let labels: Vec<(&str, &str)> = row["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| (l["value"].as_str().unwrap(), l["label"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("should_say", "깨웠어야 했다"),
+                ("should_not", "깨울 일이 아니었다"),
+                ("ok", "괜찮다")
+            ]
+        );
+        assert_eq!(row["label_text"], "깨울 일이 아니었다");
+        assert_eq!(
+            v["labels"][0]["label"], "말했어야 했다",
+            "전역 목록은 그대로"
         );
     }
 }

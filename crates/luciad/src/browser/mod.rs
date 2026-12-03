@@ -11,10 +11,15 @@
 pub mod cdp;
 pub mod devcheck;
 pub mod egress;
+pub mod handover;
 pub mod logins;
 pub mod proxy;
+pub mod recipe;
+pub mod recorder;
 pub mod sandbox;
+pub mod session_check;
 pub mod sites;
+pub mod stash;
 pub mod tools;
 
 use std::future::Future;
@@ -154,6 +159,13 @@ impl Focus {
 pub struct Point {
     pub x: i32,
     pub y: i32,
+}
+
+/// 로그인 레시피를 남길 때 요소를 짚는 법(결정 0080 C2): 화면 읽기의 요소 참조나 화면 좌표(프레임 안은 좌표).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pointer {
+    Ref(String),
+    At(Point),
 }
 
 /// iframe 하나의 화면(결정 0023): 본문 글과 요소(참조 대신 화면 좌표, `browser_click_at`으로 누른다).
@@ -340,6 +352,24 @@ pub enum LoginResult {
     NeedsHuman {
         why: String,
     },
+    /// 로그인 흐름이 계정의 로그인 영역 밖의 호스트로 넘어갔다(결정 0080). 비밀번호는 넣지 않았고 페이지는
+    /// 닫았다. 사용자가 그 호스트를 영역에 넣어야 이어 갈 수 있다.
+    Elsewhere {
+        host: String,
+    },
+    /// 로그인 레시피(결정 0080 C2)의 길이 깨졌다: `step`번째 단계(1부터, 0이면 시작 전)를 하지 못했다. 사이트가 비밀번호를
+    /// 거절한 [`LoginResult::Rejected`]와 다르다. 넣은 값은 비웠다.
+    RecipeFailed {
+        step: usize,
+        why: String,
+    },
+    /// 다른 기기의 승인(앱에서 승인, QR, 휴대폰 확인)을 기다리는 화면이다(결정 0080 C4). 페이지는 그 화면에 그대로
+    /// 둔다. 캡차·본인인증처럼 화면을 조작해야 하는 것은 [`LoginResult::NeedsHuman`]이다(둘 다 맞으면 그쪽).
+    /// `why`는 화면의 문구, `qr`은 화면에 QR로 보이는 큰 정사각 그림이 있는가(어림).
+    NeedsApproval {
+        why: String,
+        qr: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +473,26 @@ pub trait Browser: Send + Sync {
         Box::pin(async { Err(BrowserError::Unavailable("쿠키를 읽을 수 없다".into())) })
     }
 
+    /// 그 주소로 보낼 쿠키의 이름만(결정 0080: 계정의 "로그인됨" 표지를 확인한다). 값이 빈 것은 뺀다.
+    fn cookie_names<'a>(&'a self, url: &'a str) -> BoxFut<'a, Result<Vec<String>, BrowserError>> {
+        Box::pin(async move {
+            Ok(self
+                .cookies(url)
+                .await?
+                .cookies
+                .into_iter()
+                .filter(|(_, value)| !value.is_empty())
+                .map(|(name, _)| name)
+                .collect())
+        })
+    }
+
+    /// 마지막 로그인이 성공했을 때, 로그인 페이지를 연 뒤 새로 생긴 쿠키의 이름(결정 0080: "로그인됨" 표지의
+    /// 후보). 값은 없다.
+    fn login_marks(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// 브라우저의 로그인 차례(결정 0069): 로그인(코드 단계 포함)이 끝나거나 넘겨받기가 끝날 때마다 하나 오른다.
     /// 쿠키를 빌린 쪽(`crate::session`)은 이것이 바뀌면 들고 있던 쿠키를 버리고 다시 꺼낸다.
     fn session_epoch(&self) -> u64 {
@@ -541,6 +591,124 @@ pub trait Browser: Send + Sync {
             ))
         })
     }
+    /// 넘겨받은 탭에서 지금 초점이 있는 칸(결정 0080 C4: 저장된 값 넣기의 영역·칸 확인).
+    fn handover_focus<'a>(&'a self, tab: &'a str) -> BoxFut<'a, Result<HandFocus, BrowserError>> {
+        let _ = tab;
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 넘겨받기를 못 한다".into(),
+            ))
+        })
+    }
+    /// 넘겨받은 탭의 초점 칸에 데몬이 저장된 값을 넣는다(결정 0080 C4). 넣기 직전에 다시 본다: 초점 문서의
+    /// 호스트가 `host`이고 글을 넣을 수 있는 칸이며, `password`면 비밀번호 칸(`type=password`)이어야 한다.
+    /// 값은 기록하지 않는다.
+    fn handover_fill<'a>(
+        &'a self,
+        tab: &'a str,
+        host: &'a str,
+        text: &'a str,
+        password: bool,
+    ) -> BoxFut<'a, Result<(), BrowserError>> {
+        let _ = (tab, host, text, password);
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 넘겨받기를 못 한다".into(),
+            ))
+        })
+    }
+    /// 넘겨받기 녹화(결정 0080 C4): 원래 탭의 화면 좌표를 레시피의 오래 가는 이름으로 바꾼다. 누르기 **전에**
+    /// 부른다. 넘겨받기에서 열린 새 창의 좌표는 바꾸지 못한다(오류).
+    fn handover_target<'a>(
+        &'a self,
+        tab: &'a str,
+        at: Point,
+    ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+        let _ = (tab, at);
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 넘겨받기 순서를 남기지 못한다".into(),
+            ))
+        })
+    }
+    /// 넘겨받기 녹화: 원래 탭에서 지금 초점이 있는 요소의 오래 가는 이름(저장된 값 넣기를 단계로 적는다).
+    fn handover_focus_target<'a>(
+        &'a self,
+        tab: &'a str,
+    ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+        let _ = tab;
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 넘겨받기 순서를 남기지 못한다".into(),
+            ))
+        })
+    }
+
+    /// 로그인 레시피를 처음부터 재생한다(결정 0080 C2, 한 번만 시도한다). 단계마다 영역·칸 종류·글자 수를 본다.
+    fn play_recipe<'a>(
+        &'a self,
+        site: &'a SiteProfile,
+        steps: &'a [recipe::Step],
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
+        let _ = (site, steps, username, password);
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 로그인 레시피를 재생하지 못한다".into(),
+            ))
+        })
+    }
+
+    /// 레시피 녹화: 짚은 요소의 오래 가는 이름과, 그 요소가 최상위 바로 아래 프레임에 있으면 그 프레임.
+    fn recipe_target<'a>(
+        &'a self,
+        ctx: &'a recipe::Ctx,
+        at: &'a Pointer,
+    ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+        let _ = (ctx, at);
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 로그인 레시피를 남기지 못한다".into(),
+            ))
+        })
+    }
+
+    /// 레시피 녹화: 단계 하나를 재생과 같은 검사로 한다.
+    fn recipe_step<'a>(
+        &'a self,
+        site: &'a SiteProfile,
+        ctx: &'a recipe::Ctx,
+        step: &'a recipe::Step,
+        username: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<recipe::StepEnd, BrowserError>> {
+        let _ = (site, ctx, step, username, password);
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 로그인 레시피를 남기지 못한다".into(),
+            ))
+        })
+    }
+
+    /// 레시피 녹화: 지금 자리의 화면(로그인 창 안이면 그 창).
+    fn recipe_view<'a>(
+        &'a self,
+        ctx: &'a recipe::Ctx,
+    ) -> BoxFut<'a, Result<PageView, BrowserError>> {
+        let _ = ctx;
+        Box::pin(async {
+            Err(BrowserError::Unavailable(
+                "이 브라우저는 로그인 레시피를 남기지 못한다".into(),
+            ))
+        })
+    }
+
+    /// 레시피 녹화를 그만둔다: 넣은 값을 비우고 로그인 창을 닫는다.
+    fn recipe_abort<'a>(&'a self, site: &'a SiteProfile, ctx: &'a recipe::Ctx) -> BoxFut<'a, ()> {
+        let _ = (site, ctx);
+        Box::pin(async {})
+    }
 }
 
 /// 넘겨받은 화면의 탭.
@@ -568,6 +736,59 @@ pub enum HandInput {
     Key(String),
     /// 아래(양수)·위(음수)로 스크롤.
     Scroll(i32),
+    /// 누른 채 여러 걸음으로 옮겨 뗀다(결정 0080 C4, 끌어서 맞추는 슬라이더).
+    Drag { from: (u32, u32), to: (u32, u32) },
+    /// 오른쪽 누르기.
+    RightClick { x: u32, y: u32 },
+    /// 길게 누르기(`ms`는 300~3000).
+    Hold { x: u32, y: u32, ms: u32 },
+    /// 저장된 값 넣기(값 없음): 데몬이 계정의 값을 읽어 초점 칸에 넣는다. 브라우저에는 이 종류로 가지 않는다
+    /// ([`Browser::handover_fill`]로 간다).
+    Fill(FillKind),
+}
+
+/// 넘겨받기에서 저장된 값을 넣는 종류(결정 0080 C4). 값은 사람의 기기·모델·기록을 거치지 않는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillKind {
+    Username,
+    Password,
+    Code,
+}
+
+impl FillKind {
+    pub const ALL: [FillKind; 3] = [FillKind::Username, FillKind::Password, FillKind::Code];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Username => "username",
+            Self::Password => "password",
+            Self::Code => "code",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+
+    /// 사람에게 보이는 이름.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Username => "아이디",
+            Self::Password => "비밀번호",
+            Self::Code => "인증 코드",
+        }
+    }
+}
+
+/// 넘겨받은 탭에서 초점이 있는 칸(결정 0080 C4).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HandFocus {
+    /// 초점이 있는 문서의 주소(iframe 안이면 그 프레임의 주소). 초점이 없으면 탭의 주소.
+    pub url: String,
+    /// 글을 넣을 수 있는 칸이다(input·textarea·contenteditable).
+    pub editable: bool,
+    /// 비밀번호 칸(`type=password`)이다.
+    pub password: bool,
 }
 
 impl std::fmt::Debug for HandInput {
@@ -577,6 +798,10 @@ impl std::fmt::Debug for HandInput {
             Self::Text(t) => write!(f, "Text(…{}자)", t.chars().count()),
             Self::Key(k) => write!(f, "Key({k})"),
             Self::Scroll(d) => write!(f, "Scroll({d})"),
+            Self::Drag { from, to } => write!(f, "Drag({},{}→{},{})", from.0, from.1, to.0, to.1),
+            Self::RightClick { x, y } => write!(f, "RightClick({x},{y})"),
+            Self::Hold { x, y, ms } => write!(f, "Hold({x},{y},{ms}ms)"),
+            Self::Fill(k) => write!(f, "Fill({})", k.as_str()),
         }
     }
 }
@@ -626,6 +851,9 @@ pub mod fake {
         }
     }
 
+    /// `recipe_target`이 돌려주는 이름과 그 프레임.
+    type Pinned = (recipe::Target, Option<recipe::FrameSel>);
+
     #[derive(Default)]
     pub struct FakeBrowser {
         pub pages: Mutex<VecDeque<Result<PageView, BrowserError>>>,
@@ -655,6 +883,30 @@ pub mod fake {
         pub keep_alive: std::sync::atomic::AtomicBool,
         /// `take_downloads`가 돌려줄 내려받기(한 번 꺼내면 빈다).
         pub downloads: Mutex<Vec<SeenDownload>>,
+        /// `cookie_names`가 돌려줄 쿠키 이름들(차례로, 마지막 것은 남긴다). 없으면 읽지 못한다.
+        pub names: Mutex<VecDeque<Vec<String>>>,
+        /// `login_marks`가 돌려줄 이름(로그인 뒤 새로 생긴 쿠키).
+        pub marks: Mutex<Vec<String>>,
+        /// `play_recipe`가 돌려줄 결과(차례로). 없으면 로그인됨.
+        pub recipes: Mutex<VecDeque<Result<LoginResult, BrowserError>>>,
+        /// `play_recipe`가 받은 단계.
+        pub played: Mutex<Vec<Vec<recipe::Step>>>,
+        /// `recipe_target`이 돌려줄 이름(차례로). 없으면 `Stale`.
+        pub targets: Mutex<VecDeque<Result<Pinned, BrowserError>>>,
+        /// `recipe_step`이 돌려줄 끝(차례로). 없으면 그 단계를 한 자리로 넘어간다.
+        pub step_ends: Mutex<VecDeque<Result<recipe::StepEnd, BrowserError>>>,
+        /// 주소별 `cookie_names`(차례로, 마지막 것은 남긴다). 그 주소가 없으면 `names`를 쓴다.
+        pub names_at: Mutex<HashMap<String, VecDeque<Vec<String>>>>,
+        /// `handover_focus`가 돌려줄 초점(차례로, 마지막 것은 남긴다). 없으면 읽지 못한다.
+        pub hand_focus: Mutex<VecDeque<HandFocus>>,
+        /// `handover_fill`이 받은 (탭, 호스트, 값, 비밀번호 칸만).
+        pub filled: Mutex<Vec<(String, String, String, bool)>>,
+        /// 참이면 `set_handover`가 된다(거짓이면 기본 구현처럼 못 한다).
+        pub hand_ok: std::sync::atomic::AtomicBool,
+        /// `handover_tabs`가 돌려줄 탭.
+        pub hand_tabs: Mutex<Vec<Tab>>,
+        /// `handover_input`이 받은 입력(`탭:입력`).
+        pub hand_inputs: Mutex<Vec<String>>,
     }
 
     impl FakeBrowser {
@@ -822,6 +1074,35 @@ pub mod fake {
             })
         }
 
+        fn cookie_names<'a>(
+            &'a self,
+            url: &'a str,
+        ) -> BoxFut<'a, Result<Vec<String>, BrowserError>> {
+            if let Some(q) = self.names_at.lock().unwrap().get_mut(url) {
+                let next = if q.len() > 1 {
+                    q.pop_front()
+                } else {
+                    q.front().cloned()
+                };
+                return Box::pin(async move {
+                    next.ok_or_else(|| BrowserError::Unavailable("쿠키 이름 없음".into()))
+                });
+            }
+            let mut q = self.names.lock().unwrap();
+            let next = if q.len() > 1 {
+                q.pop_front()
+            } else {
+                q.front().cloned()
+            };
+            Box::pin(async move {
+                next.ok_or_else(|| BrowserError::Unavailable("쿠키 이름 없음".into()))
+            })
+        }
+
+        fn login_marks(&self) -> Vec<String> {
+            self.marks.lock().unwrap().clone()
+        }
+
         fn session_epoch(&self) -> u64 {
             self.epoch.load(std::sync::atomic::Ordering::SeqCst)
         }
@@ -902,6 +1183,191 @@ pub mod fake {
                 .unwrap_or(Focus::Nothing);
             let url = self.url.lock().unwrap().clone();
             Box::pin(async move { Ok((url, next)) })
+        }
+
+        fn play_recipe<'a>(
+            &'a self,
+            site: &'a SiteProfile,
+            steps: &'a [recipe::Step],
+            username: &'a str,
+            password: &'a str,
+        ) -> BoxFut<'a, Result<LoginResult, BrowserError>> {
+            // 옛 시험이 그대로 돌게 로그인과 같이 적고, 정해 둔 재생 결과가 없으면 로그인 결과를 쓴다(`played`로 가린다).
+            self.call("login", format!("{}:{username}", site.id));
+            self.passwords.lock().unwrap().push(password.to_owned());
+            self.played.lock().unwrap().push(steps.to_vec());
+            let queued = self.recipes.lock().unwrap().pop_front();
+            let next = queued.unwrap_or_else(|| {
+                self.logins
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Ok(LoginResult::LoggedIn))
+            });
+            Box::pin(async move { next })
+        }
+
+        fn recipe_target<'a>(
+            &'a self,
+            _ctx: &'a recipe::Ctx,
+            at: &'a Pointer,
+        ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+            self.call("recipe_target", format!("{at:?}"));
+            let next = self
+                .targets
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err(BrowserError::Stale("짚은 요소가 없다".into())));
+            Box::pin(async move { next })
+        }
+
+        fn recipe_step<'a>(
+            &'a self,
+            _site: &'a SiteProfile,
+            ctx: &'a recipe::Ctx,
+            step: &'a recipe::Step,
+            _username: &'a str,
+            password: &'a str,
+        ) -> BoxFut<'a, Result<recipe::StepEnd, BrowserError>> {
+            self.call("recipe_step", step.name().to_owned());
+            if !password.is_empty() && matches!(step, recipe::Step::Password { .. }) {
+                self.passwords.lock().unwrap().push(password.to_owned());
+            }
+            let mut next = ctx.clone();
+            match step {
+                recipe::Step::Open { .. } => {
+                    next = recipe::Ctx {
+                        typed: ctx.typed,
+                        ..recipe::Ctx::default()
+                    }
+                }
+                recipe::Step::Frame { frame } => next.frame = frame.clone(),
+                recipe::Step::Password { .. } => next.typed = true,
+                _ => {}
+            }
+            let end = self
+                .step_ends
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Ok(recipe::StepEnd::Next(next)));
+            Box::pin(async move { end })
+        }
+
+        fn recipe_view<'a>(
+            &'a self,
+            _ctx: &'a recipe::Ctx,
+        ) -> BoxFut<'a, Result<PageView, BrowserError>> {
+            self.call("recipe_view", String::new());
+            let next = self.next_page();
+            Box::pin(async move { next })
+        }
+
+        fn recipe_abort<'a>(
+            &'a self,
+            _site: &'a SiteProfile,
+            _ctx: &'a recipe::Ctx,
+        ) -> BoxFut<'a, ()> {
+            self.call("recipe_abort", String::new());
+            Box::pin(async {})
+        }
+
+        fn set_handover<'a>(&'a self, on: bool) -> BoxFut<'a, Result<(), BrowserError>> {
+            if !self.hand_ok.load(std::sync::atomic::Ordering::SeqCst) {
+                return Box::pin(async {
+                    Err(BrowserError::Unavailable(
+                        "이 브라우저는 넘겨받기를 못 한다".into(),
+                    ))
+                });
+            }
+            self.call("set_handover", on.to_string());
+            Box::pin(async { Ok(()) })
+        }
+
+        fn handover_tabs(&self) -> BoxFut<'_, Result<Vec<Tab>, BrowserError>> {
+            let tabs = self.hand_tabs.lock().unwrap().clone();
+            Box::pin(async move { Ok(tabs) })
+        }
+
+        fn handover_input<'a>(
+            &'a self,
+            tab: &'a str,
+            input: &'a HandInput,
+        ) -> BoxFut<'a, Result<(), BrowserError>> {
+            if matches!(input, HandInput::Fill(_)) {
+                return Box::pin(async {
+                    Err(BrowserError::Failed("값 넣기는 handover_fill로".into()))
+                });
+            }
+            self.hand_inputs
+                .lock()
+                .unwrap()
+                .push(format!("{tab}:{input:?}"));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn handover_focus<'a>(
+            &'a self,
+            tab: &'a str,
+        ) -> BoxFut<'a, Result<HandFocus, BrowserError>> {
+            self.call("handover_focus", tab.to_owned());
+            let mut q = self.hand_focus.lock().unwrap();
+            let next = if q.len() > 1 {
+                q.pop_front()
+            } else {
+                q.front().cloned()
+            };
+            Box::pin(async move {
+                next.ok_or_else(|| BrowserError::Unavailable("초점 없음".into()))
+            })
+        }
+
+        fn handover_fill<'a>(
+            &'a self,
+            tab: &'a str,
+            host: &'a str,
+            text: &'a str,
+            password: bool,
+        ) -> BoxFut<'a, Result<(), BrowserError>> {
+            // 값은 `calls`에 남기지 않는다(시험이 `filled`로 따로 본다).
+            self.call("handover_fill", format!("{tab} {host}"));
+            self.filled.lock().unwrap().push((
+                tab.to_owned(),
+                host.to_owned(),
+                text.to_owned(),
+                password,
+            ));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn handover_target<'a>(
+            &'a self,
+            tab: &'a str,
+            at: Point,
+        ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+            self.call("handover_target", format!("{tab} {},{}", at.x, at.y));
+            let next = self
+                .targets
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err(BrowserError::Stale("짚은 요소가 없다".into())));
+            Box::pin(async move { next })
+        }
+
+        fn handover_focus_target<'a>(
+            &'a self,
+            tab: &'a str,
+        ) -> BoxFut<'a, Result<(recipe::Target, Option<recipe::FrameSel>), BrowserError>> {
+            self.call("handover_focus_target", tab.to_owned());
+            let next = self
+                .targets
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Err(BrowserError::Stale("초점 요소가 없다".into())));
+            Box::pin(async move { next })
         }
     }
 }

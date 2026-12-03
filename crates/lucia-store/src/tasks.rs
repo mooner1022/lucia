@@ -29,6 +29,10 @@ pub struct Task {
     /// 임시 샌드박스(개발 작업). 정리하면 비운다.
     pub sandbox: Option<String>,
     pub base: Option<String>,
+    /// 계기(결정 0078 A2-다): 스스로 만든 작업을 무엇 때문에 만들었나. 사람이 맡긴 작업은 빈 글.
+    pub cause: String,
+    /// 외부 글을 읽은 실행이 만들었거나, 이 작업의 실행이 외부 글에 닿았다(결정 0011).
+    pub tainted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -39,6 +43,10 @@ pub struct NewTask<'a> {
     pub initiator: Initiator,
     pub source: &'a str,
     pub run_id: Option<&'a str>,
+    /// 계기(스스로 만든 작업). 사람이 맡긴 작업은 빈 글.
+    pub cause: &'a str,
+    /// 만든 실행이 외부 글에 닿았다.
+    pub tainted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,7 +57,10 @@ pub struct TaskEvent {
     pub note: String,
 }
 
-const COLUMNS: &str = "id, created_at, updated_at, title, brief, status, initiator, source, conversation, thread, session_id, run_id, result, closed_at, kind, repo, sandbox, base";
+const COLUMNS: &str = "id, created_at, updated_at, title, brief, status, initiator, source, conversation, thread, session_id, run_id, result, closed_at, kind, repo, sandbox, base, cause, tainted";
+
+/// 끝난 상태(목록 조건에 쓴다).
+const FINAL: &str = "('done', 'failed', 'cancelled', 'expired')";
 
 fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Task>> {
     let status: String = r.get(5)?;
@@ -70,6 +81,8 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Task>> {
     let repo: Option<String> = r.get(15)?;
     let sandbox: Option<String> = r.get(16)?;
     let base: Option<String> = r.get(17)?;
+    let cause: String = r.get(18)?;
+    let tainted: i64 = r.get(19)?;
     Ok((|| {
         Ok(Task {
             status: TaskStatus::parse(&status)
@@ -91,16 +104,38 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Task>> {
             repo,
             sandbox,
             base,
+            cause,
+            tainted: tainted != 0,
         })
     })())
 }
 
 impl Store {
+    /// 작업을 시작한 실행이 속한 목표·구역을 적는다(결정 0078 A4). 작업의 실행은 이것으로 구역 안이 된다.
+    pub fn set_task_goal(&self, id: &str, goal: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE tasks SET goal = ?2 WHERE id = ?1",
+            rusqlite::params![id, goal],
+        )? > 0)
+    }
+
+    /// 작업을 시작한 실행이 속한 목표·구역(없으면 `None`).
+    pub fn task_goal(&self, id: &str) -> Result<Option<String>> {
+        use rusqlite::OptionalExtension as _;
+        Ok(self
+            .conn
+            .query_row("SELECT goal FROM tasks WHERE id = ?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .flatten())
+    }
+
     /// 작업을 만든다(`created`).
     pub fn create_task(&self, t: &NewTask<'_>, now: DateTime<Utc>) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO tasks (id, created_at, updated_at, title, brief, status, initiator, source, run_id)
-             VALUES (?1, ?2, ?2, ?3, ?4, 'created', ?5, ?6, ?7)",
+            "INSERT INTO tasks (id, created_at, updated_at, title, brief, status, initiator, source, run_id, cause, tainted)
+             VALUES (?1, ?2, ?2, ?3, ?4, 'created', ?5, ?6, ?7, ?8, ?9)",
             params![
                 t.id,
                 ts(now),
@@ -108,7 +143,9 @@ impl Store {
                 t.brief,
                 t.initiator.as_str(),
                 t.source,
-                t.run_id
+                t.run_id,
+                t.cause,
+                t.tainted as i64
             ],
         )?;
         self.conn.execute(
@@ -324,6 +361,54 @@ impl Store {
     pub fn interrupted_tasks(&self) -> Result<Vec<Task>> {
         self.tasks_where("status IN ('created', 'running') ORDER BY created_at", [])
     }
+
+    // ---- 스스로 만든 작업(결정 0078 A2-다) ----
+
+    /// 끝나지 않은 스스로 만든 작업(오래된 것부터). 동시 한도를 셀 때 쓴다: 줄에서 기다리는 것·도는 것·되묻는 것에 더해
+    /// 끝나지 않은 다른 상태도 모두 센다(한도를 넉넉히 보지 않게).
+    pub fn autonomous_tasks_open(&self) -> Result<Vec<Task>> {
+        self.tasks_where(
+            &format!("initiator = 'autonomous' AND status NOT IN {FINAL} ORDER BY created_at, id"),
+            [],
+        )
+    }
+
+    /// `since` 뒤로 만든 스스로 만든 작업 수(하루 한도).
+    pub fn autonomous_tasks_created_since(&self, since: DateTime<Utc>) -> Result<usize> {
+        let n: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM tasks WHERE initiator = 'autonomous' AND created_at >= ?1",
+            [ts(since)],
+            |r| r.get(0),
+        )?;
+        Ok(n as usize)
+    }
+
+    /// 최근 스스로 만든 작업(끝난 것 포함, 만든 때 최근 순).
+    pub fn autonomous_tasks_recent(&self, limit: usize) -> Result<Vec<Task>> {
+        self.tasks_where(
+            "initiator = 'autonomous' ORDER BY created_at DESC, id DESC LIMIT ?1",
+            [limit as i64],
+        )
+    }
+
+    /// 작업을 외부 글 출처로 표시한다(그 실행이 외부 글에 닿았다). 한 번 켜면 끄지 않는다.
+    pub fn mark_task_tainted(&self, id: &str) -> Result<()> {
+        self.conn
+            .execute("UPDATE tasks SET tainted = 1 WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// 작업의 마지막 진행 메모(`진행: …`로 적은 것). 없으면 `None`.
+    pub fn last_task_note(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT note FROM task_events WHERE task_id = ?1 AND note LIKE '진행:%' ORDER BY id DESC LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
 }
 
 #[cfg(test)]
@@ -342,11 +427,111 @@ mod tests {
                     initiator: Initiator::Human,
                     source: "chat",
                     run_id: Some("chat-1"),
+                    cause: "",
+                    tainted: false,
                 },
                 at(9, 0),
             )
             .unwrap();
         store
+    }
+
+    fn quiet(store: &Store, id: &str, tainted: bool, now: DateTime<Utc>) {
+        store
+            .create_task(
+                &NewTask {
+                    id,
+                    title: "환율 알아보기",
+                    brief: "이번 주 엔화 환율 흐름",
+                    initiator: Initiator::Autonomous,
+                    source: "background",
+                    run_id: Some("briefing-1"),
+                    cause: "상황판 sit-12: 여행 준비",
+                    tainted,
+                },
+                now,
+            )
+            .unwrap();
+    }
+
+    /// 스스로 만든 작업(결정 0078 A2-다): 계기·외부 글 출처 칸, 열린 것·오늘 만든 수·최근 목록.
+    #[test]
+    fn autonomous_tasks_keep_cause_and_taint_and_are_counted_apart() {
+        let store = store_with_task();
+        quiet(&store, "task-q1", false, at(9, 10));
+        quiet(&store, "task-q2", true, at(9, 20));
+        quiet(&store, "task-q3", false, at(9, 30));
+        let q1 = store.task("task-q1").unwrap().unwrap();
+        assert_eq!(q1.cause, "상황판 sit-12: 여행 준비");
+        assert!(!q1.tainted);
+        assert!(store.task("task-q2").unwrap().unwrap().tainted);
+        let human = store.task("task-1").unwrap().unwrap();
+        assert_eq!((human.cause.as_str(), human.tainted), ("", false));
+
+        // 열린 것: 사람이 맡긴 작업은 세지 않는다. 끝나지 않은 상태는 모두 센다.
+        let open = |s: &Store| {
+            let mut ids: Vec<String> = s
+                .autonomous_tasks_open()
+                .unwrap()
+                .into_iter()
+                .map(|t| t.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(open(&store), ["task-q1", "task-q2", "task-q3"]);
+        store
+            .move_task("task-q1", TaskStatus::Running, "시작", at(9, 31))
+            .unwrap();
+        store
+            .move_task("task-q1", TaskStatus::Reported, "보고", at(9, 40))
+            .unwrap();
+        assert_eq!(open(&store).len(), 3, "보고했어도 닫기 전에는 열려 있다");
+        store
+            .move_task("task-q1", TaskStatus::Done, "닫음", at(9, 40))
+            .unwrap();
+        store
+            .move_task("task-q3", TaskStatus::Cancelled, "취소", at(9, 41))
+            .unwrap();
+        assert_eq!(open(&store), ["task-q2"]);
+
+        // 만든 수: 닫혀도 센다(하루 한도).
+        assert_eq!(store.autonomous_tasks_created_since(at(9, 0)).unwrap(), 3);
+        assert_eq!(store.autonomous_tasks_created_since(at(9, 15)).unwrap(), 2);
+        assert_eq!(store.autonomous_tasks_created_since(at(10, 0)).unwrap(), 0);
+
+        // 최근 목록: 끝난 것 포함, 사람이 맡긴 작업은 없다.
+        let recent: Vec<String> = store
+            .autonomous_tasks_recent(10)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(recent, ["task-q3", "task-q2", "task-q1"]);
+        assert_eq!(store.autonomous_tasks_recent(1).unwrap().len(), 1);
+
+        // 실행이 외부 글에 닿으면 표시한다.
+        store.mark_task_tainted("task-q1").unwrap();
+        assert!(store.task("task-q1").unwrap().unwrap().tainted);
+    }
+
+    #[test]
+    fn the_last_progress_note_is_found() {
+        let store = store_with_task();
+        assert_eq!(store.last_task_note("task-1").unwrap(), None);
+        store
+            .note_task("task-1", "진행: 두 곳 봄", at(9, 1))
+            .unwrap();
+        store
+            .note_task("task-1", "진행: 세 곳 봄", at(9, 2))
+            .unwrap();
+        store
+            .move_task("task-1", TaskStatus::Running, "시작", at(9, 3))
+            .unwrap();
+        assert_eq!(
+            store.last_task_note("task-1").unwrap().as_deref(),
+            Some("진행: 세 곳 봄")
+        );
     }
 
     #[test]

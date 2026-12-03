@@ -31,6 +31,15 @@ const REPLACED = new Set([
   'data qz-w-region-interval',
 ]);
 
+/**
+ * 화면 하나에서만 다른 것으로 바뀐 줄(결정 0080 C4). 다른 화면에는 그대로 있어야 하므로 전체 검사는 이 목록을 쓰지 않는다.
+ * - handover/auto: 넘겨받기 그림을 누를 때의 `kind`는 고른 누르기 방식(extra.mode)이다. 이 화면은 끌기를 골라 둔 상태라 click이 아니다
+ *   (누르기를 고른 handover/active에는 그대로 있다. tests/handover.test.ts가 방식마다 값을 본다).
+ */
+const REPLACED_ON: Record<string, string[]> = {
+  'handover/auto': ['ctl /browser/handover/act input[hidden] name=kind value=click'],
+};
+
 afterEach(clear);
 
 /** 이름이 같은 화면을 모든 상태 묶음으로 그려 줄을 모은다. 옮기지 않은 화면이면 null. */
@@ -60,7 +69,7 @@ describe('화면마다: 개편 전에 있던 것이 그대로 있다', () => {
     it(name, (ctx) => {
       const got = collect(name);
       if (!got) return ctx.skip();
-      const moved = new Set(MOVED[name] ?? []);
+      const moved = new Set([...(MOVED[name] ?? []), ...(REPLACED_ON[name] ?? [])]);
       const missing = lines.filter((l) => !got.has(l) && !REPLACED.has(l) && !moved.has(l));
       expect(missing, `${name}: 사라진 것 ${missing.length}개`).toEqual([]);
     });
@@ -77,7 +86,8 @@ it('전체: 기준 목록의 모든 줄이 어느 화면엔가 있다', (ctx) =>
   }
   const missing = baseline().filter((l) => !got.has(l) && !REPLACED.has(l));
   expect(missing, `사라진 기능 ${missing.length}개`).toEqual([]);
-});
+  // 모든 묶음의 모든 화면을 그린다. 화면이 늘면 길어지고, 시험 파일을 함께 돌리면 기본 시간(20초)을 넘긴다.
+}, 90_000);
 
 it('다른 화면으로 옮긴 것은 실제로 그 화면에 있다', (ctx) => {
   for (const [from, lines] of Object.entries(MOVED)) {

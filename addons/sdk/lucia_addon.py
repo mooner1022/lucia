@@ -51,12 +51,16 @@ class AddonError(Exception):
 
 class Proposal:
     """준비 단계의 결과: 카드 제목, 정리한 줄, 실행될 내용 전체(payload). payload는 그대로 카드에 보이고, 승인되면
-    그대로 commit에 돌아온다. 1,500자(보기 좋게 편 JSON)를 넘으면 데몬이 받지 않는다."""
+    그대로 commit에 돌아온다. 1,500자(보기 좋게 편 JSON)를 넘으면 데몬이 받지 않는다.
 
-    def __init__(self, title, payload, lines=None):
+    confirm=True: 이 동작은 사용자의 승인(카드)을 거쳐야 한다. 사용자가 도구를 "자율"(카드 없이)로 둔 때에도 데몬이
+    카드로 돌린다. 애드온이 지키는 한도 밖의 동작(예: 사용자가 원래 가진 주식 팔기)에 쓴다."""
+
+    def __init__(self, title, payload, lines=None, confirm=False):
         self.title = str(title)
         self.payload = payload
         self.lines = [str(x) for x in (lines or [])]
+        self.confirm = bool(confirm)
 
 
 class Result:
@@ -75,6 +79,8 @@ class Context:
         self.tool = frame.get("tool", "")
         self.phase = frame.get("phase", "read")
         self.initiator = (frame.get("context") or {}).get("initiator", "autonomous")
+        # 카드 없이 실행되는 자율 호출인가(사용자가 도구를 자율로 두었다). 한도는 애드온이 지킨다.
+        self.autonomous = bool((frame.get("context") or {}).get("autonomous", False))
         # 실행 단계의 승인 id(바깥 서비스의 중복 막기 키로 쓴다. 36자 이하).
         self.action = frame.get("action")
 
@@ -231,7 +237,8 @@ class Addon:
     def _result_frame(self, rid, value):
         if isinstance(value, Proposal):
             return {"type": "result", "id": rid, "ok": True,
-                    "proposal": {"title": value.title, "lines": value.lines, "payload": value.payload}}
+                    "proposal": {"title": value.title, "lines": value.lines, "payload": value.payload,
+                                 "confirm": value.confirm}}
         if isinstance(value, Result):
             return {"type": "result", "id": rid, "ok": True, "text": value.text, "data": value.data}
         if isinstance(value, str):
