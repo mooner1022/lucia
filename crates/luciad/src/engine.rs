@@ -181,6 +181,12 @@ pub struct Engine<R, C> {
     task_jobs: Option<tokio::sync::mpsc::UnboundedSender<crate::tasks::TaskJob>>,
     /// 지금 도는 작업 실행(작업 ID, 실행 ID). 작업을 취소하면 이 실행을 멈춘다(결정 0078 A2-다).
     active_task: Mutex<Option<(String, String)>>,
+    /// 대화방(결정 0077 단계 3). 없으면 맡기기·묻기를 열지 않는다.
+    agent_rooms: Option<crate::agents::RoomAccess>,
+    /// 지금 도는 다른 에이전트의 차례(방 → 실행 ID). 방을 멈추면 이 실행을 끝낸다.
+    active_agents: Mutex<std::collections::HashMap<String, String>>,
+    /// 인증·속도 제한으로 이미 알린 에이전트(처음 한 번만 알린다).
+    agent_alerted: Mutex<std::collections::HashSet<String>>,
     /// 스스로 만든 작업의 시간 한도(실행기와 같은 값, 알림 글에 쓴다).
     self_task_timeout: std::time::Duration,
     /// 개발 작업의 임시 샌드박스(결정 0020).
@@ -1084,6 +1090,11 @@ fn shape_parts(pieces: Vec<String>, app: bool) -> Vec<String> {
 }
 
 impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
+    /// 실행기(관리 화면의 에이전트 "인사 한 번"·`agent-check --live`가 같은 실행기를 쓴다, 결정 0077 단계 2).
+    pub fn runner(&self) -> &R {
+        &self.runner
+    }
+
     pub fn new(
         cfg: EngineConfig,
         store: Arc<Mutex<Store>>,
@@ -1114,6 +1125,9 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             approvals: None,
             task_jobs: None,
             active_task: Mutex::new(None),
+            agent_rooms: None,
+            active_agents: Mutex::new(std::collections::HashMap::new()),
+            agent_alerted: Mutex::new(std::collections::HashSet::new()),
             self_task_timeout: std::time::Duration::from_secs(crate::tasks::SELF_TASK_SECS),
             dev: None,
             scripts: None,
@@ -1521,8 +1535,12 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     .tool_calls
                     .iter()
                     // 작업으로 맡겼으면 결과는 작업이 보낸다(결정 0014): "결과 나오면 알려 드릴게요"는 약속이 아니다.
+                    // 다른 에이전트에게 맡기거나 물었으면 결과는 데몬이 깨워 전한다(결정 0077 단계 3).
                     .any(|(name, _)| {
-                        name.ends_with("followup_create") || name.ends_with("task_start")
+                        name.ends_with("followup_create")
+                            || name.ends_with("task_start")
+                            || name.ends_with("agent_assign")
+                            || name.ends_with("agent_ask")
                     });
                 if !registered
                     && let Some(phrase) = crate::autonomy::promise_phrase(&report.summary)
@@ -1646,6 +1664,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     target: None,
                     budget_usd: None,
                     code_mode,
+                    agents: self.agents_on(),
                 })
                 .await;
             done.notify_one();
@@ -2133,6 +2152,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             .once("작업(tasks)", Some(blocks), |b| b.tasks(&tasks))
             .once("루틴(routines)", Some(blocks), |b| b.routines(&routines))
             .once("애드온(addons)", Some(blocks), |b| b.block(&addons));
+        // 다른 에이전트(결정 0077 단계 3): 있을 때만. 없으면 빈 블록이라 요청이 예전 그대로다.
+        let agents_on = self.agents_on_with(&store);
+        let agents = self.agents_block(&store);
+        builder = builder.once("에이전트(agents)", Some(blocks), |b| b.block(&agents));
         // 교훈(결정 0079 B3-가): 범위가 맞는 것만. 블록에 건수·날짜가 없어 고른 것이 바뀔 때만 다시 싣는다.
         let lessons = crate::lessons::block_for(&store, "chat", &msg.body, self.cfg.timezone, now);
         builder = builder.once("교훈(lessons)", Some(blocks), |b| b.block(&lessons));
@@ -2213,6 +2236,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         // Code mode 세션이면 그 안내를 더한다(결정 0070). 지문이 달라져 지침 전체가 다시 실린다.
         if code.on {
             full.push_str(CODE_MODE_GUIDE);
+        }
+        // 다른 에이전트가 있으면 맡기기·묻기 지침을 더한다(결정 0077 단계 3). 지문이 달라져 지침 전체가 다시 실린다.
+        if agents_on {
+            full.push_str(crate::agents::prompt::AGENTS_GUIDE);
         }
         // 의제의 깨움 문장은 숙고 설정에 맞춘다(결정 0078 A2-라 라-2). 지문이 달라져 바뀌면 지침 전체가 다시 실린다.
         let full = agenda_guide(&store, &full);
@@ -2331,6 +2358,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 target: None,
                 budget_usd: None,
                 code_mode: false,
+                agents: false,
             })
             .await;
         let finished = self.clock.now();
@@ -2772,6 +2800,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 target,
                 budget_usd,
                 code_mode: false,
+                agents: self.agents_on(),
             })
             .await;
         let finished = self.clock.now();
@@ -3602,6 +3631,7 @@ fn failure_reason(response: &AgentResponse) -> String {
     }
 }
 
+mod agent_rooms;
 mod asks;
 pub mod attention;
 mod check;
@@ -3621,6 +3651,8 @@ mod tasks;
 pub mod thinking;
 pub mod watches;
 pub mod wrapup;
+#[cfg(test)]
+pub use agent_rooms::parse_task_wake;
 pub use tasks::{run_task_lane, run_task_stops};
 
 #[cfg(test)]

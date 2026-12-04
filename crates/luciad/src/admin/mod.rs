@@ -9,6 +9,7 @@
 //! - 비밀 값은 입력만 받는다. 화면에는 "설정됨"만 보이고, 로그에도 남기지 않는다.
 
 mod addons;
+mod agents;
 mod asks;
 mod bounds;
 mod derive;
@@ -19,6 +20,8 @@ mod fixtures;
 mod logins;
 mod logins_keep;
 mod ponder;
+// 에이전트 대화방 들여다보기와 멈추기(결정 0077 단계 3). 데몬이 엔진을 붙이는 길(`RoomStops`)이 이 안에 있다.
+pub mod rooms;
 mod setup;
 mod snapshot;
 mod spa;
@@ -153,6 +156,12 @@ pub struct AdminState {
     task_stops: std::sync::OnceLock<crate::tasks::TaskStops>,
     /// 기다리는 묻기에 답하는 길(결정 0078 A3). 승인 데스크가 붙인다. 없으면 "묻기"에서 답하지 못한다.
     asks: std::sync::OnceLock<Arc<dyn crate::asks::Decider>>,
+    /// 다른 에이전트의 등록부(결정 0077 단계 2). 처음 쓸 때 설정으로 만든다(시험은 가짜 sbx를 붙인다).
+    agent_registry: std::sync::OnceLock<crate::agents::registry::Registry>,
+    /// 에이전트 "인사 한 번"의 실행기. 데몬이 엔진의 실행기를 붙인다. 없으면 인사를 돌리지 못한다.
+    agent_runs: std::sync::OnceLock<Arc<dyn crate::agents::check::AgentRuns>>,
+    /// 대화방 멈추기(결정 0077 단계 3). 데몬이 엔진을 붙인다. 없으면 "대화" 화면에서 멈추지 못한다.
+    room_stops: std::sync::OnceLock<Arc<dyn rooms::RoomStops>>,
     /// 시험: 화면이 물을 때 시험 데이터로 답한다(없으면 처리기로 넘어간다). 화면 검사(브라우저)가 쓴다.
     #[cfg(test)]
     fixture: std::sync::OnceLock<FixturePages>,
@@ -206,6 +215,9 @@ impl AdminState {
             undo: std::sync::OnceLock::new(),
             task_stops: std::sync::OnceLock::new(),
             asks: std::sync::OnceLock::new(),
+            agent_registry: std::sync::OnceLock::new(),
+            agent_runs: std::sync::OnceLock::new(),
+            room_stops: std::sync::OnceLock::new(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
             config,
@@ -256,6 +268,40 @@ impl AdminState {
     /// 기다리는 묻기에 답하는 길을 붙인다(결정 0078 A3).
     pub fn set_asks(&self, desk: Arc<dyn crate::asks::Decider>) {
         let _ = self.asks.set(desk);
+    }
+
+    /// 에이전트 "인사 한 번"의 실행기를 붙인다(결정 0077 단계 2). 데몬은 엔진의 실행기를 붙인다.
+    pub fn set_agent_runs(&self, runs: Arc<dyn crate::agents::check::AgentRuns>) {
+        let _ = self.agent_runs.set(runs);
+    }
+
+    /// 대화방을 멈추는 길을 붙인다(결정 0077 단계 3, 데몬은 엔진).
+    pub fn set_room_stops(&self, stops: Arc<dyn rooms::RoomStops>) {
+        let _ = self.room_stops.set(stops);
+    }
+
+    /// 시험용: 등록부(가짜 sbx를 쓰는)를 정해 둔다.
+    #[cfg(test)]
+    pub(crate) fn set_agent_registry(&self, registry: crate::agents::registry::Registry) {
+        let _ = self.agent_registry.set(registry);
+    }
+
+    /// 에이전트 등록부. 시험에서 정해 두지 않았으면 sbx가 없는 경로를 써 실제 sbx를 부르지 않는다.
+    fn agent_registry(&self) -> crate::agents::registry::Registry {
+        self.agent_registry
+            .get_or_init(|| {
+                #[allow(unused_mut)]
+                let mut registry = crate::agents::registry::Registry::from_config(
+                    &self.config,
+                    self.store.clone(),
+                );
+                #[cfg(test)]
+                {
+                    registry.sandboxes.sbx = "/nonexistent/lucia-test-sbx".into();
+                }
+                registry
+            })
+            .clone()
     }
 
     /// 작업 멈추기 통로(붙지 않았으면 `None`: 상태만 바꾼다).
@@ -1153,6 +1199,12 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
         followups_closed: store.closed_followups(5).unwrap_or_default(),
         tasks_open: store.open_tasks().unwrap_or_default(),
         tasks_closed: store.closed_tasks(5).unwrap_or_default(),
+        // 다른 에이전트가 맡은 작업의 대화방(결정 0077 단계 3). 할 일 화면이 방 길을 잇는다.
+        task_rooms: {
+            let open = store.open_tasks().unwrap_or_default();
+            let closed = store.closed_tasks(5).unwrap_or_default();
+            rooms::task_rooms(&store, open.iter().chain(closed.iter()))
+        },
         daily_cap: crate::autonomy::cap(&store, crate::autonomy::keys::DAILY_USD),
         weekly_cap: crate::autonomy::cap(&store, crate::autonomy::keys::WEEKLY_USD),
         quiet_hours: crate::autonomy::fixed_quiet_hours(&store).map(|q| q.display()),
@@ -1227,6 +1279,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
             avatar: crate::profile::stored_avatar(&store),
         },
         addons: addons_view,
+        agents_attention: agents::attention(&store),
         setup: snapshot::SetupView {
             dismissed: setup::dismissed(&store),
             config_path: state
@@ -5916,6 +5969,26 @@ pub fn router(state: Arc<AdminState>) -> Router {
         )
         .route("/profile/avatar/remove", post(profile_avatar_remove))
         .route("/profile/avatar/file/{id}", get(profile_avatar_file))
+        // 에이전트(결정 0077 단계 2).
+        .route("/agents", get(agents::list_page))
+        .route("/agents/new", get(agents::new_page).post(agents::create))
+        .route("/agents/{id}", get(agents::detail_page))
+        .route(
+            "/agents/{id}/avatar",
+            post(agents::avatar_upload).layer(DefaultBodyLimit::max(PROFILE_UPLOAD_LIMIT)),
+        )
+        .route("/agents/{id}/avatar/remove", post(agents::avatar_remove))
+        .route("/agents/{id}/avatar/{aid}", get(agents::avatar_file))
+        .route("/agents/{id}/character/{rev}", get(agents::revision_page))
+        .route(
+            "/agents/{id}/character/{rev}/restore",
+            post(agents::restore),
+        )
+        .route("/agents/{id}/{verb}", post(agents::action))
+        // 에이전트 대화방(결정 0077 단계 3): 들여다보기와 멈추기.
+        .route("/rooms", get(rooms::list_page))
+        .route("/rooms/{id}", get(rooms::detail_page))
+        .route("/rooms/{id}/stop", post(rooms::stop))
         .route("/activity", get(activity_page))
         .route("/system", get(system_page))
         .route("/work", get(work_page))

@@ -29,6 +29,8 @@ export const NAV: { title: string; pages: NavPage[] }[] = [
       { key: 'autonomy', path: '/autonomy', label: '자율', icon: 'shield' },
       { key: 'dreams', path: '/dreams', label: '꿈', icon: 'moon' },
       { key: 'character', path: '/character', label: '캐릭터', icon: 'chat' },
+      { key: 'agents', path: '/agents', label: '에이전트', icon: 'users' },
+      { key: 'rooms', path: '/rooms', label: '대화', icon: 'send' },
       { key: 'expressions', path: '/expressions', label: '이모지·스티커', icon: 'smile' },
     ],
   },

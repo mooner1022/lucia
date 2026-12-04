@@ -25,8 +25,9 @@ pub mod keys {
 /// 비용 상한 기본값 [제안].
 pub const DEFAULT_COST_CAP_USD: f64 = 3.0;
 const SANDBOX_PREFIX: &str = "lucia-";
-/// 상주 샌드박스와 같이, 킷이 여는 계정 쪽·업데이트 주소는 막는다.
-const DENY: [&str; 4] = [
+/// 상주 샌드박스와 같이, 킷이 여는 계정 쪽·업데이트 주소는 막는다. 에이전트의 자기 샌드박스도 같은 것을 막는다
+/// (`crate::agents::sandbox`).
+pub(crate) const DENY: [&str; 4] = [
     "mcp-proxy.anthropic.com",
     "bridge.claudeusercontent.com",
     "claude.com",

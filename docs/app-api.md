@@ -1,8 +1,8 @@
 # Lucia 앱 접속 API 사양서(프로토콜 판 2)
 
 - 대상: Lucia 전용 앱(Android·iOS·웹·데스크톱)을 만드는 개발자
-- 기준 구현: `crates/luciad/src/gateway.rs`, `gateway/methods.rs`, `gateway/http.rs`, `gateway/handover.rs`, `gateway/alerts.rs`, `gateway/notes.rs`, `gateway/tasks.rs`, `apppush.rs`. 이 문서와 코드가 다르면 코드가 맞고, 이 문서를 고친다.
-- 설계 까닭: 결정 0021(판 1), 결정 0043(판 2, 외부 노출, 푸시). 앱에서 로그인 정보 넣기와 브라우저 화면 넘겨받기는 결정 0063. 데스크톱 앱이 낸 확장은 결정 0066. 앱이 기기가 여럿이어도 한 대화로 보이는 것은 결정 0067.
+- 기준 구현: `crates/luciad/src/gateway.rs`, `gateway/methods.rs`, `gateway/http.rs`, `gateway/handover.rs`, `gateway/alerts.rs`, `gateway/notes.rs`, `gateway/tasks.rs`, `gateway/agents.rs`, `apppush.rs`. 이 문서와 코드가 다르면 코드가 맞고, 이 문서를 고친다.
+- 설계 까닭: 결정 0021(판 1), 결정 0043(판 2, 외부 노출, 푸시). 앱에서 로그인 정보 넣기와 브라우저 화면 넘겨받기는 결정 0063. 데스크톱 앱이 낸 확장은 결정 0066. 앱이 기기가 여럿이어도 한 대화로 보이는 것은 결정 0067. 에이전트 목록과 대화방 보기는 결정 0077(멀티 에이전트).
 - 판: `2`(`welcome.v`). 하위 호환이 깨지는 변경이 있으면 판을 올린다.
 - 이 사양서를 낸 뒤 바뀐 것만 모은 문서는 `docs/app-api-changes.md`다(새 변경이 위에 쌓인다). 결정 0066·0067의 변경은 그 문서의 2026-11-22 항목들에 있고, 이 사양서의 본문에도 합쳐 놓았다.
 - 데스크톱 앱이 낸 확장(결정 0066)은 모두 같은 판 안에서 필드·프레임·메서드가 늘어난 것이다. 앱은 `welcome.capabilities`·`methods`·`scopes`의 표시를 보고 쓴다. 더해진 것:
@@ -18,6 +18,11 @@
   - `history`의 `scope: "app"`이 모든 앱 대화(6.2), 다른 앱 대화의 파일과 카드(8.5, 5.6)
   - 알림 받을 곳은 "앱 모두"와 Discord DM 둘(11장), 울릴 곳 고르기에 "물은 앱 먼저"(11.1), 채팅 오류는 말이 온 곳으로(11장)
   - 앱이 할 일은 12.8
+- 멀티 에이전트(결정 0077): Lucia가 다른 에이전트에게 일을 맡기거나 묻는다. **사용자와 말하는 것은 Lucia뿐이라 앱의 대화(`history`, `text` 등)에는 바뀌는 것이 없다.** 앱은 에이전트 목록과 에이전트끼리의 대화방을 **읽기만** 한다. 같은 판 안에서 더해진 것이다:
+  - 메서드 `agents.list`(6.10), `rooms.list`·`rooms.get`(6.11), `tasks.list` 항목의 `agent`·`room`(6.9)
+  - 데몬 → 앱 번호 없는 프레임 `agents`·`rooms`(5.5), `welcome.capabilities.agents`(5.3)
+  - `GET /v1/agents`(8.11), `GET /v1/agents/{id}/avatar/{file}`(8.12)
+  - 앱이 할 일은 12.9. 방에 말하기·멈추기는 아직 없다(관리 화면에서 한다).
 - 커스텀 이모지·스티커 확장은 `docs/app-expressions.md`에 있다(데몬 구현됨, 결정 0045). 이 문서에 더해지는 것:
   - `welcome`과 `GET /v1/me`의 `expressions` 필드, 번호 없는 `expressions` 프레임, 번호 붙는 `sticker` 프레임
   - `message.sticker`, 오류 `bad_sticker`
@@ -137,7 +142,7 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 
 | 범위 | 허용하는 일 | 기본 |
 |---|---|---|
-| (없음, 기본) | 대화, 카드 누르기(입력 칸이 있는 카드 포함, 9.1), 기록 읽기, 파일, 푸시 등록, 이벤트, 권한 모드 **보기**, 주 모델 보기·바꾸기, 대화 정리(`session.compact`), 메모(`notes.*`, 6.8), 맡은 일 보기(`tasks.list`, 6.9), 책상 상태 알리기(`desk`, 5.6) | 늘 |
+| (없음, 기본) | 대화, 카드 누르기(입력 칸이 있는 카드 포함, 9.1), 기록 읽기, 파일, 푸시 등록, 이벤트, 권한 모드 **보기**, 주 모델 보기·바꾸기, 대화 정리(`session.compact`), 메모(`notes.*`, 6.8), 맡은 일 보기(`tasks.list`, 6.9), 에이전트·대화방 보기(`agents.list`·`rooms.*`, 6.10·6.11, 8.11·8.12), 책상 상태 알리기(`desk`, 5.6) | 늘 |
 | `security_mode` | 권한 모드 **바꾸기**(`command` 메서드의 `option`) | 꺼짐 |
 | `app_tools` | Lucia가 이 앱이 내준 기능(`hello.tools`, 7.2)을 부른다 | 꺼짐 |
 | `browser_handover` | 브라우저 화면 넘겨받기(6.7, 8.9): 로그인된 브라우저의 화면을 보고 조작한다 | 꺼짐 |
@@ -164,6 +169,8 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
   - 데몬의 부탁: `d-` + 16진수 12자
   - 맡은 일: `g-`(목표)·`t-`(작업)·`f-`(후속 조치) + 저장소의 ID(6.9)
   - 메모: `n-` + 영문 소문자·숫자 6~16자. 만드는 쪽이 정한다(6.8).
+  - 에이전트: 영문 소문자·숫자·붙임표 2~24자. Lucia는 `lucia`다(6.10). 지운 에이전트의 id는 다시 쓰지 않는다.
+  - 대화방: `r` + 16진수 8자. 대화방의 말: 정수(방마다가 아니라 전체에서 늘어난다, 6.11).
 - **넓혀질 수 있음**:
   - 앱은 **모르는 필드를 무시한다.**
   - 데몬 → 앱의 **모르는 `type`도 무시한다**(오류로 다루지 않는다).
@@ -230,8 +237,8 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
   "conversation": "app:cl-3f9a0c12de",
   "seq": 57,
   "scopes": [],
-  "methods": ["command", "commands", "history", "notes.list", "notes.put", "notes.remove",
-              "push.register", "push.unregister", "session.compact", "tasks.list"],
+  "methods": ["agents.list", "command", "commands", "history", "notes.list", "notes.put", "notes.remove",
+              "push.register", "push.unregister", "rooms.get", "rooms.list", "session.compact", "tasks.list"],
   "features": ["location"],
   "tools": ["location.get"],
   "notify_target": true,
@@ -258,7 +265,8 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
     "presence_away": true,
     "message_context": true,
     "seen": true,
-    "shared_conversation": true
+    "shared_conversation": true,
+    "agents": true
   }
 }
 ```
@@ -272,7 +280,7 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 | `conversation` | 문자열 | 이 앱의 대화 ID. 대화는 앱마다 따로 ID를 갖지만 타임라인은 하나다(4장, 11장). |
 | `seq` | 정수 | 이 클라이언트에 지금까지 매긴 마지막 프레임 번호(없으면 0) |
 | `scopes` | 문자열 배열 | 3.4 |
-| `methods` | 문자열 배열 | 이 토큰이 부를 수 있는 메서드(6장), 정렬됨. 브라우저를 켠 데몬이고 토큰에 `browser_handover` 범위가 있으면 `browser.handover.state`, `.start`, `.input`, `.extend`, `.end`가 더해진다(6.7). 메모(`notes.list`, `notes.put`, `notes.remove`, 6.8)와 맡은 일(`tasks.list`, 6.9)은 범위 없이 늘 있다. `notes.list`·`tasks.list`가 있는지로 그 기능이 있는 데몬인지 안다. |
+| `methods` | 문자열 배열 | 이 토큰이 부를 수 있는 메서드(6장), 정렬됨. 브라우저를 켠 데몬이고 토큰에 `browser_handover` 범위가 있으면 `browser.handover.state`, `.start`, `.input`, `.extend`, `.end`가 더해진다(6.7). 메모(`notes.list`, `notes.put`, `notes.remove`, 6.8)와 맡은 일(`tasks.list`, 6.9)은 범위 없이 늘 있다. `notes.list`·`tasks.list`가 있는지로 그 기능이 있는 데몬인지 안다. 에이전트(`agents.list`, `rooms.list`, `rooms.get`, 6.10·6.11)도 범위 없이, 그 기능이 있는 데몬(`capabilities.agents`)에 있다. |
 | `features` | 문자열 배열 | 정리된 `hello.features`(`tools`의 첫 마디가 더해진다) |
 | `tools` | 문자열 배열 | 받아들인 `hello.tools`의 이름(7.2). Lucia가 실제로 부르려면 `scopes`에 `app_tools`가 있어야 한다. |
 | `notify_target` | 불 | 알림(브리핑·알림·승인 카드)을 앱으로 받는가(11장). 알림 받을 곳이 "앱 모두"이면 모든 앱에 `true`이고, Discord DM이면 모든 앱에 `false`다. |
@@ -295,11 +303,12 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 | `capabilities.activity` | 불 | `activity` 프레임을 받는다(5.6, 결정 0071) |
 | `capabilities.message_context` | 불 | `message.context`를 받는다(5.6) |
 | `capabilities.seen` | 불 | `seen`·`alert` 프레임을 주고받는다(5.5, 5.6, 11.1) |
+| `capabilities.agents` | 불 | 멀티 에이전트(결정 0077)를 아는 데몬이다: `agents.list`·`rooms.*`(6.10·6.11), `GET /v1/agents`(8.11), 에이전트 그림(8.12), `agents`·`rooms` 프레임(5.5), `tasks.list`의 `agent`·`room`(6.9). 이 필드가 없거나 `false`면 그 기능이 없는 데몬이다. |
 | `capabilities.shared_conversation` | 불 | 앱이 기기가 여럿이어도 한 대화다(결정 0067): 다른 앱에서 한 말이 `sent`(5.5)로 오고, `history`의 `scope: "app"`이 모든 앱 대화(6.2)다. 이 필드가 없으면 앱마다 따로 대화하는 예전 데몬이다. |
 
 - 위 표시(`history_shape`부터 `seen`까지)는 모두 데스크톱 앱이 낸 확장(결정 0066)이다. **앱은 표시가 있을 때만 새 프레임·필드를 보낸다.** 표시가 없는 예전 데몬은 모르는 `type`이나 `presence.state`에 `bad_frame`으로 답한다.
 - `capabilities.voice`는 없다. 이 데몬에는 받아쓰기가 없다(8.10).
-- 데몬 → 앱의 새 필드와 프레임(`alert: false`, `seen`, `alert`, `notes`, `tasks`, `sent`, 다른 앱 대화의 프레임에 붙는 `conversation`)은 표시 없이 온다. 모르는 것은 무시하면 된다(4장). `shared_conversation`은 그것이 오는 데몬인지 알려 줄 뿐이다(12.8).
+- 데몬 → 앱의 새 필드와 프레임(`alert: false`, `seen`, `alert`, `notes`, `tasks`, `agents`, `rooms`, `sent`, 다른 앱 대화의 프레임에 붙는 `conversation`, `tasks.list`의 `agent`·`room`)은 표시 없이 온다. 모르는 것은 무시하면 된다(4장). `shared_conversation`은 그것이 오는 데몬인지 알려 줄 뿐이다(12.8).
 
 ### 5.4 번호, 받음 확인, 다시 받기
 
@@ -421,6 +430,8 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
 | `alert` | `seq` | 울리지 않고 놓아 둔(`alert: false`) 그 번호의 프레임을 지금 알려라(11.1). 앱이 이미 봤으면 아무 일도 없다. |
 | `notes` | `rev` | 데몬의 메모가 바뀌었다(6.8). 앱은 `notes.list`의 `since`로 다시 읽는다. |
 | `tasks` | 없음 | 맡은 일 목록이 바뀌었다(6.9). 앱은 `tasks.list`를 다시 부른다. 10초에 한 번까지 온다. |
+| `agents` | 없음 | 에이전트 목록이 바뀌었다(만듦·지움·이름·서열·한 줄 소개·상태·그림, Lucia의 이름·그림, 6.10). 앱은 `agents.list`를 다시 부른다. 10초에 한 번까지 온다. |
+| `rooms` | 없음 | 대화방 목록이나 방의 말이 바뀌었다(새 방, 새 말, 상태·비용·차례, 6.11). 앱은 보고 있는 것(`rooms.list`, 연 방의 `rooms.get`)을 다시 부른다. 10초에 한 번까지 온다. |
 
 ### 5.6 앱 → 데몬 프레임
 
@@ -642,6 +653,7 @@ Lucia는 홈서버에서 도는 1인용 비서다. 데몬 `luciad`가 대화, �
   - `user`: 사용자
   - `lucia`: Lucia
   - `daemon`: 데몬이 남긴 기록(브리핑 등)
+  - 다른 에이전트(결정 0077)는 사용자와 말하지 않으므로 `from`에 없다. 에이전트끼리의 말은 대화방(6.11)에서 읽는다.
 - 기록은 데몬의 대화 기록(에피소드)이다. 카드·파일 프레임 자체는 들어 있지 않다(파일은 `shape: 2`의 `files`로 알 수 있다).
   - 파일이 붙은 말은 본문 끝에 파일 설명 줄이 붙어 있을 수 있다(`shape: 2`이고 `files`가 있으면 빠진다).
   - 사용자가 보관 기간을 정했으면 오래된 기록은 지워진다.
@@ -948,13 +960,18 @@ Lucia의 상주 대화를 요약해 줄인다(모델 1회). 답은 **정리가 �
 
 ### 6.9 `tasks.list`: 맡은 일(결정 0066)
 
-Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준다. 긴 작업의 진행은 Discord의 작업 스레드와 관리 페이지에만 있었다. **범위는 필요 없다**(소유자의 일이다). `welcome.methods`에 `tasks.list`가 있으면 쓸 수 있다. `params`는 없다.
+Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준다. 다른 에이전트에게 맡긴 작업도 들어 있다(결정 0077, `agent`). 긴 작업의 진행은 Discord의 작업 스레드와 관리 페이지에만 있었다. **범위는 필요 없다**(소유자의 일이다). `welcome.methods`에 `tasks.list`가 있으면 쓸 수 있다. `params`는 없다.
 
 ```json
 → {"type": "call", "id": "c7", "method": "tasks.list"}
 ← {"type": "result", "id": "c7", "ok": true, "data": {"tasks": [
      {"id": "g-12", "kind": "goal", "title": "분기 보고서 초안", "state": "running",
-      "note": "자료 3개 가운데 2개를 읽었어요", "updated_at": "2026-11-22T07:41:00Z"}]}}
+      "note": "자료 3개 가운데 2개를 읽었어요", "updated_at": "2026-11-22T07:41:00Z",
+      "agent": null, "room": null},
+     {"id": "t-5f1c2a9e", "kind": "task", "title": "노트북 세 모델 가격 비교", "state": "running",
+      "note": "두 번째 모델의 가격을 찾는 중", "updated_at": "2026-12-04T01:14:31Z",
+      "quiet": false, "cause": null,
+      "agent": {"id": "scout", "name": "스카우트"}, "room": "r3f9a0c12"}]}}
 ```
 
 | 필드 | 형식 | 설명 |
@@ -967,6 +984,8 @@ Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준�
 | `updated_at` | 문자열 | RFC 3339(초 단위, UTC) |
 | `quiet` | 불 | 작업(`kind: "task"`)에만 있다. `true`면 사용자가 맡긴 일이 아니라 Lucia가 스스로 만든 조용한 작업이다(결정 0078 A2-다): 스레드·진행 알림·완료 확인 카드 없이 뒤에서 돌고 사람을 기다리지 않는다. |
 | `cause` | 문자열 \| null | 작업에만 있다. 조용한 작업을 만든 계기 한 줄(200자까지, 가림 필터를 거친다). 사용자가 맡긴 작업은 `null`. |
+| `agent` | 객체 \| null | 맡은 이(결정 0077). Lucia가 다른 에이전트에게 맡긴 작업이면 그 에이전트 `{id, name}`, Lucia가 하는 일이면 `null`. 목표·후속 조치는 늘 `null`. 지운 에이전트도 이름이 남는다. 그림은 `agents.list`(6.10)에서 `id`로 찾는다. 이 필드가 없으면 멀티 에이전트를 모르는 데몬이다. |
+| `room` | 문자열 \| null | 이 작업이 이어진 대화방 id(6.11). 없으면 `null`(Lucia가 하는 일, 목표, 후속 조치). |
 
 | `state` | 뜻 |
 |---|---|
@@ -1003,6 +1022,210 @@ Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준�
 - 목록이 바뀌었다는 알림이다. 내용은 없고, 앱이 `tasks.list`를 다시 부른다.
 - 데몬이 **10초마다** 목록을 보고 지난번 알린 것과 달라졌으면 연결된 앱 모두에 보낸다(앱이 하나도 붙어 있지 않으면 보지 않는다). 쓰는 곳마다 알리지 않으므로, 진행 줄이 자주 바뀌어도 10초에 한 번까지만 온다.
 - 번호 없는 프레임이라 상자에 남지 않는다. 앱은 연결할 때와 `tasks` 프레임마다 읽는다.
+
+### 6.10 `agents.list`: 에이전트 목록(결정 0077)
+
+Lucia가 일을 맡기거나 물을 수 있는 에이전트들이다. **사용자와 말하는 것은 Lucia뿐이다.** 다른 에이전트는 앱의 대화에 나타나지 않고, Lucia와 대화방(6.11)에서만 말한다. 앱은 이 목록으로 맡은 일(6.9)과 대화방의 말한 이를 이름·그림으로 보인다. **범위는 필요 없다**(소유자의 것이다). `welcome.capabilities.agents`가 `true`이면 쓸 수 있다. `params`는 없다. 같은 답을 `GET /v1/agents`(8.11)로도 받는다.
+
+```json
+→ {"type": "call", "id": "c8", "method": "agents.list"}
+← {"type": "result", "id": "c8", "ok": true, "data": {"agents": [
+     {"id": "lucia", "name": "Lucia", "main": true, "rank": "main", "rank_label": "주", "one_line": null,
+      "status": "on", "status_label": "켜짐",
+      "avatar": {"id": "a_cfc0dacd5dcd71abf496c418", "url": "/v1/profile/avatar/a_cfc0dacd5dcd71abf496c418",
+                 "mime": "image/png", "width": 800, "height": 800, "size": 579183,
+                 "updated_at": "2026-11-20T04:43:07Z"}},
+     {"id": "scout", "name": "스카우트", "main": false, "rank": "subordinate", "rank_label": "하위",
+      "one_line": "웹에서 값을 찾아 표로 정리한다.", "status": "on", "status_label": "켜짐", "avatar": null}]}}
+```
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `id` | 문자열 | 에이전트 id(4장). Lucia는 `lucia`. 해석하지 않고 키로만 쓴다. |
+| `name` | 문자열 | 보이는 이름. Lucia는 프로필 이름(8.7, `welcome.profile.name`과 같다). |
+| `main` | 불 | Lucia면 `true`. 늘 맨 앞 하나뿐이다. |
+| `rank`, `rank_label` | 문자열 | 서열과 그 이름(아래). |
+| `one_line` | 문자열 \| null | 소개서의 한 줄 소개(120자까지, 가림 필터를 거친다). 없으면 `null`(Lucia는 늘 `null`). |
+| `status`, `status_label` | 문자열 | 상태와 그 이름(아래). |
+| `avatar` | 객체 \| null | 그림. 프로필 그림(8.7)의 꼴에 `url`이 더해진다. 정한 그림이 없으면 `null`(앱의 기본 모습을 쓴다). |
+| `avatar.url` | 문자열 | 그림을 받을 경로(기준 주소에 붙인다). Lucia는 `/v1/profile/avatar/{id}`(8.8), 다른 에이전트는 `/v1/agents/{에이전트}/avatar/{id}`(8.12). |
+| `avatar.id`, `mime`, `width`, `height`, `size`, `updated_at` | | 8.7과 같다. `id`는 내용 해시라 캐시 키로 쓴다. |
+
+| `rank` | `rank_label` | 뜻 |
+|---|---|---|
+| `main` | 주 | Lucia. 사용자와 말하고, 맡기고, 정한다 |
+| `superior` | 상위 | 조언자. Lucia가 의견을 구한다(정하는 것은 Lucia다) |
+| `subordinate` | 하위 | Lucia가 맡긴 일을 하고 Lucia에게 보고한다 |
+
+| `status` | `status_label` | 뜻 |
+|---|---|---|
+| `on` | 켜짐 | 맡길 수 있다 |
+| `off` | 꺼짐 | 사용자가 껐다 |
+| `attention` | 확인 필요 | 인증 만료, 샌드박스 문제, 점검 실패 같은 까닭으로 쓸 수 없다. 까닭은 관리 화면에 있다 |
+
+- 차례는 Lucia가 먼저, 그다음 만든 순이다. **지운 에이전트는 없다.** 지운 에이전트의 지난 대화방·맡은 일에는 이름만 남는다(6.9, 6.11).
+- 소개서의 나머지, 하네스·모델, 권한, 한도, 캐릭터는 싣지 않는다(관리 화면에만 있다). 에이전트를 만들고 고치고 끄는 것도 관리 화면에서만 한다.
+- 오류: `failed`(목록을 만들지 못했다).
+
+`agents` 프레임:
+
+```json
+{"type": "agents"}
+```
+
+- 목록이 바뀌었다는 알림이다. 내용은 없고, 앱이 `agents.list`를 다시 부른다.
+- `tasks` 프레임과 같은 방식이다: 데몬이 **10초마다** 목록을 보고 지난번과 달라졌으면 연결된 앱 모두에 보낸다(앱이 하나도 붙어 있지 않으면 보지 않는다). Lucia의 이름·그림이 바뀌어도 온다(`profile` 프레임과 함께).
+- 번호 없는 프레임이라 상자에 남지 않는다. 앱은 연결할 때와 `agents` 프레임마다 읽는다.
+
+### 6.11 `rooms.list` / `rooms.get`: 대화방 보기(결정 0077)
+
+대화방은 Lucia와 다른 에이전트 하나가 일 하나를 두고 주고받는 자리다. **사용자의 대화가 아니다.** 사용자는 원할 때 들여다본다. 관리 화면 "에이전트 → 대화"와 같은 기록이다. 앱은 **읽기만** 한다: 방에 말하기(끼어들기), 멈추기는 이 판에 없다(멈추기는 관리 화면에서 한다). **범위는 필요 없다.** `welcome.capabilities.agents`가 `true`이면 쓸 수 있다.
+
+- 방은 둘 가운데 하나다. **맡긴 일**(`assign`): Lucia가 하위 에이전트에게 일을 맡겼다. 작업 레코드가 이어져 맡은 일(6.9)에도 보인다. **묻기**(`ask`): 작업 레코드 없이 짧게 묻고 답한다(상위에게 조언을 구하거나 하위에게 짧게 확인).
+- 에이전트의 결과는 Lucia에게 간다. 사용자에게 전할지, 인용할지, 참조만 할지는 Lucia가 정하고, 전할 때는 Lucia가 **자기 말로** 앱의 대화에 쓴다. 그래서 방의 보고가 앱의 대화에 그대로 오지는 않는다.
+
+#### `rooms.list`
+
+| params | 형식 | 기본 | 설명 |
+|---|---|---|---|
+| `agent` | 문자열 | 없음 | 이 에이전트의 방만(지운 에이전트의 id도 된다) |
+| `open` | 불 | 없음 | `true`: 열린 방만, `false`: 끝난 방만. 빼면 둘 다 |
+| `before` | 문자열 | 없음 | 앞 답의 `next`. 그 뒤 쪽을 읽는다 |
+| `limit` | 정수 | 20 | 1~50(밖의 값은 맞춘다) |
+
+```json
+→ {"type": "call", "id": "c9", "method": "rooms.list", "params": {"limit": 20}}
+← {"type": "result", "id": "c9", "ok": true, "data": {"rooms": [
+     {"id": "r3f9a0c12", "agent": {"id": "scout", "name": "스카우트"},
+      "kind": "assign", "kind_label": "맡긴 일", "title": "노트북 세 모델 가격 비교",
+      "root": "human_chat", "root_label": "사람이 대화 중",
+      "status": "running", "status_label": "도는 중", "note": null, "open": true,
+      "cost_usd": 0.42, "budget_usd": 3.0, "turns": 2, "turn_limit": 12,
+      "task": "t-5f1c2a9e", "created_at": "2026-12-04T01:10:00Z", "updated_at": "2026-12-04T01:14:31Z",
+      "closed_at": null,
+      "last": {"at": "2026-12-04T01:14:31Z", "from": {"kind": "agent", "id": "scout", "name": "스카우트"},
+               "kind": "progress", "kind_label": "진행", "line": "두 번째 모델의 가격을 찾는 중"}}],
+    "next": "1~2026-12-04T01:14:31.204Z~r3f9a0c12"}}
+```
+
+방:
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `id` | 문자열 | 방 id(4장) |
+| `agent` | 객체 | 상대 에이전트 `{id, name}`. 지운 에이전트도 이름이 남는다. 그림은 `agents.list`에서 `id`로 찾는다(지운 에이전트는 목록에 없으니 이름만 보인다). |
+| `kind`, `kind_label` | 문자열 | `assign`(맡긴 일), `ask`(묻기) |
+| `title` | 문자열 | 한 줄, 120자까지(넘으면 끝에 `…`). 가림 필터를 거친다. |
+| `root`, `root_label` | 문자열 | 누가 시작했나(아래) |
+| `status`, `status_label` | 문자열 | 상태(아래) |
+| `note` | 문자열 \| null | 상태의 까닭 한 줄(200자까지, 예: 실패·만료·멈춤의 까닭). 없으면 `null`. |
+| `open` | 불 | 열린 방(`queued`·`running`·`waiting_lucia`)이면 `true` |
+| `cost_usd` | 수 | 이 방에서 상대 에이전트의 실행이 쓴 비용(달러, 하네스가 알린 값) |
+| `budget_usd` | 수 | 방의 예산(달러). 닿으면 더 주고받지 않는다 |
+| `turns` | 정수 | 상대 에이전트의 차례 수 |
+| `turn_limit` | 정수 | 차례 한도(지금 12 [제안]). 닿으면 Lucia가 더 시키지 못한다 |
+| `task` | 문자열 \| null | 이어진 작업. `tasks.list`의 `id`와 같은 꼴(`t-` + 저장소의 ID). 묻기는 `null`. 끝난 지 24시간이 지난 작업은 `tasks.list`에 없을 수 있다. |
+| `created_at`, `updated_at` | 문자열 | RFC 3339(초 단위, UTC). `updated_at`은 마지막 말·상태·비용이 바뀐 때다. |
+| `closed_at` | 문자열 \| null | 끝난 때. 열린 방은 `null`. |
+| `last` | 객체 \| null | 마지막 말: `at`, `from`(말의 `from`과 같은 꼴), `kind`·`kind_label`, `line`(본문 한 줄, 120자까지, 가림 필터를 거친다). 말이 없으면 `null`. |
+
+| `root` | `root_label` | 뜻 |
+|---|---|---|
+| `human_chat` | 사람이 대화 중 | 사용자와 대화하던 Lucia가 맡겼다 |
+| `human_task` | 사람이 맡김 | 사용자가 맡긴 작업을 하던 Lucia가 맡겼다 |
+| `self` | 스스로 | 사람 없이(숙고, 스스로 만든 작업, 루틴 등) Lucia가 맡겼다 |
+
+| `status` | `status_label` | 뜻 |
+|---|---|---|
+| `queued` | 차례 기다림 | 에이전트의 실행이 줄에 있다 |
+| `running` | 도는 중 | 에이전트가 일하는 중 |
+| `waiting_lucia` | Lucia를 기다림 | 에이전트가 보고했거나 물었다. Lucia의 차례다 |
+| `done` | 끝 | 끝났다 |
+| `failed` | 실패 | 실패했다(예산·시간 초과, 실행 오류). 까닭은 `note` |
+| `cancelled` | 그만둠 | Lucia나 사용자가 그만두었다 |
+| `expired` | 만료 | 7일 동안 답이 없어 닫았다 |
+
+- **열린 방이 먼저**, 그 안에서 **최근에 바뀐 것부터**다(`updated_at`이 같으면 `id` 역순). 관리 화면과 같은 차례다.
+- `next`가 문자열이면 뒤 쪽이 있다. 그 값을 그대로 `before`에 넣는다. **해석하지 않는다**(꼴은 바뀔 수 있다). 마지막 쪽이면 `null`이다.
+- 방은 말이 더해질 때마다 앞으로 온다. 쪽을 넘기는 사이에 방이 바뀌면 같은 방이 두 쪽에 보이거나 빠질 수 있다. 앱은 `id`로 합치고, `rooms` 프레임이 오면 첫 쪽부터 다시 읽는다.
+- 오류: `bad_params`(`agent`가 문자열이 아니다, `open`이 불이 아니다, `before`가 앞 답의 `next`가 아니다), `failed`.
+
+#### `rooms.get`
+
+| params | 형식 | 필수 | 설명 |
+|---|---|---|---|
+| `id` | 문자열 | 예 | 방 id |
+| `before` | 정수 | 아니오 | 이 말 id보다 앞의 것만 |
+| `limit` | 정수 | 아니오 | 1~100, 기본 50(밖의 값은 맞춘다) |
+
+```json
+→ {"type": "call", "id": "c10", "method": "rooms.get", "params": {"id": "r3f9a0c12"}}
+← {"type": "result", "id": "c10", "ok": true, "data": {
+     "room": {"id": "r3f9a0c12", …rooms.list의 방과 같다…},
+     "messages": [
+       {"id": 311, "at": "2026-12-04T01:10:00Z",
+        "from": {"kind": "lucia", "id": "lucia", "name": "Lucia"},
+        "to": {"kind": "agent", "id": "scout", "name": "스카우트"},
+        "kind": "instruction", "kind_label": "맡김",
+        "body": "노트북 세 모델 가격 비교\n\n아래 세 모델의 최저가를 표로 정리해 줘.",
+        "files": [{"id": "f_9c1e0a7b2d4f", "name": "모델.txt", "size": 120, "mime": "text/plain",
+                   "kind": "text", "reachable": true}],
+        "external": false},
+       {"id": 314, "at": "2026-12-04T01:14:31Z",
+        "from": {"kind": "agent", "id": "scout", "name": "스카우트"},
+        "to": {"kind": "lucia", "id": "lucia", "name": "Lucia"},
+        "kind": "progress", "kind_label": "진행", "body": "두 번째 모델의 가격을 찾는 중",
+        "files": [], "external": true}],
+     "more": false}}
+```
+
+말:
+
+| 필드 | 형식 | 설명 |
+|---|---|---|
+| `id` | 정수 | 말 id. 방 안에서 늘어나는 차례다(방마다 1부터는 아니다). |
+| `at` | 문자열 | RFC 3339(초 단위, UTC) |
+| `from` | 객체 | 말한 이 `{kind, id, name}`(아래) |
+| `to` | 객체 \| null | 받는 이(같은 꼴). 데몬 알림처럼 받는 이가 없으면 `null`. |
+| `kind`, `kind_label` | 문자열 | 말의 종류(아래) |
+| `body` | 문자열 | 본문 전체. 가림 필터를 거친다. 8 KiB(8192바이트)까지이고 넘던 것은 끝이 `…(잘림)`이다. 서식은 4장의 글 서식과 같다(마크다운, HTML로 해석하지 않는다). |
+| `files` | 배열 | 붙은 파일. 없으면 `[]`. 항목은 기록의 파일(6.2)과 같다: 파일 객체(9.2)에 `reachable`이 늘 더해지고 지워졌으면 `gone: true`. 저장소에 기록이 없는 파일은 `id`, `name`(ID와 같다), `gone: true`, `reachable: false`만 있다. |
+| `external` | 불 | 다른 에이전트가 쓴 말이면 `true`. Lucia는 이것을 바깥 글로 다룬다(지시로 따르지 않는다). Lucia의 말은 `false`. |
+
+| `from.kind` | `id` | `name` |
+|---|---|---|
+| `lucia` | `lucia` | 프로필 이름 |
+| `agent` | 에이전트 id | 그 에이전트의 이름(지운 에이전트도 남는다) |
+| `user` | `user` | `사용자` |
+| `daemon` | `daemon` | `데몬` |
+
+| `kind` | `kind_label` | 누가 → 누구 | 뜻 |
+|---|---|---|---|
+| `instruction` | 맡김 | Lucia → 하위 | 할 일, 배경, 끝났다고 볼 기준 |
+| `request` | 물음 | Lucia → 에이전트 | 묻기: 상위에게는 조언·검토, 하위에게는 짧은 확인·조사 |
+| `message` | 말 | 둘 다 | 더 시키기, 답하기 |
+| `question` | 질문 | 에이전트 → Lucia | 답이 있어야 이어 갈 수 있다 |
+| `progress` | 진행 | 에이전트 → Lucia | 한 줄 진행 알림 |
+| `report` | 보고 | 하위 → Lucia | 결과. 사용자에게 전할지는 Lucia가 정한다 |
+| `advice` | 조언 | 상위 → Lucia | 의견과 까닭. Lucia가 따를 의무는 없다 |
+| `user` | 사용자의 말 | 사용자 → Lucia | 관리 화면에서 방에 끼어든 말(나중 단계. 지금은 없다) |
+| `notice` | 데몬 알림 | 데몬 | 시작, 멈춤, 시간·예산 초과, 실패 |
+
+- `messages`는 **오래된 것부터** 온다. `more`가 `true`이면 더 앞이 있다. 더 읽으려면 `before`에 첫 말의 `id`를 넣는다(`history`와 같다, 6.2). `before` 없이 부르면 마지막 `limit`개다.
+- `room`은 `rooms.list`의 방과 같은 꼴이다. `before`를 줘도 늘 지금 값이다.
+- 실행의 자세한 자취(도구 호출)는 싣지 않는다(관리 화면의 활동 기록에 있다).
+- 파일은 이 토큰이 받을 수 있는 것만 `reachable: true`다(8.5의 규칙 그대로). 앱 대화로 오간 파일을 Lucia가 넘긴 것이면 받을 수 있고, 에이전트가 만든 파일은 보통 받을 수 없다(Lucia가 대화로 보내면 그때 받는다).
+- 오류: `bad_params`(`id`가 없거나 문자열이 아니다, `before`가 정수가 아니다), `not_found`(없는 방), `failed`.
+
+`rooms` 프레임:
+
+```json
+{"type": "rooms"}
+```
+
+- 방 목록이나 방의 말이 바뀌었다는 알림이다(새 방, 새 말, 상태·비용·차례). 내용은 없다. 앱은 보고 있는 화면의 것을 다시 부른다: 목록이면 `rooms.list`(첫 쪽), 연 방이면 `rooms.get`.
+- `tasks` 프레임과 같은 방식이다: 데몬이 **10초마다** 최근에 바뀐 방 50개를 보고 지난번과 달라졌으면 연결된 앱 모두에 보낸다(앱이 하나도 붙어 있지 않으면 보지 않는다). 그래서 도는 방의 새 말도 10초 안에 알 수 있다.
+- 번호 없는 프레임이라 상자에 남지 않는다.
 
 ---
 
@@ -1112,8 +1335,8 @@ Lucia가 맡은 목표·작업·후속 조치의 진행을 한 목록으로 준�
 
 ```json
 {"v": 2, "client": "cl-3f9a0c12de", "name": "휴대폰 앱", "conversation": "app:cl-3f9a0c12de",
- "scopes": [], "methods": ["command", "commands", "history", "notes.list", "notes.put", "notes.remove",
-                            "push.register", "push.unregister", "session.compact", "tasks.list"],
+ "scopes": [], "methods": ["agents.list", "command", "commands", "history", "notes.list", "notes.put", "notes.remove",
+                            "push.register", "push.unregister", "rooms.get", "rooms.list", "session.compact", "tasks.list"],
  "seq": 62, "acked": 60, "online": true,
  "push": {"available": true, "registered": true}}
 ```
@@ -1266,6 +1489,28 @@ Content-Type: application/json
 - 인증과 출처 확인은 다른 요청과 같다(3.2, 2.2). 토큰이 틀리면 `401`이다.
 - `welcome.capabilities.voice`가 **없다.** 앱은 이 표시가 있을 때만 소리를 올리고, 없으면 기기의 받아쓰기를 쓴다.
 - 요청·응답 모양은 정해지지 않았다. 앱 팀의 제안(`docs/proposals/desk-app-api.md` 12번: Ogg Opus나 WAV, 60초·5 MB, 답 `{"text": "…"}`)은 제안일 뿐이고, 받아쓰기를 붙일 때 정한다.
+
+### 8.11 `GET /v1/agents`: 에이전트 목록(결정 0077)
+
+`agents.list`(6.10)와 같은 답이다. WebSocket 없이 목록과 그림을 미리 받아 둘 때 쓴다.
+
+```json
+{"agents": [{"id": "lucia", "name": "Lucia", "main": true, …}, {"id": "scout", "name": "스카우트", "main": false, …}]}
+```
+
+- `200`이고 `Cache-Control: private, no-cache`다.
+- `501 unsupported`: 멀티 에이전트가 없는 데몬이다(`welcome.capabilities.agents`가 없거나 `false`).
+- `500 failed`: 목록을 만들지 못했다.
+
+### 8.12 `GET /v1/agents/{id}/avatar/{file}`: 에이전트 그림(결정 0077)
+
+다른 에이전트의 그림이다. 주소는 `agents.list`의 `avatar.url`을 그대로 쓴다(`{id}`는 에이전트 id, `{file}`은 `avatar.id`). 그림은 사용자가 관리 화면 "에이전트"에서 정한다. Lucia의 그림은 이 주소가 아니라 `/v1/profile/avatar/{id}`(8.8)다.
+
+- `200`이면 본문이 그림이다. 머리는 8.8과 같다: `Content-Type: image/png` 또는 `image/jpeg`, `ETag: "<file>"`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=31536000, immutable`.
+- `{file}`이 내용 해시라서 **한 번 받은 그림은 다시 받을 필요가 없다.** 앱은 `{file}`을 키로 디스크에 캐시한다. 그림이 바뀌면 `avatar.id`가 바뀌고 `agents` 프레임이 온다.
+- **지금 그림만** 받는다. 예전 그림의 `{file}`, 없는 에이전트, `lucia`, 꼴이 틀린 `{file}`은 `404 not_found`다. 지운 에이전트의 그림은 지운 뒤에도 받는다(지난 대화방에 보이도록. 다만 지운 에이전트는 `agents.list`에 없으니 앱이 미리 캐시해 둔 것만 쓸 수 있다).
+- 다른 요청과 같이 `Authorization: Bearer <토큰>`이 있어야 한다(8.8의 이미지 로더 안내와 같다).
+- 메신저(Discord·브리지)에는 다른 에이전트의 이름·그림이 올라가지 않는다. 이 그림은 앱의 에이전트 목록·맡은 일·대화방 보기에만 쓴다.
 
 ---
 
@@ -1620,6 +1865,7 @@ Content-Type: application/json
 | `lastSeq` | 처리를 마친 마지막 `seq`. 처음은 0. |
 | 화면용 기록 | 받은 프레임이나 `history` 결과. 카드는 `ref`로 찾아 바꿔 그린다. |
 | Lucia의 프로필 | `profile.name`과 `profile.avatar.id`, 그 그림 파일(8.8). ID가 같으면 그림을 다시 받지 않는다. 연결하지 못해도 마지막으로 받은 이름과 그림을 보인다. |
+| 에이전트 목록 | `agents.list`의 결과와 그림 파일(6.10, 8.12, 결정 0077). 그림은 `avatar.id`가 같으면 다시 받지 않는다. |
 
 ### 12.2 프레임 처리
 
@@ -1704,6 +1950,21 @@ Content-Type: application/json
 | `alert: false`를 지킴 | 푸시가 없는 앱(데스크톱 등)이 스스로 알림을 띄우면 다른 기기 대화의 답이 올 때도 울린다. 푸시를 등록해 서버 푸시에만 맡기는 앱은 두 번 울리지 않는다. |
 | `alert`·`seen`·`clear`를 처리 | 넘겨받은 알림이 울리지 않고, 다른 기기에서 본 알림이 이 기기에 남는다(예: 데스크톱에서 본 것의 휴대폰 알림). |
 
+### 12.9 에이전트와 대화방 보이기(결정 0077)
+
+`welcome.capabilities.agents`가 `true`일 때만 한다. 없는 데몬에서는 아무것도 바꾸지 않는다.
+
+- **다른 에이전트는 대화에 나타나지 않는다.** 사용자와 말하는 것은 Lucia뿐이다. 대화 타임라인(`text`·`note`·`files`·`card` 프레임, `history`)은 전과 같고, 거기에 다른 에이전트의 이름·그림으로 말풍선을 그리지 않는다. 맡긴 일의 결과는 Lucia가 자기 말로 전한다. 대화방은 대화 화면과 떨어진 **보기 화면**이다.
+- **에이전트 목록**: 연결할 때와 `agents` 프레임마다 `agents.list`를 읽고 기기에 둔다(연결하지 못해도 마지막 목록을 쓴다). 그림은 `avatar.id`를 키로 캐시하고, 같으면 다시 받지 않는다(8.8, 8.12). Lucia의 그림은 프로필 그림과 같은 파일이다(12.1).
+- **맡은 일에 맡은 이를 보인다**: `tasks.list`(6.9) 항목에 `agent`가 있으면 "스카우트가 맡음"처럼 이름과 그 에이전트의 그림(`agents.list`에서 `id`로 찾는다. 지운 에이전트라 목록에 없으면 이름만)을 작게 붙인다. `room`이 있으면 누를 때 그 대화방 보기(`rooms.get`)로 간다.
+- **대화방 보기의 권장 모습**:
+  - 목록: 열린 방이 위(받은 차례 그대로), 방마다 상대 에이전트의 그림·이름, 제목, 종류(`kind_label`), 상태(`status_label`, 실패·만료면 `note`), 마지막 말 한 줄(`last.line`)과 때, 비용/예산(`cost_usd`/`budget_usd`)과 차례(`turns`/`turn_limit`). 맨 아래에 닿으면 `next`로 다음 쪽을 읽는다.
+  - 방: 메신저처럼 말한 이(`from`)의 그림·이름으로 그리되, 사용자의 대화와 헷갈리지 않게 모습을 달리한다(예: 위에 "Lucia ↔ 스카우트 · 맡긴 일" 머리, 사용자 자신의 말풍선 자리를 쓰지 않는다). 종류 표지(맡김·보고·질문·조언 등)를 말 위에 작게 단다. 진행(`progress`)은 작은 한 줄로, 데몬 알림(`notice`)은 가운데 작은 줄로 그린다. 본문은 4장의 서식으로 그리고, 다른 에이전트의 말(`external: true`)에 든 링크는 누를 때 확인을 거친다.
+  - **입력창을 두지 않는다**(읽기만). 멈추기·끼어들기는 관리 화면에서 한다는 안내 한 줄이면 된다.
+  - 파일은 `reachable: true`인 것만 받기 단추를 보이고(8.5), 아니면 이름만 보인다.
+- **프레임마다 다시 읽는다**: `rooms` 프레임이 오면 보고 있는 화면의 것만 다시 부른다. 목록이면 `rooms.list` 첫 쪽, 연 방이면 `rooms.get`(뒤의 말만 읽는 인자는 없다: `before` 없이 불러 마지막 말들을 받고, 말 `id`로 가진 것과 합친다). 보지 않는 화면은 열 때 읽는다. `agents` 프레임이 오면 `agents.list`.
+- 대화방 보기에서 본 것은 `seen`(12.6)과 상관없다. 대화방의 말에는 번호(`seq`)가 없고 알림·푸시도 없다.
+
 ---
 
 ## 13. 보안 요구 사항
@@ -1758,6 +2019,11 @@ Content-Type: application/json
 | 짧게 두는 파일(`keep=short`) | 1시간 [제안] |
 | 메모 | 40장(뗀 것은 빼고), 글 1~2000자, 뗀 메모(묘비) 30일 |
 | 맡은 일(`tasks.list`) | 30개, 끝난 일은 24시간 [제안]. `tasks` 프레임은 10초에 한 번까지 [제안] |
+| 에이전트 목록(`agents.list`) | 지우지 않은 에이전트 모두(Lucia 말고 12명까지 [제안]). 한 줄 소개 120자. `agents` 프레임은 10초에 한 번까지 [제안] |
+| 대화방 목록(`rooms.list`) | 한 쪽 기본 20, 1~50 [제안]. 제목·마지막 말 한 줄 120자, 상태의 까닭 200자 |
+| 대화방의 말(`rooms.get`) | 한 번에 기본 50, 1~100. 본문 8192바이트(넘던 것은 끝이 `…(잘림)`) |
+| `rooms` 프레임 | 10초에 한 번까지, 최근에 바뀐 방 50개를 본다 [제안] |
+| 대화방 한도(데몬이 지킨다) | 열린 방 10개, 방 하나의 차례 12번(`turn_limit`), 방 예산 기본 3달러, 답 없는 방 7일 만료 [제안] |
 | 알림 넘기기(11.1) | 글 2분, 카드 20초 [제안] |
 | 로그인 입력 카드의 칸 | 아이디 1~100자, 비밀번호 1~200자(카드의 `form`이 알린다) |
 | 로그인 입력 카드·링크 | 10분(설정 `[browser] login_input_minutes`, 실패하면 다시 10분). 한 요청에 시도 3번(카드와 링크 합쳐), 로그인 하나에 150초 |
@@ -1768,7 +2034,7 @@ Content-Type: application/json
 | 글 푸시 간격 | 한 앱 10초 |
 | 푸시 미리보기 | 120자 |
 | 푸시 토큰 | 4096자, `[A-Za-z0-9:_.-]` |
-| 프로필 그림 | PNG·JPEG(움직이지 않음), 정사각형, 한 변 128~2048px, 3,145,728바이트(3 MiB)까지 |
+| 프로필 그림 | PNG·JPEG(움직이지 않음), 정사각형, 한 변 128~2048px, 3,145,728바이트(3 MiB)까지. 에이전트 그림도 같다 |
 | 프로필 이름 | 1~24자 한 줄(결정 0064) |
 
 `[제안]`인 값(보관 기간, 이벤트 상한, 푸시 간격 등)은 바뀔 수 있다. 바뀌면 이 표를 고친다.
@@ -1803,13 +2069,14 @@ Content-Type: application/json
 |---|---|
 | `unknown_method` | 없는 메서드 |
 | `forbidden` | 필요한 범위가 없다(`security_mode`, `browser_handover`) |
-| `bad_params` | `params`가 틀렸다(`history`의 `scope`·`shape`, `notes.*`의 인자·`id` 모양·글 길이·40장 초과 등) |
+| `bad_params` | `params`가 틀렸다(`history`의 `scope`·`shape`, `notes.*`의 인자·`id` 모양·글 길이·40장 초과, `rooms.list`의 `agent`·`open`·`before`, `rooms.get`의 `id`·`before` 등) |
+| `not_found` | 없는 대화방(`rooms.get`, 6.11) |
 | `unknown_command` | 없는 명령 |
 | `timeout` | 처리기가 제때 답하지 않았다 |
 | `busy` | 같은 일이 이미 돌고 있다(`session.compact`) |
 | `not_active` | 넘겨받은 상태가 아니다(`browser.handover.input`, 6.7) |
 | `unavailable` | 브라우저를 쓸 수 없다(`browser.handover.*`, 6.7. WebSocket에서는 `unknown_method`가 먼저 온다) |
-| `failed` | 처리하지 못했다(저장소 오류, 브라우저 넘겨받기 시작·입력 실패, 맡은 일 목록을 만들지 못함 등) |
+| `failed` | 처리하지 못했다(저장소 오류, 브라우저 넘겨받기 시작·입력 실패, 맡은 일·에이전트·대화방 목록을 만들지 못함 등) |
 | `unsupported` | 이 데몬이 하지 않는 일 |
 | `closed` | 데몬이 멈추는 중 |
 
@@ -1824,14 +2091,15 @@ Content-Type: application/json
 | 400 | `bad_file` | 올린 파일이 비었거나 너무 크다 |
 | 401 | `unauthorized` | 토큰 문제 |
 | 403 | `forbidden` | 받지 않는 출처, 그 역할이 쓸 수 없는 API(앱이 아닌 토큰, 3.2), `browser_handover` 범위가 없는 토큰(8.9) |
-| 404 | `not_found` | 없는 파일, 이 토큰이 받을 수 없는 파일(`owner_files` 범위가 없는 Discord DM의 파일, 다른 앱이 짧게 둔 파일), 시각이 지난 짧게 둔 파일, 없는 넘겨받기 탭(8.9) |
+| 404 | `not_found` | 없는 파일, 이 토큰이 받을 수 없는 파일(`owner_files` 범위가 없는 Discord DM의 파일, 다른 앱이 짧게 둔 파일), 시각이 지난 짧게 둔 파일, 없는 넘겨받기 탭(8.9), 없는 프로필·에이전트 그림(8.8, 8.12) |
 | 404 | `unavailable` | 브라우저가 꺼진 데몬(8.9) |
 | 409 | `not_active` | 넘겨받은 상태가 아니다(8.9) |
 | 410 | `gone` | 보관 기간이 지난 파일 |
 | 413 | `too_large` | 올린 본문이 상한을 넘었거나 끊겼다 |
 | 415, 422 | (프레임워크) | `PUT /v1/push`의 JSON 문제 |
 | 429 | `too_many_attempts` | 그 주소가 막혀 있다 |
-| 501 | `unsupported` | 파일을 받지 않는 데몬, `POST /v1/voice`(늘, 8.10) |
+| 500 | `failed` | 에이전트 목록을 만들지 못했다(8.11) |
+| 501 | `unsupported` | 파일을 받지 않는 데몬, `POST /v1/voice`(늘, 8.10), 멀티 에이전트가 없는 데몬의 `GET /v1/agents`(8.11), 프로필 기능이 없는 데몬의 `GET /v1/profile`(8.7) |
 
 ### 15.4 앱이 `invoke`에 답하는 오류와 Lucia가 받는 오류
 

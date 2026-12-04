@@ -218,6 +218,20 @@ fn file_entry(
     v
 }
 
+/// 파일 ID 하나를 기록 항목의 파일 꼴로(대화방의 말, 결정 0077): [`file_entry`]와 같은 규칙이다. 저장소에 기록이
+/// 없는 ID는 이름 자리에 ID를 두고 지운 것으로 본다(`gone`, 받을 수 없음).
+pub(super) fn file_by_id(
+    gw: &Gateway,
+    store: &lucia_store::Store,
+    client: &lucia_store::Client,
+    id: &str,
+) -> Value {
+    match store.file(id).ok().flatten() {
+        Some(rec) => file_entry(gw, store, client, &lucia_store::EpisodeFile::from(&rec)),
+        None => json!({"id": id, "name": id, "gone": true, "reachable": false}),
+    }
+}
+
 /// 본문 끝의 파일 설명 줄(`[첨부: …]`)을 뺀다(마지막 것 하나).
 fn without_attachment_line(body: &str) -> String {
     let lines: Vec<&str> = body.split('\n').collect();

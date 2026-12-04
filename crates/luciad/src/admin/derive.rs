@@ -193,6 +193,8 @@ fn activity_icon(kind: &str) -> &'static str {
         "login_requested" | "login_ok" | "login_failed" | "login_input" => "shield",
         "login_recipe" => "shield",
         "login_approval" | "login_via" => "shield",
+        "agent_create" | "agent_edit" | "agent_enable" | "agent_disable" | "agent_delete"
+        | "agent_check" | "agent_greet" => "users",
         "file_create" | "file_sent" | "file_download" => "upload",
         "expression_add" | "expression_remove" | "expression_edit" => "smile",
         "image_generate" | "image_admin" => "spark",
@@ -236,7 +238,14 @@ fn decorate_work(snap: &mut Value, s: &Snapshot) {
             } else {
                 Tone::Warn
             };
-            json!({ "status_label": t.status.label(), "tone": tone })
+            // 다른 에이전트가 맡은 작업(결정 0077 단계 3): 맡은 이의 이름과 대화방 길.
+            let room = s.task_rooms.iter().find(|r| r.task == t.id);
+            json!({
+                "status_label": t.status.label(),
+                "tone": tone,
+                "agent_name": room.map(|r| r.agent_name.clone()),
+                "room_href": room.map(|r| format!("/rooms/{}", r.room)),
+            })
         });
     }
     for (path, list) in [

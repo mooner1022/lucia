@@ -20,8 +20,8 @@ use crate::admin::addons::{
     AddonView, AddonsView, DeclView, SecretView, SettingView, ToolView, VersionView,
 };
 use crate::admin::snapshot::{
-    self, BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView, LastRun, ProfileView,
-    RoutineView, SetupView, Snapshot, SourceView, Tone,
+    self, AgentAttention, BackupView, CodeModeView, DiscordView, Flash, GoalView, GoogleView,
+    LastRun, ProfileView, RoutineView, SetupView, Snapshot, SourceView, Tone,
 };
 use crate::check::Check;
 use crate::discord_ctl::DiscordState;
@@ -501,6 +501,8 @@ pub(in crate::admin) fn healthy() -> Snapshot {
             avatar: None,
         },
         addons: addons_healthy(now),
+        agents_attention: Vec::new(),
+        task_rooms: Vec::new(),
         setup: SetupView::default(),
         expressions: None,
         images: Default::default(),
@@ -597,6 +599,12 @@ pub(super) fn troubled() -> Snapshot {
     };
     // 애드온: 설정 파일이 껐고, 실패한 것과 검토를 기다리는 것이 있다.
     s.addons = addons_troubled(s.now);
+    // 에이전트(결정 0077 단계 2): 자기 샌드박스가 없어진 에이전트 하나가 확인 필요다.
+    s.agents_attention = vec![AgentAttention {
+        id: "searcher".into(),
+        name: "검색꾼".into(),
+        reason: "샌드박스: lucia-agent-searcher이(가) 없다".into(),
+    }];
     s.google.scopes = Some(crate::google_auth::SCOPE_GMAIL_READ.into());
     s.google.consent_minutes_left = Some(7);
     s.google.sources[1].state = source("gmail", Some("Gmail history: HTTP 500"));
@@ -967,9 +975,14 @@ pub(super) fn full() -> Snapshot {
             base: None,
             cause: String::new(),
             tainted: false,
+            agent: "lucia".into(),
         };
     s.tasks_open = vec![
-        task("task-run", lucia_core::TaskStatus::Running, true, false),
+        // 다른 에이전트(coder)가 맡은 작업(결정 0077 단계 3): 할 일 화면이 맡은 이와 대화방 길을 보인다.
+        lucia_store::Task {
+            agent: "coder".into(),
+            ..task("task-run", lucia_core::TaskStatus::Running, true, false)
+        },
         task(
             "task-wait",
             lucia_core::TaskStatus::WaitingApproval,
@@ -978,8 +991,23 @@ pub(super) fn full() -> Snapshot {
         ),
     ];
     s.tasks_closed = vec![
-        task("task-done", lucia_core::TaskStatus::Done, false, true),
+        lucia_store::Task {
+            agent: "coder".into(),
+            ..task("task-done", lucia_core::TaskStatus::Done, false, true)
+        },
         task("task-failed", lucia_core::TaskStatus::Failed, false, true),
+    ];
+    s.task_rooms = vec![
+        crate::admin::snapshot::TaskRoom {
+            task: q("task-run"),
+            room: crate::admin::rooms::samples::RUN_ROOM.into(),
+            agent_name: q("agent-coder-name"),
+        },
+        crate::admin::snapshot::TaskRoom {
+            task: q("task-done"),
+            room: crate::admin::rooms::samples::DONE_ROOM.into(),
+            agent_name: q("agent-coder-name"),
+        },
     ];
     s.weekly_cap = Some(10.0);
     s.quiet_calendar = true;
@@ -1523,6 +1551,11 @@ pub(super) fn full() -> Snapshot {
         )],
     }));
     s.addons = addons_full(now);
+    s.agents_attention = vec![AgentAttention {
+        id: "searcher".into(),
+        name: q("agent-attention-name"),
+        reason: q("agent-attention-reason"),
+    }];
     s
 }
 

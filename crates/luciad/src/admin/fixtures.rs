@@ -105,6 +105,12 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
                 true,
             ),
             Page::Browser => extra::browser_sites(),
+            // 에이전트(결정 0077 단계 2): 막 설치한 상태(fresh)는 아무도 없다. 확인 필요는 스냅숏에서 온다.
+            Page::Agents => {
+                super::agents::samples::list(s, false, &samples::sample_models(true).label())
+            }
+            // 대화(결정 0077 단계 3): 에이전트가 없는 묶음(fresh)은 방도 없다.
+            Page::Rooms => super::rooms::samples::list(s, &super::rooms::Filter::default(), None),
             // 로그인(결정 0080): 계정은 스냅숏의 브라우저 묶음에서 온다(꺼져 있으면 없다).
             Page::Logins => {
                 let mut x =
@@ -300,6 +306,8 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
             &samples::sample_models(false),
         ),
     );
+    agent_pages(s, &mut add);
+    room_pages(s, &mut add);
     // 생각(결정 0071): 다시 계산 값을 넣은 화면(처리기는 질의에 `w_*`·`theta_*`가 있으면 다시 계산한다), 빈 상황판.
     add(
         "thinking/replay",
@@ -573,11 +581,17 @@ fn inflate(v: &mut Value, copy: Option<usize>, key: &str) {
                         .is_some_and(|a| a.first().is_some_and(Value::is_object))
             });
             // 고르기의 선택지와 고정된 단추 표(생각 화면의 모드·라벨)는 불리지 않는다(값이 겹치면 안 된다).
+            // 이름으로 적지 않아도 설명이 붙은 선택지(`value`·`about`이 있는 줄, 에이전트 화면의 고르기·도구)와 거르기 탭
+            // (`current`가 있는 줄, 대화 화면)은 같은 까닭으로 그대로 둔다.
+            let fixed = list.first().and_then(Value::as_object).is_some_and(|o| {
+                o.contains_key("current") || (o.contains_key("value") && o.contains_key("about"))
+            });
             if rows
+                && !fixed
                 && copy.is_none()
                 && list.len() < 8
                 && ![
-                    "notices", "choices", "paces", "scopes", "tabs", "modes", "labels",
+                    "notices", "choices", "paces", "scopes", "tabs", "modes", "labels", "states",
                 ]
                 .contains(&key)
             {
@@ -882,6 +896,223 @@ fn png(width: u32, height: u32, shade: u8) -> Vec<u8> {
 
 /// 화면이 묻는 주소에 맞는 시험 데이터로 답한다. 묶음은 `x-fixture-set` 머리(없으면 full)로 고른다.
 /// 그림 주소(이모지·스티커, 프로필 그림, 넘겨받기 화면)에는 시험용 그림을 준다(배치 검사가 그림이 있는 모습을 보게).
+/// 에이전트(결정 0077 단계 2)의 하위 화면: 만들기, 세부(켜짐·자기 샌드박스·그림 / 확인 필요 / 꺼짐·실적 없음),
+/// 상한까지 찬 목록, 없는 에이전트, 캐릭터 개정.
+fn agent_pages(s: &Snapshot, add: &mut impl FnMut(&str, &str, u16, Page, Option<&Flash>, Value)) {
+    use super::agents::{self, DetailContext, samples as agent_samples};
+    let entries = agent_samples::entries(s);
+    let model = samples::sample_models(true).label();
+    add(
+        "agents?full",
+        "/agents?fixture=full",
+        200,
+        Page::Agents,
+        None,
+        agent_samples::list(s, true, &model),
+    );
+    add(
+        "agents/new",
+        "/agents/new",
+        200,
+        Page::Agents,
+        None,
+        agents::new_extra(None),
+    );
+    add(
+        "agents/new-full",
+        "/agents/new?fixture=full",
+        200,
+        Page::Agents,
+        None,
+        agents::new_extra(Some(crate::agents::registry::agent_error_text(
+            &lucia_store::AgentError::TooMany,
+        ))),
+    );
+    let (content, history) = agent_samples::character(s.now);
+    for (i, e) in entries.iter().enumerate() {
+        // 첫째는 켜진 자기 샌드박스(실행기 있음), 둘째는 꺼진 것(실행기 없음·지우기 막힘 없음), 셋째부터 확인 필요
+        // (맡은 일이 남아 지우기가 막힘).
+        let (rooms, rooms_open) = super::rooms::samples::for_agent(s, &e.row.id);
+        let ctx = DetailContext {
+            rooms,
+            rooms_open,
+            delete_block: (e.record.open > 0).then(|| {
+                format!(
+                    "이 에이전트가 맡은 끝나지 않은 작업이 {}건 있습니다. 먼저 거둔 뒤 지웁니다.",
+                    e.record.open
+                )
+            }),
+            greet_block: (i == 1)
+                .then(|| "이 데몬에는 에이전트를 돌릴 실행기가 붙어 있지 않습니다.".to_owned()),
+        };
+        let loaded = if i == 1 {
+            Err(format!(
+                "{}: 파일을 읽지 못했다",
+                samples::q("agent-char-error")
+            ))
+        } else {
+            Ok(content.clone())
+        };
+        add(
+            &format!("agents/{}", e.row.id),
+            &format!("/agents/{}", e.row.id),
+            200,
+            Page::Agents,
+            None,
+            agents::detail_extra(e, &loaded, &history, &ctx),
+        );
+    }
+    if let Some(first) = entries.first() {
+        let rev = lucia_store::CharacterRevision {
+            id: history[0].id,
+            at: s.now,
+            note: samples::q("agent-rev-note"),
+            content: content.clone(),
+        };
+        add(
+            "agents/rev-current",
+            &format!("/agents/{}/character/{}", first.row.id, rev.id),
+            200,
+            Page::Agents,
+            None,
+            agents::revision_extra(&first.row, &rev, true),
+        );
+        let old = lucia_store::CharacterRevision {
+            id: history[1].id,
+            content: samples::q("agent-rev-old-content"),
+            ..rev
+        };
+        add(
+            "agents/rev-old",
+            &format!("/agents/{}/character/{}", first.row.id, old.id),
+            200,
+            Page::Agents,
+            None,
+            agents::revision_extra(&first.row, &old, false),
+        );
+        add(
+            "agents/rev-missing",
+            &format!("/agents/{}/character/999", first.row.id),
+            404,
+            Page::Agents,
+            None,
+            agents::revision_missing_extra(&first.row),
+        );
+    }
+    add(
+        "agents/missing",
+        "/agents/no-such-agent",
+        404,
+        Page::Agents,
+        None,
+        agents::missing_extra("no-such-agent"),
+    );
+}
+
+/// 대화(결정 0077 단계 3)의 하위 화면: 거른 목록(열린 방, 에이전트 하나), 쪽 나누기, 방마다 세부(도는 방은 앞의 말이
+/// 더 있다), 앞의 말을 보는 화면, 없는 방.
+fn room_pages(s: &Snapshot, add: &mut impl FnMut(&str, &str, u16, Page, Option<&Flash>, Value)) {
+    use super::rooms::{self, DetailContext, Filter, samples as room_samples};
+    let filtered = |agent: Option<&str>, open: Option<bool>, page: usize| Filter {
+        agent: agent.map(str::to_owned),
+        open,
+        page,
+    };
+    add(
+        "rooms?open",
+        "/rooms?state=open",
+        200,
+        Page::Rooms,
+        None,
+        room_samples::list(s, &filtered(None, Some(true), 1), None),
+    );
+    add(
+        "rooms?agent",
+        "/rooms?agent=coder",
+        200,
+        Page::Rooms,
+        None,
+        room_samples::list(s, &filtered(Some("coder"), None, 1), None),
+    );
+    // 쪽 나누기: 거른 방이 45개인 둘째 쪽(앞·뒤 쪽 길이 다 있다).
+    add(
+        "rooms?page",
+        "/rooms?page=2",
+        200,
+        Page::Rooms,
+        None,
+        room_samples::list(s, &filtered(None, None, 2), Some(45)),
+    );
+    let sample = room_samples::sample(s);
+    for l in &sample.lines {
+        let msgs = sample.messages_of(&l.room.id);
+        // 도는 방은 앞의 말이 더 있는 모습(보이는 첫 말 앞을 더 본다).
+        let earlier = (l.room.id == room_samples::RUN_ROOM)
+            .then(|| msgs.first().map(|m| m.msg.id))
+            .flatten();
+        let ctx = DetailContext {
+            earlier_before: earlier,
+            ..DetailContext::default()
+        };
+        add(
+            &format!("rooms/{}", l.room.id),
+            &format!("/rooms/{}", l.room.id),
+            200,
+            Page::Rooms,
+            None,
+            rooms::detail_extra(l, &msgs, &ctx),
+        );
+    }
+    if let Some(l) = sample
+        .lines
+        .iter()
+        .find(|l| l.room.id == room_samples::RUN_ROOM)
+    {
+        let msgs = sample.messages_of(&l.room.id);
+        let first = msgs.first().map_or(0, |m| m.msg.id);
+        // 앞의 말을 보는 화면: 맨 뒤로 가는 길이 있고 다시 묻지 않는다.
+        add(
+            "rooms/earlier",
+            &format!("/rooms/{}?before={first}", l.room.id),
+            200,
+            Page::Rooms,
+            None,
+            rooms::detail_extra(
+                l,
+                &msgs[..2.min(msgs.len())],
+                &DetailContext {
+                    paged: true,
+                    ..DetailContext::default()
+                },
+            ),
+        );
+        // 엔진이 붙어 있지 않아 멈출 수 없는 열린 방.
+        add(
+            "rooms/stop-blocked",
+            &format!("/rooms/{}?fixture=stop-blocked", l.room.id),
+            200,
+            Page::Rooms,
+            None,
+            rooms::detail_extra(
+                l,
+                &msgs,
+                &DetailContext {
+                    stop_block: Some("이 데몬에는 방을 멈출 엔진이 붙어 있지 않습니다.".into()),
+                    ..DetailContext::default()
+                },
+            ),
+        );
+    }
+    add(
+        "rooms/missing",
+        "/rooms/rnosuchrm",
+        404,
+        Page::Rooms,
+        None,
+        rooms::missing_extra("rnosuchrm"),
+    );
+}
+
 fn answer(state: &AdminState, headers: &HeaderMap, uri: &Uri) -> Option<Response> {
     let path = uri.path();
     let image = if path.starts_with("/expressions/file/") {
@@ -890,6 +1121,8 @@ fn answer(state: &AdminState, headers: &HeaderMap, uri: &Uri) -> Option<Response
         Some(png(512, 512, 120))
     } else if path.starts_with("/browser/handover/frame/") {
         Some(png(1365, 800, 200))
+    } else if spa::agent_avatar_path(path) {
+        Some(png(512, 512, 90))
     } else {
         None
     };

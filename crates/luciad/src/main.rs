@@ -9,6 +9,7 @@ mod addons;
 mod admin;
 mod agenda;
 mod agent;
+mod agents;
 mod android;
 mod android_tools;
 mod app;
@@ -182,6 +183,14 @@ enum AddonAction {
     },
 }
 
+/// `luciad agent …`(결정 0077).
+#[derive(Debug, clap::Subcommand)]
+enum AgentAction {
+    /// 등록부: id, 보이는 이름, 서열, 하네스·모델, 격리, 상태와 까닭. 저장소를 열어 마이그레이션하므로 운영 설정으로
+    /// 돌리지 않는다(운영 저장소는 배포로만 마이그레이션한다).
+    List(ConfigArg),
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     /// 데몬: 관리 페이지, Discord, 스케줄러, 작업자. systemd 아래에서도 이것을 띄운다.
@@ -263,6 +272,24 @@ enum Command {
         #[command(subcommand)]
         action: AddonAction,
     },
+    /// 에이전트 등록부(결정 0077). 고치기는 관리 화면에서 한다(단계 2).
+    Agent {
+        #[command(subcommand)]
+        action: AgentAction,
+    },
+    /// 에이전트 점검(결정 0077 단계 2): 등록부 값, 하네스, 샌드박스, 하네스 버전(멈춘 샌드박스는 깨운다), VM에서 데몬 MCP에
+    /// 닿는지, 캐릭터 파일을 모델 없이 보고 결과를 등록부에 반영한다. --live면 인사 한 번(모델 사용, 비용 상한 있음)을
+    /// 돌리는데, 이 명령 안에서 실행기와 데몬 MCP 서버를 띄우므로 운영 데몬과 MCP 포트가 다른 개발 설정으로 돌린다.
+    /// 저장소를 열어 마이그레이션하므로 운영 설정으로 돌리지 않는다.
+    AgentCheck {
+        /// 점검할 에이전트 id.
+        id: String,
+        /// 인사 한 번도 돌린다(모델 사용).
+        #[arg(long)]
+        live: bool,
+        #[command(flatten)]
+        config: ConfigArg,
+    },
     /// 개발용: Code mode 점검(결정 0070). 실제 실행기 프로세스(QuickJS, 커널 샌드박스)와 설정의 상주 샌드박스로
     /// 훅·셸·파일·시간 한도를 본다. 모델을 부르지 않고 데몬에도 붙지 않는다. 셸 명령이 그 샌드박스에서 돌므로
     /// 개발 설정으로 돌린다.
@@ -285,6 +312,70 @@ enum Command {
 /// 개발용 명령의 채널: 메모리 어댑터, 허용 사용자는 "cli" 한 명.
 const CLI_USER: &str = "cli";
 const CLI_CONVERSATION: &str = "cli";
+
+/// 개발용 `ask`: 대화방이 조용해질 때까지(차례를 기다리거나 도는 방이 없고 깨울 말이 없을 때까지, 15분까지) 기다리며
+/// 깨우기와 작업을 데몬 대신 돌린다(결정 0077 단계 3).
+async fn dev_settle_agent_rooms(
+    runtime: &app::Runtime<MemoryChannel>,
+    handle: &lucia_channel::memory::MemoryHandle,
+    task_jobs: &mut Option<tokio::sync::mpsc::UnboundedReceiver<tasks::TaskJob>>,
+) -> anyhow::Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(900);
+    loop {
+        let due: Vec<lucia_store::Schedule> = runtime
+            .store
+            .lock()
+            .expect("store lock")
+            .due_schedules(chrono::Utc::now())?
+            .into_iter()
+            .filter(|s| s.action == agents::rooms::WAKE_ACTION)
+            .collect();
+        let woke = !due.is_empty();
+        for s in due {
+            // 다시 불리지 않게 끄고 돌린다.
+            runtime
+                .store
+                .lock()
+                .expect("store lock")
+                .upsert_schedule(&lucia_store::Schedule {
+                    enabled: false,
+                    next_due_at: None,
+                    ..s.clone()
+                })?;
+            let room = s.payload["room"].as_str().unwrap_or("").to_owned();
+            let message = s.payload["message"].as_i64().unwrap_or(0);
+            tracing::info!(%room, message, "에이전트의 말로 Lucia 깨우기(개발용)");
+            if let Err(err) = runtime.engine.run_agent_wake(&room, message).await {
+                tracing::error!(%err, %room, "깨우기 실패");
+            }
+            print_sent(handle);
+        }
+        if let Some(jobs) = task_jobs.as_mut() {
+            while let Ok(job) = jobs.try_recv() {
+                tracing::info!(id = %job.id, "작업 실행(개발용)");
+                if let Err(err) = runtime.engine.run_task(job).await {
+                    tracing::error!(%err, "작업 실행 실패");
+                }
+                print_sent(handle);
+            }
+        }
+        let busy = runtime
+            .store
+            .lock()
+            .expect("store lock")
+            .agent_rooms(None, 50)?
+            .iter()
+            .any(|r| matches!(r.status.as_str(), "queued" | "running"));
+        if !busy && !woke {
+            return Ok(());
+        }
+        if std::time::Instant::now() > deadline {
+            tracing::warn!("대화방이 15분 안에 조용해지지 않아 그만 기다린다");
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
 
 async fn dev_runtime(
     cfg: &config::Config,
@@ -427,6 +518,23 @@ async fn async_main() -> anyhow::Result<()> {
                     })
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            // 에이전트 줄(결정 0077 단계 3): 데몬처럼 대화와 함께 돌린다(`agent_ask`가 기다리는 동안 답이 오게).
+            let lanes = tokio_util::sync::CancellationToken::new();
+            let agents_on = runtime.agent_jobs.is_some();
+            if let Some(jobs) = runtime.agent_jobs.take() {
+                tokio::spawn(agents::run_agent_lane(
+                    runtime.engine.clone(),
+                    jobs,
+                    lanes.clone(),
+                ));
+            }
+            if let Some(stops) = runtime.agent_stops.take() {
+                tokio::spawn(agents::run_agent_stops(
+                    runtime.engine.clone(),
+                    stops,
+                    lanes.clone(),
+                ));
+            }
             let outcome = runtime
                 .engine
                 .handle_inbound(Inbound {
@@ -443,7 +551,8 @@ async fn async_main() -> anyhow::Result<()> {
                 .await?;
             print_sent(&handle);
             // 모델이 작업을 맡겼으면(결정 0014) 데몬의 작업 줄처럼 여기서 이어 돌린다.
-            if let Some(mut jobs) = runtime.task_jobs.take() {
+            let mut task_jobs = runtime.task_jobs.take();
+            if let Some(jobs) = &mut task_jobs {
                 while let Ok(job) = jobs.try_recv() {
                     tracing::info!(id = %job.id, "작업 실행(개발용)");
                     if let Err(err) = runtime.engine.run_task(job).await {
@@ -452,6 +561,12 @@ async fn async_main() -> anyhow::Result<()> {
                     print_sent(&handle);
                 }
             }
+            // 다른 에이전트에게 맡겼으면 방이 조용해질 때까지 기다리며, 에이전트의 말로 Lucia를 깨우는 일(데몬에서는
+            // 상주 줄의 일회성 스케줄)과 그 뒤에 생긴 작업도 여기서 한다.
+            if agents_on {
+                dev_settle_agent_rooms(&runtime, &handle, &mut task_jobs).await?;
+            }
+            lanes.cancel();
             // 데몬의 작업자처럼 대화 뒤 compact 조건을 확인한다(결정 0004).
             if let Some(reason) = runtime.engine.compaction_due() {
                 let outcome = runtime.engine.compact_resident(reason).await?;
@@ -879,6 +994,12 @@ async fn async_main() -> anyhow::Result<()> {
                 .await
             }
         },
+        Command::Agent { action } => match action {
+            AgentAction::List(config) => agents::list_cmd(&config.load()?),
+        },
+        Command::AgentCheck { id, live, config } => {
+            agents::check::cmd(&config.load()?, &id, live).await
+        }
         Command::ReplCheck(arg) => {
             let cfg = arg.load()?;
             repl::check::run(&cfg).await

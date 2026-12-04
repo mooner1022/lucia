@@ -156,6 +156,9 @@
               <p>
                 {t.ui.status_label}{' · '}<Time at={t.updated_at} />{' · '}{t.thread ? '작업 스레드' : 'DM'}{#if result !== null}{' · '}{result}{/if}
               </p>
+              {#if t.ui.agent_name}
+                <p>맡은 이: {t.ui.agent_name}{#if t.ui.room_href}{' · '}<a href={t.ui.room_href}>대화방 보기</a>{/if}</p>
+              {/if}
               {#snippet end()}
                 <Confirm
                   action={`/tasks/${t.id}/cancel`}
@@ -175,7 +178,7 @@
           {#each s.tasks_closed as t (t.id)}
             {@const closedAt = orNull(t.closed_at)}
             <Item icon={TONE_ICON[t.ui.tone]} tone={t.ui.tone} title={t.title}>
-              {t.ui.status_label}{#if closedAt !== null}{' · '}<Time at={closedAt} />{/if}
+              {t.ui.status_label}{#if closedAt !== null}{' · '}<Time at={closedAt} />{/if}{#if t.ui.agent_name}{' · 맡은 이: '}{t.ui.agent_name}{/if}{#if t.ui.room_href}{' · '}<a href={t.ui.room_href}>대화방 보기</a>{/if}
             </Item>
           {/each}
         </Items>

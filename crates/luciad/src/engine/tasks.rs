@@ -209,7 +209,28 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
     }
 
     /// 작업 하나를 한 번 진행한다(처음 시작 또는 사람의 말로 이어 하기).
+    ///
+    /// 다른 에이전트가 맡은 작업(결정 0077 단계 3)은 작업 세션을 열지 않고 온 말을 그 대화방으로 넘긴다. 에이전트의
+    /// 말로 이 작업 세션을 깨웠으면 끝난 뒤 그 방을 정리한다.
     pub async fn run_task(&self, job: TaskJob) -> anyhow::Result<()> {
+        let task = self.store().task(&job.id)?;
+        if let Some(task) = &task
+            && self.redirect_task_to_room(task, job.input.as_deref())
+        {
+            return Ok(());
+        }
+        let wake = job
+            .input
+            .as_deref()
+            .and_then(super::agent_rooms::parse_task_wake);
+        let out = self.run_task_once(job).await;
+        if let Some((room, msg)) = wake {
+            self.settle_agent_room(&room, msg, None);
+        }
+        out
+    }
+
+    async fn run_task_once(&self, job: TaskJob) -> anyhow::Result<()> {
         let now = self.clock.now();
         let Some(task) = self.store().task(&job.id)? else {
             return Ok(());
@@ -245,6 +266,12 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             TaskStatus::Running,
             if job.input.as_deref() == Some(crate::asks::RESUME_MARK) {
                 "카드 결과로 이어 함"
+            } else if job
+                .input
+                .as_deref()
+                .is_some_and(|t| t.starts_with(crate::agents::rooms::TASK_WAKE_MARK))
+            {
+                "에이전트의 말로 이어 함"
             } else if job.input.is_some() {
                 "사용자 말로 이어 함"
             } else {
@@ -290,9 +317,19 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             (lucia_core::Initiator::Autonomous, None) => RunProfile::TaskLimited,
         };
         let run_id = crate::tasks::new_run_id(&task.id);
+        // 에이전트의 말로 깬 차례는 외부 글에 닿은 실행이다(결정 0011·0028).
+        if job
+            .input
+            .as_deref()
+            .is_some_and(|t| t.starts_with(crate::agents::rooms::TASK_WAKE_MARK))
+        {
+            crate::situation::mark_tainted(&run_id);
+        }
+        let agents_on = dev.is_none() && self.agents_on();
         let prompt = {
             let store = self.store();
             let memories = store.memories()?;
+            let mut wake_block = String::new();
             let (kind, body) = match &job.input {
                 None => (
                     "task",
@@ -307,6 +344,16 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                         )
                     });
                     ("task_input", body)
+                }
+                Some(text) if text.starts_with(crate::agents::rooms::TASK_WAKE_MARK) => {
+                    let body = match self.agent_wake_body(&store, text) {
+                        Some((block, body)) => {
+                            wake_block = block;
+                            body
+                        }
+                        None => "다른 에이전트의 말을 찾지 못했다. 작업을 이어 간다.".into(),
+                    };
+                    ("agent_message", body)
                 }
                 Some(text) => ("task_input", format!("사용자가 더한 말: {text}")),
             };
@@ -324,10 +371,17 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     now,
                 )
             };
-            let instructions = if dev.is_some() {
+            let mut instructions = if dev.is_some() {
                 dev_instructions(&crate::dev::branch(&task.id))
             } else {
                 super::agenda_guide(&store, TASK_INSTRUCTIONS)
+            };
+            // 다른 에이전트가 있으면(결정 0077 단계 3) 그 목록과 지침. 없으면 빈 글이라 요청이 그대로다.
+            let agents = if agents_on {
+                instructions.push_str(crate::agents::prompt::AGENTS_GUIDE);
+                self.agents_block(&store)
+            } else {
+                String::new()
             };
             ContextBuilder::new(self.cfg.timezone, self.cfg.budget, now)
                 .memory_index(&memories)
@@ -338,6 +392,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 )
                 .skills(&skills)
                 .block(&crate::delegation::context_block(&store, now))
+                .block(&agents)
+                .block(&wake_block)
                 .block(&bounds)
                 .block(&crate::lessons::block_for(
                     &store,
@@ -571,6 +627,20 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
     /// 작업을 멈춘다(결정 0078 A2-다): 끝나지 않았으면 취소로 닫고, 지금 도는 실행이 그 작업의 것이면 실행기에서
     /// 끝낸다. 취소로 닫았으면 `true`. `task_cancel`·되돌리기·관리 화면이 알림([`TaskStop`])으로 부른다.
     pub async fn stop_task(&self, id: &str, note: &str) -> bool {
+        // 다른 에이전트가 맡은 작업이면 그 대화방도 멈춘다(결정 0077 단계 3).
+        let room = {
+            let store = self.store();
+            store
+                .task(id)
+                .ok()
+                .flatten()
+                .filter(|t| t.agent != lucia_store::MAIN_AGENT)
+                .and_then(|t| store.agent_room_for_task(&t.id).ok().flatten())
+                .map(|r| r.id)
+        };
+        if let Some(room) = room {
+            self.stop_agent_room(&room, note).await;
+        }
         let now = self.clock.now();
         let moved = self
             .store()
@@ -844,6 +914,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let interrupted = self.store().interrupted_tasks().unwrap_or_default();
         let mut again = Vec::new();
         for t in interrupted {
+            // 다른 에이전트가 맡은 작업은 대화방 쪽이 다시 본다(`recover_agent_rooms`).
+            if t.agent != lucia_store::MAIN_AGENT {
+                continue;
+            }
             if t.status == TaskStatus::Created {
                 again.push(TaskJob {
                     id: t.id,

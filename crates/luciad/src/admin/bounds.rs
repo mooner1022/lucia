@@ -1143,6 +1143,7 @@ fn sample_self_tasks(
             base: None,
             cause: text(&format!("{key}-cause"), cause),
             tainted,
+            agent: "lucia".into(),
             id,
         }
     };

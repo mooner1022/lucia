@@ -128,11 +128,26 @@ pub struct Saved {
 #[derive(Debug, Clone)]
 pub struct CharacterFile {
     pub path: PathBuf,
+    /// 이 파일의 에이전트(개정 기록을 에이전트별로 나눈다, 결정 0077). Lucia는 `lucia`.
+    pub agent: String,
 }
 
 impl CharacterFile {
+    /// Lucia의 캐릭터 파일.
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self::for_agent(path, lucia_store::MAIN_AGENT)
+    }
+
+    /// 다른 에이전트의 캐릭터 파일(`<data_dir>/agents/<id>/character.md`, 결정 0077 단계 1).
+    pub fn for_agent(path: PathBuf, agent: &str) -> Self {
+        Self {
+            path,
+            agent: agent.to_owned(),
+        }
+    }
+
+    fn is_main(&self) -> bool {
+        self.agent == lucia_store::MAIN_AGENT
     }
 
     pub fn read(&self) -> Result<String, String> {
@@ -193,25 +208,28 @@ impl CharacterFile {
         {
             let store = store.lock().expect("store lock");
             let latest = store
-                .character_revisions(1)
+                .character_revisions_for(&self.agent, 1)
                 .map_err(|e| format!("기록 읽기: {e}"))?;
             if latest.first().map(|r| r.content.as_str()) != Some(current.as_str()) {
                 store
-                    .add_character_revision(&current, "고치기 전 파일", now)
+                    .add_character_revision_for(&self.agent, &current, "고치기 전 파일", now)
                     .map_err(|e| format!("기록 저장: {e}"))?;
             }
         }
         self.write_atomic(&content)?;
         let store = store.lock().expect("store lock");
         let revision = store
-            .add_character_revision(&content, &note, now)
+            .add_character_revision_for(&self.agent, &content, &note, now)
             .map_err(|e| format!("파일은 바꿨지만 기록을 남기지 못했다: {e}"))?;
-        let _ = store.add_activity(
-            "character_edit",
-            &format!("캐릭터 파일을 고쳤다(개정 {revision}): {note}"),
-            None,
-            now,
-        );
+        let summary = if self.is_main() {
+            format!("캐릭터 파일을 고쳤다(개정 {revision}): {note}")
+        } else {
+            format!(
+                "에이전트 {}의 캐릭터를 고쳤다(개정 {revision}): {note}",
+                self.agent
+            )
+        };
+        let _ = store.add_activity("character_edit", &summary, None, now);
         Ok(Saved {
             revision: Some(revision),
             warnings,
@@ -228,7 +246,7 @@ impl CharacterFile {
         let old = store
             .lock()
             .expect("store lock")
-            .character_revision(id)
+            .character_revision_for(&self.agent, id)
             .map_err(|e| format!("기록 읽기: {e}"))?
             .ok_or_else(|| format!("개정 {id}이 없다"))?;
         let base = fingerprint(&self.read()?);

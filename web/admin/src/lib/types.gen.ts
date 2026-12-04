@@ -131,6 +131,11 @@ export interface Snapshot {
       }>;
     }>;
   };
+  agents_attention: Array<{
+    id: string;
+    name: string;
+    reason: string;
+  }>;
   alerts: Array<{
     at: string;
     delivered: boolean;
@@ -844,6 +849,7 @@ export interface Snapshot {
   }>;
   task_channel: string | null;
   tasks_closed: Array<{
+    agent: string;
     base: unknown;
     brief: string;
     cause: string;
@@ -864,12 +870,15 @@ export interface Snapshot {
     thread: boolean;
     title: string;
     ui: {
+      agent_name: string | null;
+      room_href: string | null;
       status_label: string;
       tone: Tone;
     };
     updated_at: string;
   }>;
   tasks_open: Array<{
+    agent: string;
     base: unknown;
     brief: string;
     cause: string;
@@ -890,6 +899,8 @@ export interface Snapshot {
     thread: boolean;
     title: string;
     ui: {
+      agent_name: string | null;
+      room_href: string | null;
       status_label: string;
       tone: Tone;
     };
@@ -1123,6 +1134,434 @@ export interface Consts {
 /** `extra`: activity */
 export interface ExtraActivity {
   filter: string;
+}
+
+/** `extra`: agents_detail */
+export interface ExtraAgentsDetail {
+  actions: {
+    can_check: boolean;
+    can_delete: boolean;
+    can_disable: boolean;
+    can_enable: boolean;
+    can_greet: boolean;
+    delete_block: string | null;
+    delete_confirm: string;
+    delete_note: string;
+    greet_block: string | null;
+    greet_note: string;
+  };
+  agent: {
+    avatar: {
+      height: number;
+      set_at: string;
+      size: number;
+      width: number;
+    } | null;
+    avatar_url: string | null;
+    created_at: string;
+    daily_budget_usd: number | null;
+    data_boundary: string;
+    data_boundary_label: string;
+    effort: string;
+    effort_label: string;
+    harness: string;
+    harness_label: string;
+    harness_version: string | null;
+    id: string;
+    intro: {
+      brief_hints: string;
+      one_line: string;
+      specialty: string;
+      strengths: string;
+      weaknesses: string;
+    };
+    isolation: string;
+    isolation_label: string;
+    max_grade: string;
+    max_grade_label: string;
+    memory_mib: number | null;
+    model: string;
+    model_label: string;
+    name: string;
+    provider_label: string;
+    rank: string;
+    rank_label: string;
+    room_budget_usd: number;
+    run_timeout_secs: number;
+    sandbox: string | null;
+    spend_today_usd: number;
+    status: string;
+    status_label: string;
+    status_reason: string | null;
+    status_tone: string;
+    tools: Array<{
+      about: string;
+      label: string;
+      on: boolean;
+      value: string;
+    }>;
+    updated_at: string;
+  };
+  avatar_rules: string;
+  character: {
+    content: string | null;
+    content_bytes: number | null;
+    error: string | null;
+    fingerprint: string | null;
+    history: Array<{
+      at: string;
+      href: string;
+      id: number;
+      note: string;
+      ui: {
+        bytes: number;
+      };
+    }>;
+    max_bytes: number;
+    safety_missing: boolean;
+  };
+  check: {
+    at: string | null;
+    lines: Array<{
+      detail: string;
+      name: string;
+      ok: boolean;
+    }>;
+    live: {
+      at: string;
+      cost_usd: number;
+      ok: boolean;
+      text: string;
+    } | null;
+    ok: boolean | null;
+  };
+  options: {
+    grades: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    harnesses: Array<{
+      data_boundaries: Array<{
+        about: string;
+        label: string;
+        value: string;
+      }>;
+      efforts: Array<{
+        label: string;
+        value: string;
+      }>;
+      label: string;
+      models: Array<{
+        about: string;
+        label: string;
+        value: string;
+      }>;
+      provider: string;
+      provider_label: string;
+      same_provider: boolean;
+      tools_note: string;
+      value: string;
+    }>;
+    id_rule: string;
+    isolations: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    limits: {
+      daily_budget_usd: {
+        default: unknown;
+        max: number;
+        min: number;
+      };
+      room_budget_usd: {
+        default: number;
+        max: number;
+        min: number;
+      };
+      run_timeout_secs: {
+        default: number;
+        max: number;
+        min: number;
+      };
+    };
+    memory_mib: {
+      default: number;
+      max: number;
+      min: number;
+    };
+    name_rule: string;
+    ranks: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    tools: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    tools_always: string;
+  };
+  record: {
+    assigned: number;
+    avg_cost_usd: number | null;
+    avg_secs: number | null;
+    closed: number;
+    done: number;
+    done_ratio: number | null;
+    done_ratio_label: string;
+    empty: boolean;
+    last_failure: {
+      at: string;
+      reason: string;
+      title: string;
+    } | null;
+    open: number;
+  };
+  rooms: {
+    all_href: string;
+    open_count: number;
+    recent: Array<{
+      agent: {
+        avatar_url: string | null;
+        href: string;
+        icon: string;
+        id: string;
+        kind: string;
+        name: string;
+        rank_label: string;
+      };
+      budget_usd: number;
+      closed_at: string | null;
+      cost_usd: number;
+      created_at: string;
+      href: string;
+      id: string;
+      kind: string;
+      kind_label: string;
+      last: {
+        at: string;
+        kind_label: string;
+        sender_name: string;
+        text: string;
+      };
+      open: boolean;
+      root: string;
+      root_label: string;
+      status: string;
+      status_label: string;
+      status_note: string | null;
+      status_tone: string;
+      tainted: boolean;
+      task: {
+        href: string;
+        id: string;
+        status_label: string;
+        title: string;
+      } | null;
+      title: string;
+      turns: number;
+      turns_max: number;
+      updated_at: string;
+    }>;
+  };
+  urls: {
+    avatar: string;
+    avatar_remove: string;
+    character: string;
+    check: string;
+    delete: string;
+    disable: string;
+    enable: string;
+    greet: string;
+    harness: string;
+    intro: string;
+    limits: string;
+    permissions: string;
+    profile: string;
+  };
+  view: string;
+}
+
+/** `extra`: agents_list */
+export interface ExtraAgentsList {
+  agents: Array<{
+    avatar_url: string | null;
+    effort_label: string | null;
+    harness: string;
+    harness_label: string;
+    href: string;
+    id: string;
+    isolation: string;
+    isolation_label: string;
+    model_label: string;
+    name: string;
+    one_line: string;
+    rank: string;
+    rank_label: string;
+    sandbox: string | null;
+    spend_today_usd: number;
+    status: string;
+    status_label: string;
+    status_reason: string | null;
+    status_tone: string;
+  }>;
+  can_create: boolean;
+  count: number;
+  create_block: string | null;
+  create_href: string;
+  lucia: {
+    avatar_url: string | null;
+    links: Array<{
+      href: string;
+      label: string;
+    }>;
+    model_label: string;
+    name: string;
+    one_line: string;
+    rank_label: string;
+  };
+  max: number;
+  view: string;
+}
+
+/** `extra`: agents_missing */
+export interface ExtraAgentsMissing {
+  back: string | null;
+  id: string;
+  view: string;
+}
+
+/** `extra`: agents_new */
+export interface ExtraAgentsNew {
+  action: string;
+  can_create: boolean;
+  character_max_bytes: number;
+  create_block: string | null;
+  creating_note: string;
+  form: {
+    brief_hints: string;
+    character: string;
+    daily_budget_usd: unknown;
+    data_boundary: string;
+    effort: string;
+    harness: string;
+    id: string;
+    isolation: string;
+    max_grade: string;
+    memory_mib: number;
+    model: string;
+    name: string;
+    one_line: string;
+    rank: string;
+    room_budget_usd: number;
+    run_timeout_secs: number;
+    specialty: string;
+    strengths: string;
+    tools: unknown[];
+    weaknesses: string;
+  };
+  options: {
+    grades: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    harnesses: Array<{
+      data_boundaries: Array<{
+        about: string;
+        label: string;
+        value: string;
+      }>;
+      efforts: Array<{
+        label: string;
+        value: string;
+      }>;
+      label: string;
+      models: Array<{
+        about: string;
+        label: string;
+        value: string;
+      }>;
+      provider: string;
+      provider_label: string;
+      same_provider: boolean;
+      tools_note: string;
+      value: string;
+    }>;
+    id_rule: string;
+    isolations: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    limits: {
+      daily_budget_usd: {
+        default: unknown;
+        max: number;
+        min: number;
+      };
+      room_budget_usd: {
+        default: number;
+        max: number;
+        min: number;
+      };
+      run_timeout_secs: {
+        default: number;
+        max: number;
+        min: number;
+      };
+    };
+    memory_mib: {
+      default: number;
+      max: number;
+      min: number;
+    };
+    name_rule: string;
+    ranks: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    tools: Array<{
+      about: string;
+      label: string;
+      value: string;
+    }>;
+    tools_always: string;
+  };
+  safety_heading: string;
+  view: string;
+}
+
+/** `extra`: agents_revision */
+export interface ExtraAgentsRevision {
+  agent: {
+    href: string;
+    id: string;
+    name: string;
+  };
+  is_current: boolean;
+  restore_url: string;
+  revision: {
+    at: string;
+    content: string;
+    id: number;
+    note: string;
+  };
+  view: string;
+}
+
+/** `extra`: agents_revision_missing */
+export interface ExtraAgentsRevisionMissing {
+  agent: {
+    href: string;
+    id: string;
+    name: string;
+  };
+  view: string;
 }
 
 /** `extra`: autonomy_autonomy */
@@ -1920,6 +2359,180 @@ export interface ExtraMemoryList {
 
 /** `extra`: memory_missing */
 export interface ExtraMemoryMissing {
+  view: string;
+}
+
+/** `extra`: rooms_detail */
+export interface ExtraRoomsDetail {
+  actions: {
+    can_stop: boolean;
+    stop_block: string | null;
+    stop_question: string;
+    stop_url: string;
+  };
+  agent_rooms_href: string;
+  back: string | null;
+  earlier_href: string | null;
+  latest_href: string | null;
+  messages: Array<{
+    at: string;
+    body: string;
+    external: boolean;
+    external_note: string | null;
+    files: Array<{
+      href: string;
+      id: string;
+      name: string;
+    }>;
+    fold: boolean;
+    id: number;
+    kind: string;
+    kind_label: string;
+    kind_tone: string;
+    one_line: string;
+    recipient_name: string | null;
+    sender: {
+      avatar_url: string | null;
+      href: string | null;
+      icon: string;
+      id: string;
+      kind: string;
+      name: string;
+      rank_label: string | null;
+    };
+  }>;
+  refresh_secs: number | null;
+  room: {
+    agent: {
+      avatar_url: string | null;
+      href: string;
+      icon: string;
+      id: string;
+      kind: string;
+      name: string;
+      rank_label: string;
+    };
+    budget_usd: number;
+    closed_at: string | null;
+    cost_usd: number;
+    created_at: string;
+    href: string;
+    id: string;
+    kind: string;
+    kind_label: string;
+    last: {
+      at: string;
+      kind_label: string;
+      sender_name: string;
+      text: string;
+    };
+    open: boolean;
+    root: string;
+    root_label: string;
+    status: string;
+    status_label: string;
+    status_note: string | null;
+    status_tone: string;
+    tainted: boolean;
+    task: {
+      href: string;
+      id: string;
+      status_label: string;
+      title: string;
+    } | null;
+    title: string;
+    turns: number;
+    turns_max: number;
+    updated_at: string;
+  };
+  view: string;
+}
+
+/** `extra`: rooms_list */
+export interface ExtraRoomsList {
+  filter: {
+    agent: string | null;
+    agent_name: string | null;
+    agents: Array<{
+      current: boolean;
+      href: string;
+      key: string;
+      label: string;
+    }>;
+    any: boolean;
+    clear_href: string;
+    state: string;
+    states: Array<{
+      current: boolean;
+      href: string;
+      key: string;
+      label: string;
+    }>;
+  };
+  limits: {
+    daily_wakes_max: number;
+    open_max: number;
+    stale_days: number;
+    turns_max: number;
+  };
+  pager: {
+    next_href: string | null;
+    page: number;
+    pages: number;
+    prev_href: string | null;
+    range_label: string;
+    total: number;
+  };
+  rooms: Array<{
+    agent: {
+      avatar_url: string | null;
+      href: string;
+      icon: string;
+      id: string;
+      kind: string;
+      name: string;
+      rank_label: string;
+    };
+    budget_usd: number;
+    closed_at: string | null;
+    cost_usd: number;
+    created_at: string;
+    href: string;
+    id: string;
+    kind: string;
+    kind_label: string;
+    last: {
+      at: string;
+      kind_label: string;
+      sender_name: string;
+      text: string;
+    };
+    open: boolean;
+    root: string;
+    root_label: string;
+    status: string;
+    status_label: string;
+    status_note: string | null;
+    status_tone: string;
+    tainted: boolean;
+    task: {
+      href: string;
+      id: string;
+      status_label: string;
+      title: string;
+    } | null;
+    title: string;
+    turns: number;
+    turns_max: number;
+    updated_at: string;
+  }>;
+  view: string;
+}
+
+/** `extra`: rooms_missing */
+export interface ExtraRoomsMissing {
+  back: string | null;
+  id: string;
   view: string;
 }
 

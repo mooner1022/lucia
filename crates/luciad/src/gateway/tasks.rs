@@ -21,13 +21,15 @@
 //! | 후속 조치 | 함·취소·실패 | `done`·`cancelled`·`failed` |
 //!
 //! 작업 줄에는 Lucia가 스스로 만든 작업(조용한 작업, 결정 0078 A2-다)인지(`quiet`)와 그 계기(`cause`)가 붙는다.
+//! 모든 줄에 맡은 이(`agent`: 다른 에이전트가 맡은 작업이면 `{id, name}`, Lucia면 `null`)와 이어진 대화방(`room`)이
+//! 붙는다(결정 0077). 목표·후속 조치는 늘 둘 다 `null`이다.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Duration as Span, SecondsFormat, Utc};
 use lucia_core::TaskStatus;
-use lucia_store::{FollowupStatus, GoalStatus, Store, StoreError};
+use lucia_store::{FollowupStatus, GoalStatus, MAIN_AGENT, Store, StoreError};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -82,7 +84,7 @@ async fn watch(gw: std::sync::Weak<Gateway>, cancel: CancellationToken, every: D
 
 impl Gateway {
     /// 지금 연결된 앱이 있는가.
-    fn has_connection(&self) -> bool {
+    pub(super) fn has_connection(&self) -> bool {
         self.conns
             .lock()
             .expect("conns lock")
@@ -119,6 +121,10 @@ struct Item {
     updated_at: DateTime<Utc>,
     /// 작업만: 스스로 만든 작업인가, 그 계기(결정 0078 A2-다). 다른 종류는 `None`.
     quiet: Option<(bool, Option<String>)>,
+    /// 다른 에이전트가 맡은 작업이면 (id, 보이는 이름). Lucia의 일은 `None`(결정 0077).
+    agent: Option<(String, String)>,
+    /// 이어진 대화방 id(맡긴 일).
+    room: Option<String>,
 }
 
 impl Item {
@@ -139,12 +145,17 @@ impl Item {
             v["quiet"] = json!(quiet);
             v["cause"] = json!(cause);
         }
+        v["agent"] = match &self.agent {
+            Some((id, name)) => json!({"id": id, "name": name}),
+            None => Value::Null,
+        };
+        v["room"] = json!(self.room);
         v
     }
 }
 
 /// 한 줄로 만들고(줄바꿈·연속 공백을 하나로), 가림 필터를 거쳐, `max`자로 줄인다. 비면 `None`.
-fn line(text: &str, max: usize) -> Option<String> {
+pub(super) fn line(text: &str, max: usize) -> Option<String> {
     let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.is_empty() {
         return None;
@@ -187,6 +198,8 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
                 .map_or(g.updated_at, |l| l.at.max(g.updated_at)),
             note: last.and_then(|l| line(&l.text, NOTE_MAX)),
             quiet: None,
+            agent: None,
+            room: None,
         });
     }
 
@@ -226,6 +239,13 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
             updated_at: t.updated_at,
             note,
             quiet: Some((crate::tasks::is_quiet(&t), line(&t.cause, NOTE_MAX))),
+            agent: (t.agent != MAIN_AGENT).then(|| {
+                (
+                    t.agent.clone(),
+                    crate::agents::rooms::display_name(store, &t.agent),
+                )
+            }),
+            room: store.agent_room_for_task(&t.id)?.map(|r| r.id),
         });
     }
 
@@ -251,6 +271,8 @@ fn build(store: &Store, now: DateTime<Utc>) -> Result<Vec<Value>, StoreError> {
             updated_at: f.closed_at.unwrap_or(f.created_at),
             note: f.result.as_deref().and_then(|r| line(r, NOTE_MAX)),
             quiet: None,
+            agent: None,
+            room: None,
         });
     }
 
@@ -382,6 +404,56 @@ mod tests {
         assert_eq!(by_id(&list, "t-task-h")["quiet"], false);
         assert!(by_id(&list, "t-task-h")["cause"].is_null());
         assert!(by_id(&list, "g-goal-1").get("quiet").is_none());
+    }
+
+    /// 다른 에이전트가 맡은 작업(결정 0077)에는 맡은 이와 이어진 대화방이 붙는다. Lucia의 일과 다른 종류는 `null`.
+    /// 지운 에이전트도 이름이 남는다.
+    #[test]
+    fn task_items_say_which_agent_took_them_and_their_room() {
+        let store = Store::open_in_memory().unwrap();
+        let now = Utc::now();
+        let row = crate::agents::registry::validate_new(
+            &crate::agents::registry::tests::input("scout", "shared"),
+            "Lucia",
+            now,
+        )
+        .unwrap();
+        store.insert_agent(&row).unwrap();
+        task(&store, "task-a", "가격 조사", now);
+        store.set_task_agent("task-a", "scout").unwrap();
+        store
+            .create_agent_room(
+                &lucia_store::NewAgentRoom {
+                    id: "rabc12345",
+                    agent: "scout",
+                    kind: "assign",
+                    root: "human_chat",
+                    origin_run: None,
+                    origin: "resident",
+                    conversation: None,
+                    task_id: Some("task-a"),
+                    title: "가격 조사",
+                    budget_usd: 3.0,
+                    tainted: false,
+                },
+                now,
+            )
+            .unwrap();
+        task(&store, "task-l", "Lucia의 일", now);
+        followup(&store, "fup-1", "약속", now + Span::hours(1), now);
+        let list = build(&store, now).unwrap();
+        assert_eq!(
+            by_id(&list, "t-task-a")["agent"],
+            json!({"id": "scout", "name": "scout 이름"})
+        );
+        assert_eq!(by_id(&list, "t-task-a")["room"], "rabc12345");
+        assert!(by_id(&list, "t-task-l")["agent"].is_null());
+        assert!(by_id(&list, "t-task-l")["room"].is_null());
+        assert!(by_id(&list, "f-fup-1")["agent"].is_null());
+        assert!(by_id(&list, "f-fup-1")["room"].is_null());
+        store.delete_agent("scout", now).unwrap();
+        let list = build(&store, now).unwrap();
+        assert_eq!(by_id(&list, "t-task-a")["agent"]["name"], "scout 이름");
     }
 
     #[test]

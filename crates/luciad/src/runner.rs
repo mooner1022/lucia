@@ -12,9 +12,11 @@ use lucia_runner::{ClaudeCommand, RunOutput, SessionMode, sbx_exec_prefix};
 use tokio::sync::mpsc;
 
 use crate::agent::{
-    AgentRequest, AgentResponse, AgentRunner, RunEvent, RunProfile, RunUsage, SessionStart,
+    AgentRequest, AgentResponse, AgentRunOutcome, AgentRunner, RunEvent, RunProfile, RunUsage,
+    SessionStart,
 };
-use crate::mcp::{Report, ReportResult, RunId, RunTokens};
+use crate::agents::{AgentRun, Isolation};
+use crate::mcp::{Report, ReportResult, RunGrants, RunId, RunTokens};
 
 pub const MCP_SERVER_NAME: &str = "lucia";
 
@@ -38,21 +40,35 @@ pub struct NativeTools {
 /// 개발 작업(결정 0020)의 임시 샌드박스에서 여는 내장 도구. 경계는 VM과 네트워크 정책이다.
 pub const DEV_TOOLS: &[&str] = &["Bash", "Read", "Edit", "Write", "Glob", "Grep", "WebSearch"];
 
-/// 데몬 실행에서 허용하는 도구: 도구 선언([`crate::tools::TOOLS`])과 실행 종류의 범위로 계산한다(결정 0013).
-/// MCP 서버도 같은 계산으로 다시 확인한다.
-pub fn allowed_tools(profile: RunProfile, web_search: bool) -> Vec<String> {
-    let grants = profile.grants();
-    let mut tools: Vec<String> = grants
-        .tool_names()
-        .map(|t| format!("mcp__{MCP_SERVER_NAME}__{t}"))
-        .collect();
+/// 범위 → 데몬 MCP 도구 이름(서버 이름을 붙이기 전): 도구 선언([`crate::tools::TOOLS`])과 범위로 계산한다
+/// (결정 0013). MCP 서버도 같은 계산으로 다시 확인한다. Lucia의 실행과 다른 에이전트의 실행이 함께 쓴다.
+pub fn mcp_tool_names(grants: &RunGrants) -> Vec<&'static str> {
+    let mut tools: Vec<&'static str> = grants.tool_names().collect();
     // 도구 찾기·부르기(결정 0022): 보고 말고도 쓸 도구가 있는 실행. 찾은 도구는 서버가 실행 범위로 다시 본다.
     // 이름으로 좁힌 실행(꿈의 통합)은 열린 도구만 바로 본다.
     if !grants.narrowed() && grants.tool_names().any(|t| t != "report_result") {
-        for t in [crate::tools::SEARCH_TOOL, crate::tools::CALL_TOOL] {
-            tools.push(format!("mcp__{MCP_SERVER_NAME}__{t}"));
-        }
+        tools.extend([crate::tools::SEARCH_TOOL, crate::tools::CALL_TOOL]);
     }
+    tools
+}
+
+/// 데몬 실행에서 허용하는 도구: 실행 종류의 범위로 계산한 이름([`mcp_tool_names`])에 서버 이름을 붙이고 내장 웹
+/// 검색을 더한다.
+// 실행기는 실행의 범위([`allowed_tools_for`])로 계산한다. 이것은 실행 종류만 보는 시험이 쓴다.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn allowed_tools(profile: RunProfile, web_search: bool) -> Vec<String> {
+    allowed_tools_for(&profile.grants(), web_search)
+}
+
+/// 실행의 범위(`AgentRequest::grants`)로 계산한 허용 도구. Code mode의 실행 도구는 뺀다: 실행기가 끝에 따로 붙인다.
+/// 다른 에이전트가 없으면(맡기기 갈래가 없으면) [`allowed_tools`]와 같다.
+pub fn allowed_tools_for(grants: &RunGrants, web_search: bool) -> Vec<String> {
+    let grants = *grants;
+    let mut tools: Vec<String> = mcp_tool_names(&grants)
+        .into_iter()
+        .filter(|t| crate::tools::spec(t).is_none_or(|s| s.group != crate::tools::Group::Repl))
+        .map(|t| format!("mcp__{MCP_SERVER_NAME}__{t}"))
+        .collect();
     // 내장 웹 검색은 읽기다. 보고만 하거나 후속 조치만 등록하는 실행에는 주지 않는다.
     if web_search && grants.has_group(crate::tools::Group::Google) {
         tools.extend(BUILTIN_TOOLS.iter().map(|t| (*t).to_owned()));
@@ -232,7 +248,7 @@ impl ClaudeAgentRunner {
         );
         cmd.restricted = true;
         cmd.tools = Some(builtin);
-        cmd.allowed_tools = allowed_tools(request.profile, self.web_search);
+        cmd.allowed_tools = allowed_tools_for(&request.grants(), self.web_search);
         // Code mode 세션의 대화(결정 0070): 실행 도구와 이어 기다리기.
         if request.grants().has_group(crate::tools::Group::Repl) {
             for t in [crate::repl::TOOL, crate::repl::WAIT_TOOL] {
@@ -530,34 +546,289 @@ impl AgentRunner for ClaudeAgentRunner {
             }
         }
     }
+
+    /// 다른 에이전트의 실행(결정 0077 단계 1). Lucia의 [`Self::run`]과 달리 하네스 계약을 거친다: 그 에이전트의 하네스
+    /// 어댑터가 명령을 만들고, 데몬은 공통 이벤트로 사용량·실패 갈래·하네스 버전을 읽는다. 보고는 같은 보고함으로 받는다.
+    ///
+    /// 범위는 부른 쪽의 범위와 에이전트 상한의 교집합이다(부른 쪽이 넓게 줘도 상한을 넘지 않는다). 토큰은 이 실행과
+    /// 에이전트에 묶이고 끝나면 거둔다.
+    ///
+    /// VM 안에서 끝내기([`kill_tree_script`])는 명령줄의 `Bearer <토큰>`으로 프로세스를 고른다. Claude Code는
+    /// `--mcp-config` 인자에 토큰이 있어 그대로 된다. 설정 파일로만 MCP를 받는 하네스는 명령줄에 토큰이 없을 수 있어
+    /// 다른 표지가 필요하다(단계 4의 일).
+    async fn run_agent(&self, request: AgentRequest, agent: Arc<AgentRun>) -> AgentRunOutcome {
+        use lucia_runner::harness::{self, Common};
+        let run = RunId(request.run_id.clone());
+        let grants = request.grants().intersect(&agent.cap.policy);
+        let token = self.tokens.issue_for(run.clone(), grants, &agent.id);
+        self.running
+            .lock()
+            .expect("running lock")
+            .insert(request.run_id.clone(), agent.sandbox.clone());
+        if !request.blocks.is_empty() {
+            // 다른 에이전트에게 파일은 파일 id로 간다(단계 3). 내용 블록은 넘기지 않는다.
+            tracing::warn!(
+                run = %request.run_id,
+                agent = %agent.id,
+                blocks = request.blocks.len(),
+                "다른 에이전트의 실행에는 내용 블록을 넘기지 않아 버렸다"
+            );
+        }
+        let spec = self.agent_spec(&request, &agent, &grants, &token);
+        // 개발용: stdout 원본을 기록한다(픽스처 만들기). 운영 데몬에서는 설정하지 않는다.
+        let record = std::env::var_os("LUCIA_RECORD_DIR")
+            .map(|d| PathBuf::from(d).join(format!("{}.jsonl", request.run_id)));
+        let result = harness::run(agent.harness.adapter(), &spec, record.as_deref(), |event| {
+            if let Common::Retry {
+                attempt,
+                max_retries,
+                status,
+                error,
+            } = event
+            {
+                tracing::warn!(
+                    run = %request.run_id,
+                    agent = %agent.id,
+                    attempt,
+                    max = max_retries,
+                    status = ?status,
+                    %error,
+                    "모델 API 요청을 다시 보낸다"
+                );
+            }
+        })
+        .await;
+        // 결과를 낸 뒤에도 닫히지 않았거나 시간을 넘겼으면 VM 안의 하네스를 끝낸다(결정 0076, 2026-11-16 실측).
+        let cleanup = match &result {
+            Ok(out) if out.held_open => {
+                let cleanup = self.kill_in_vm(&agent.sandbox, &token).await;
+                tracing::warn!(run = %request.run_id, agent = %agent.id, %cleanup, "결과를 낸 뒤에도 실행이 닫히지 않아 끝냈다");
+                None
+            }
+            Err(lucia_runner::RunError::Timeout(_)) => {
+                Some(self.kill_in_vm(&agent.sandbox, &token).await)
+            }
+            Err(_) => Some("정리 안 함".to_owned()),
+            Ok(_) => None,
+        };
+        self.tokens.revoke(&token);
+        self.running
+            .lock()
+            .expect("running lock")
+            .remove(&request.run_id);
+        let reports = self.inbox.take(&run);
+        match result {
+            Ok(out) => {
+                if !out.parse_errors.is_empty() {
+                    tracing::warn!(agent = %agent.id, count = out.parse_errors.len(), "하네스 출력 파싱 오류");
+                }
+                agent_outcome(&out, reports)
+            }
+            Err(err) => {
+                let mut outcome = AgentRunOutcome::error(&format!(
+                    "실행 실패: {err} (VM 안 프로세스: {})",
+                    cleanup.unwrap_or_default()
+                ));
+                outcome.response.reports = crate::agent::merge_reports(reports, &[]);
+                outcome
+            }
+        }
+    }
+}
+
+// 다른 에이전트의 실행은 단계 3(맡기기)부터 엔진이 부른다. 지금은 시험만 부른다.
+#[cfg_attr(not(test), allow(dead_code))]
+impl ClaudeAgentRunner {
+    /// 다른 에이전트의 실행 요청(하네스와 상관없다). `grants`는 이미 상한과 겹친 범위다.
+    fn agent_spec(
+        &self,
+        request: &AgentRequest,
+        agent: &AgentRun,
+        grants: &RunGrants,
+        token: &str,
+    ) -> lucia_runner::RunSpec {
+        let builtin: Vec<String> = if agent.cap.web_search && self.web_search {
+            BUILTIN_TOOLS.iter().map(|t| (*t).to_owned()).collect()
+        } else {
+            Vec::new()
+        };
+        // 상주 VM을 같이 쓰면 상주의 plugin(훅)이 같이 지킨다. 훅은 `LUCIA_BUILTIN_TOOLS`에 적은 내장 도구만 통과시킨다.
+        let shared_resident = agent.isolation == Isolation::Shared && agent.sandbox == self.sandbox;
+        lucia_runner::RunSpec {
+            sbx: Some(lucia_runner::SbxExec {
+                sbx: self.sbx.clone(),
+                sandbox: agent.sandbox.clone(),
+                workdir: Some(agent.workdir.clone()),
+                env: vec![("LUCIA_BUILTIN_TOOLS".to_owned(), builtin.join(","))],
+            }),
+            host_cwd: PathBuf::from(&self.workdir),
+            session: match request.session {
+                SessionStart::New(id) => SessionMode::New(id),
+                SessionStart::Resume(id) => SessionMode::Resume(id),
+            },
+            model: agent.model.clone(),
+            effort: agent.effort.clone(),
+            mcp: lucia_runner::McpEndpoint {
+                server: MCP_SERVER_NAME.to_owned(),
+                url: self.mcp_url.clone(),
+                token: token.to_owned(),
+            },
+            // 정체성 줄 + 캐릭터 + 함께 일하는 규칙(결정 0077 단계 3). 방의 차례도 인사 한 번도 같은 글을 받는다.
+            system_append: Some(crate::agents::prompt::system_append(agent)),
+            builtin_tools: builtin,
+            mcp_tools: mcp_tool_names(grants)
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            plugin_dirs: if shared_resident {
+                self.plugin_dir.iter().cloned().collect()
+            } else {
+                Vec::new()
+            },
+            budget_usd: request.budget_usd.or(agent.budget_usd),
+            prompt: request.prompt.clone(),
+            timeout: agent.run_timeout.unwrap_or(self.task_timeout),
+            after_result: Duration::from_secs(30),
+        }
+    }
+}
+
+/// 실패 갈래의 이름(오류 글 앞머리).
+#[cfg_attr(not(test), allow(dead_code))]
+fn fail_label(kind: lucia_runner::FailKind) -> &'static str {
+    use lucia_runner::FailKind::*;
+    match kind {
+        Auth => "인증",
+        RateLimit => "속도 제한",
+        Budget => "예산",
+        Other => "그 밖",
+    }
+}
+
+/// 공통 이벤트 → 다른 에이전트의 실행 결과. 보고는 보고함에서 꺼낸 것이고, 도구 호출 순서로 합친다.
+#[cfg_attr(not(test), allow(dead_code))]
+fn agent_outcome(
+    out: &lucia_runner::LinesOutput<lucia_runner::Common>,
+    reports: Vec<ReportResult>,
+) -> AgentRunOutcome {
+    use lucia_runner::{Common, Outcome};
+    let start = out.events.iter().find_map(|e| match e {
+        Common::Start {
+            session,
+            model,
+            version,
+        } => Some((session, model, version)),
+        _ => None,
+    });
+    let end = lucia_runner::harness::end_of(&out.events);
+    let tool_calls: Vec<(String, serde_json::Value)> = out
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            Common::ToolCall { name, input } => Some((name.clone(), input.clone())),
+            _ => None,
+        })
+        .collect();
+    let usage = end.map_or_else(RunUsage::default, |end| RunUsage {
+        model: start.and_then(|(_, model, _)| model.clone()),
+        input_tokens: end.usage.input,
+        output_tokens: end.usage.output,
+        cache_read_tokens: end.usage.cache_read,
+        cache_creation_tokens: end.usage.cache_creation,
+        context_tokens: end.usage.context,
+        cost_usd: end.cost_usd.unwrap_or(0.0),
+        duration_ms: end.duration_ms,
+        num_turns: end.turns,
+    });
+    let fail = end.and_then(|end| match end.outcome {
+        Outcome::Failed(kind) => Some(kind),
+        Outcome::Success => None,
+    });
+    let session_missing = out.stderr.contains("No conversation found with session ID");
+    let error = if session_missing {
+        Some("재개할 세션이 VM에 없다(No conversation found)".to_owned())
+    } else {
+        match (end, fail) {
+            (Some(end), Some(kind)) => Some(format!(
+                "{}: {}",
+                fail_label(kind),
+                end.message.as_deref().unwrap_or("")
+            )),
+            (Some(_), None) => None,
+            (None, _) => {
+                let stderr: String = out.stderr.lines().take(3).collect::<Vec<_>>().join(" | ");
+                Some(format!(
+                    "끝 이벤트 없이 끝났다(종료 코드 {:?}): {stderr}",
+                    out.exit_code
+                ))
+            }
+        }
+    };
+    let given = reports.len();
+    let reports = crate::agent::merge_reports(reports, &tool_calls);
+    if given > 1 {
+        tracing::warn!(
+            given,
+            "다른 에이전트의 보고가 여러 번 와서 첫 보고를 기준으로 합쳤다"
+        );
+    }
+    AgentRunOutcome {
+        response: AgentResponse {
+            reports,
+            usage,
+            error,
+            session_missing,
+            compaction: None,
+            tool_calls,
+        },
+        fail,
+        harness_version: start.and_then(|(_, _, version)| version.clone()),
+        session: end
+            .and_then(|end| end.session.clone())
+            .or_else(|| start.map(|(session, _, _)| session.clone())),
+    }
 }
 
 impl ClaudeAgentRunner {
     /// 다시 뜰 때: VM에 남은 예전 실행을 모두 끝낸다(결정 0050). 호스트의 `sbx exec`가 죽어도 VM 안의 claude는
     /// 끝까지 돌아 세션에 턴을 남긴다. 데몬이 띄운 실행은 명령줄에 실행별 토큰(16진수 64자)이 있다.
     async fn kill_leftovers(&self) {
+        self.kill_leftovers_in(&self.sandbox).await;
+        // 다른 에이전트의 자기 샌드박스(결정 0077 단계 2): 도는 것만 본다(멈춘 것을 깨우지 않는다).
+        let listed = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(&self.sbx)
+                .args(["ls", "--json"])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
+        if let Ok(Ok(o)) = listed
+            && o.status.success()
+        {
+            let json = String::from_utf8_lossy(&o.stdout);
+            for name in crate::agents::sandbox::running_agent_sandboxes(&json) {
+                self.kill_leftovers_in(&name).await;
+            }
+        }
+    }
+
+    async fn kill_leftovers_in(&self, sandbox: &str) {
         let output = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             tokio::process::Command::new(&self.sbx)
-                .args([
-                    "exec",
-                    &self.sandbox,
-                    "pkill",
-                    "-f",
-                    "--",
-                    "Bearer [0-9a-f]{64}",
-                ])
+                .args(["exec", sandbox, "pkill", "-f", "--", "Bearer [0-9a-f]{64}"])
                 .kill_on_drop(true)
                 .output(),
         )
         .await;
         match output {
             Ok(Ok(o)) if o.status.code() == Some(0) => {
-                tracing::warn!("앞선 데몬이 남긴 실행을 VM에서 끝냈다");
+                tracing::warn!(sandbox, "앞선 데몬이 남긴 실행을 VM에서 끝냈다");
             }
             Ok(Ok(_)) => {}
-            Ok(Err(err)) => tracing::warn!(%err, "남은 실행을 확인하지 못했다"),
-            Err(_) => tracing::warn!("남은 실행 확인이 시간 안에 끝나지 않았다"),
+            Ok(Err(err)) => tracing::warn!(%err, sandbox, "남은 실행을 확인하지 못했다"),
+            Err(_) => tracing::warn!(sandbox, "남은 실행 확인이 시간 안에 끝나지 않았다"),
         }
     }
 
@@ -791,6 +1062,7 @@ mod tests {
             target: None,
             budget_usd: None,
             code_mode: false,
+            agents: false,
         };
         assert_eq!(runner.sandbox_for(&request), "lucia");
         request.target = Some(crate::agent::RunTarget {
@@ -913,6 +1185,7 @@ mod tests {
             target: None,
             budget_usd: None,
             code_mode: false,
+            agents: false,
         };
         let args = runner.command(&request, "tok", None).args();
         let joined = args.join(" ");
@@ -1185,6 +1458,7 @@ mod tests {
             target: None,
             budget_usd: Some(0.15),
             code_mode: false,
+            agents: false,
         };
         let cmd = runner.command(
             &request,
@@ -1241,5 +1515,373 @@ mod tests {
             ..out
         };
         assert!(!is_missing_session(&other));
+    }
+
+    // ---------- 다른 에이전트의 실행(결정 0077 단계 1) ----------
+
+    /// 가짜 sbx. `exec -i …`(실행)이면 인자를 NUL로 나눠 적고 표준 입력을 적은 뒤, `wait`이면 `go` 파일이 생길 때까지
+    /// 기다렸다가 기록을 stdout으로 낸다. 그 밖(VM 안 끝내기)이면 인자를 `kills`에 적고 0으로 끝난다.
+    fn fake_agent_sbx(dir: &std::path::Path, fixture: &str, wait: bool) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+        let fixture = format!(
+            "{}/../lucia-runner/tests/fixtures/{fixture}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let d = dir.display();
+        let wait = if wait {
+            format!(
+                "n=0; while [ ! -f '{d}/go' ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done\n"
+            )
+        } else {
+            String::new()
+        };
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$2\" != \"-i\" ]; then echo \"$1 $2\" >> '{d}/kills'; exit 0; fi\n\
+             printf '%s\\0' \"$@\" > '{d}/args'\n\
+             cat > '{d}/stdin'\n\
+             {wait}cat '{fixture}'\n"
+        );
+        let sbx = dir.join("sbx");
+        std::fs::write(&sbx, script).unwrap();
+        std::fs::set_permissions(&sbx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sbx
+    }
+
+    fn agent_runner(dir: &std::path::Path, sbx: PathBuf) -> ClaudeAgentRunner {
+        ClaudeAgentRunner {
+            sbx,
+            sandbox: "lucia".into(),
+            workdir: dir.display().to_string(),
+            plugin_dir: Some("/opt/lucia/plugin".into()),
+            character_file: Some("/opt/lucia/character/character.md".into()),
+            mcp_url: "http://host.docker.internal:47810/mcp".into(),
+            tokens: RunTokens::default(),
+            inbox: ReportInbox::default(),
+            timeout: Duration::from_secs(30),
+            task_timeout: Duration::from_secs(30),
+            self_task_timeout: Duration::from_secs(30),
+            ponder_timeout: Duration::from_secs(30),
+            web_search: true,
+            chat_timeout: Duration::from_secs(30),
+            native: None,
+            repl: None,
+            running: RunSandboxes::default(),
+        }
+    }
+
+    fn agent_request(run_id: &str) -> AgentRequest {
+        AgentRequest {
+            run_id: run_id.into(),
+            session: SessionStart::New(uuid::Uuid::from_u128(7)),
+            // 에이전트의 실행은 요청의 모델이 아니라 에이전트의 모델을 쓴다.
+            model: "fable".into(),
+            prompt: "조사해 줘".into(),
+            blocks: vec![serde_json::json!({"type": "image"})],
+            events: None,
+            // 부른 쪽은 넓게 준다(외부 쓰기, 메일·브라우저). 상한이 좁힌다.
+            profile: RunProfile::Task,
+            target: None,
+            budget_usd: None,
+            code_mode: false,
+            agents: false,
+        }
+    }
+
+    fn read_args(dir: &std::path::Path) -> Vec<String> {
+        let raw = std::fs::read_to_string(dir.join("args")).unwrap();
+        let mut args: Vec<String> = raw.split('\0').map(str::to_owned).collect();
+        if args.last().is_some_and(String::is_empty) {
+            args.pop();
+        }
+        args
+    }
+
+    fn pair(args: &[String], flag: &str) -> Option<String> {
+        let i = args.iter().position(|a| a == flag)?;
+        args.get(i + 1).cloned()
+    }
+
+    #[tokio::test]
+    async fn run_agent_goes_through_the_harness_contract() {
+        let dir = std::env::temp_dir().join(format!("lucia-agent-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sbx = fake_agent_sbx(&dir, "host-2.1.325-poc-request1.jsonl", true);
+        let runner = agent_runner(&dir, sbx);
+        let (tx, rx) = mpsc::unbounded_channel();
+        runner.inbox.spawn_collector(rx);
+        let mut agent = crate::agents::AgentRun::for_test("scout");
+        agent.model = Some("sonnet".into());
+        agent.effort = Some("high".into());
+        agent.character = "# 조사원\n짧게 말한다.\n".into();
+        agent.budget_usd = Some(0.75);
+        let agent = Arc::new(agent);
+
+        let run = runner.run_agent(agent_request("agent-run-1"), agent.clone());
+        let during = async {
+            // 실행 중: 토큰이 이 실행과 에이전트에 묶여 있고, 그 토큰으로 MCP를 부르면 처리기는 이 에이전트를 안다.
+            let token = loop {
+                if let Some(t) = runner.tokens.token_of("agent-run-1")
+                    && dir.join("args").exists()
+                {
+                    break t;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            assert_eq!(
+                crate::mcp::agent_of_token(&runner.tokens, &token)
+                    .await
+                    .as_deref(),
+                Ok("scout agent-run-1")
+            );
+            assert_eq!(
+                runner
+                    .running
+                    .lock()
+                    .unwrap()
+                    .get("agent-run-1")
+                    .map(String::as_str),
+                Some("lucia")
+            );
+            tx.send(Report {
+                run: Some(RunId("agent-run-1".into())),
+                result: ReportResult {
+                    status: crate::mcp::ReportStatus::Done,
+                    summary: "찾았습니다.".into(),
+                    details: None,
+                    attachments: Vec::new(),
+                    blocked: None,
+                },
+            })
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            std::fs::write(dir.join("go"), "").unwrap();
+            token
+        };
+        let (outcome, token) = tokio::join!(run, during);
+
+        // 명령: 상주 샌드박스, 작업 디렉터리 /tmp, 내장 도구 없음(훅에도 알린다), 캐릭터는 인자로.
+        let args = read_args(&dir);
+        let joined = args.join(" ");
+        assert!(joined.starts_with("exec -i -w /tmp -e "), "{joined}");
+        assert!(
+            joined.contains(" -e LUCIA_BUILTIN_TOOLS= lucia claude -p "),
+            "{joined}"
+        );
+        // 정체성 줄 + 캐릭터 + 공통 규칙(실행기가 붙인다).
+        let append = pair(&args, "--append-system-prompt").unwrap();
+        assert_eq!(append, crate::agents::prompt::system_append(&agent));
+        assert!(
+            append.starts_with("너의 이름은 ‘scout’(id scout)이다. 너는 Lucia이(가) 아니다"),
+            "{append}"
+        );
+        assert!(append.contains("# 조사원\n짧게 말한다."), "{append}");
+        assert!(append.contains(crate::agents::prompt::COMMON_RULES));
+        assert!(
+            !args.iter().any(|a| a == "--append-system-prompt-file"),
+            "Lucia의 캐릭터 파일이 아니다"
+        );
+        assert_eq!(
+            pair(&args, "--tools").as_deref(),
+            Some(""),
+            "내장 도구를 모두 끈다"
+        );
+        assert_eq!(pair(&args, "--model").as_deref(), Some("sonnet"));
+        assert_eq!(pair(&args, "--effort").as_deref(), Some("high"));
+        assert_eq!(
+            pair(&args, "--plugin-dir").as_deref(),
+            Some("/opt/lucia/plugin"),
+            "나눠 쓰면 훅이 같이 지킨다"
+        );
+        assert_eq!(
+            pair(&args, "--max-budget-usd").as_deref(),
+            Some("0.75"),
+            "에이전트의 예산"
+        );
+        assert!(
+            args.iter().any(|a| a == "--restricted")
+                && args.iter().any(|a| a == "--strict-mcp-config")
+        );
+        let mcp: serde_json::Value =
+            serde_json::from_str(&pair(&args, "--mcp-config").unwrap()).unwrap();
+        assert_eq!(
+            mcp["mcpServers"]["lucia"]["headers"]["Authorization"],
+            format!("Bearer {token}"),
+            "이 실행의 토큰"
+        );
+        // 범위: 부른 쪽이 넓게 줘도 기본 상한(보고·진행)을 넘지 않는다. 찾기·부르기는 지금 규칙대로 붙는다.
+        let allowed = pair(&args, "--allowedTools").unwrap();
+        let allowed: Vec<&str> = allowed.split(',').collect();
+        for must in [
+            "mcp__lucia__report_result",
+            "mcp__lucia__task_update",
+            "mcp__lucia__tool_search",
+            "mcp__lucia__tool_call",
+        ] {
+            assert!(allowed.contains(&must), "{must}: {allowed:?}");
+        }
+        for t in &allowed {
+            let name = t
+                .strip_prefix("mcp__lucia__")
+                .unwrap_or_else(|| panic!("내장 도구 {t}"));
+            assert!(
+                [crate::tools::SEARCH_TOOL, crate::tools::CALL_TOOL].contains(&name)
+                    || crate::tools::spec(name).is_some_and(|s| matches!(
+                        s.group,
+                        crate::tools::Group::Report | crate::tools::Group::TaskRun
+                    )),
+                "상한 밖의 도구: {t}"
+            );
+        }
+        // 요청 글만 간다(내용 블록은 버린다).
+        let stdin: serde_json::Value = serde_json::from_str(
+            std::fs::read_to_string(dir.join("stdin"))
+                .unwrap()
+                .trim_end(),
+        )
+        .unwrap();
+        assert_eq!(stdin["message"]["content"], "조사해 줘");
+
+        // 결과: 기록의 공통 이벤트에서 사용량·버전·세션, 보고함에서 보고.
+        let r = &outcome.response;
+        assert_eq!(r.error, None);
+        assert_eq!(outcome.fail, None);
+        assert_eq!(outcome.harness_version.as_deref(), Some("2.1.325"));
+        assert_eq!(
+            outcome.session.as_deref(),
+            Some("ec9ff6dd-ed28-4a45-a1fc-61ec607a0b58")
+        );
+        assert_eq!(r.usage.model.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(r.usage.context_tokens, 4740);
+        assert!(r.usage.cost_usd > 0.0 && r.usage.num_turns > 0);
+        assert_eq!(
+            r.single_report().map(|x| x.summary.as_str()),
+            Some("찾았습니다.")
+        );
+        assert!(
+            r.tool_calls
+                .iter()
+                .any(|(n, _)| n == "mcp__lucia__report_result")
+        );
+        assert!(!r.session_missing);
+
+        // 끝나면 토큰을 거두고 실행 표에서 지운다. VM 안 끝내기는 하지 않았다.
+        assert!(runner.tokens.token_of("agent-run-1").is_none());
+        assert_eq!(
+            crate::mcp::agent_of_token(&runner.tokens, &token).await,
+            Err(401)
+        );
+        assert!(runner.running.lock().unwrap().is_empty());
+        assert!(!dir.join("kills").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn run_agent_in_its_own_sandbox_reads_auth_failures() {
+        let dir = std::env::temp_dir().join(format!("lucia-agent-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sbx = fake_agent_sbx(&dir, "host-2.1.325-not-logged-in.jsonl", false);
+        let runner = agent_runner(&dir, sbx);
+        let mut agent = crate::agents::AgentRun::for_test("coder");
+        agent.isolation = crate::agents::Isolation::Own;
+        agent.sandbox = "lucia-agent-coder".into();
+        agent.workdir = "/data/agents/coder/workspace".into();
+        agent.cap.web_search = true;
+        let mut request = agent_request("agent-run-2");
+        request.budget_usd = Some(0.2);
+        let outcome = runner.run_agent(request, Arc::new(agent)).await;
+
+        let args = read_args(&dir);
+        let joined = args.join(" ");
+        assert!(
+            joined.starts_with("exec -i -w /data/agents/coder/workspace "),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(" -e LUCIA_BUILTIN_TOOLS=WebSearch lucia-agent-coder claude -p "),
+            "{joined}"
+        );
+        assert_eq!(pair(&args, "--tools").as_deref(), Some("WebSearch"));
+        assert!(
+            pair(&args, "--allowedTools")
+                .unwrap()
+                .split(',')
+                .any(|t| t == "WebSearch")
+        );
+        assert!(
+            !args.iter().any(|a| a == "--plugin-dir"),
+            "자기 샌드박스에는 상주의 plugin이 없다"
+        );
+        assert_eq!(pair(&args, "--model"), None, "비면 하네스 기본");
+        assert_eq!(
+            pair(&args, "--max-budget-usd").as_deref(),
+            Some("0.20"),
+            "요청의 예산이 먼저"
+        );
+
+        assert_eq!(outcome.fail, Some(lucia_runner::FailKind::Auth));
+        let error = outcome.response.error.unwrap();
+        assert!(error.starts_with("인증: Not logged in"), "{error}");
+        assert_eq!(outcome.harness_version.as_deref(), Some("2.1.325"));
+        assert!(outcome.response.reports.is_empty());
+        assert!(
+            runner.tokens.token_of("agent-run-2").is_none(),
+            "실패해도 토큰을 거둔다"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 시간을 넘기면 그 에이전트의 샌드박스에서 VM 안 하네스를 끝내고 토큰을 거둔다.
+    #[tokio::test]
+    async fn run_agent_timeout_kills_in_the_agents_sandbox() {
+        let dir = std::env::temp_dir().join(format!("lucia-agent-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sbx = fake_agent_sbx(&dir, "host-2.1.325-pong.jsonl", true);
+        let runner = agent_runner(&dir, sbx);
+        let mut agent = crate::agents::AgentRun::for_test("slow");
+        agent.sandbox = "lucia-agent-slow".into();
+        agent.isolation = crate::agents::Isolation::Own;
+        agent.run_timeout = Some(Duration::from_millis(300));
+        let outcome = runner
+            .run_agent(agent_request("agent-run-3"), Arc::new(agent))
+            .await;
+        let error = outcome.response.error.unwrap();
+        assert!(
+            error.contains("끝나지 않았다") && error.contains("끝냄"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("kills")).unwrap().trim(),
+            "exec lucia-agent-slow"
+        );
+        assert!(runner.tokens.token_of("agent-run-3").is_none());
+        assert!(runner.running.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn agent_outcome_without_an_end_event() {
+        let out = lucia_runner::LinesOutput {
+            events: Vec::new(),
+            parse_errors: Vec::new(),
+            exit_code: Some(1),
+            stderr: "하나\n둘\n셋\n넷\n".into(),
+            held_open: false,
+        };
+        let outcome = agent_outcome(&out, Vec::new());
+        assert_eq!(
+            outcome.response.error.as_deref(),
+            Some("끝 이벤트 없이 끝났다(종료 코드 Some(1)): 하나 | 둘 | 셋")
+        );
+        assert_eq!(
+            (outcome.fail, outcome.harness_version, outcome.session),
+            (None, None, None)
+        );
+        let missing = lucia_runner::LinesOutput {
+            stderr: "No conversation found with session ID: x\n".into(),
+            ..out
+        };
+        let outcome = agent_outcome(&missing, Vec::new());
+        assert!(outcome.response.session_missing);
     }
 }

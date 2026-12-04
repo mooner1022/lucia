@@ -107,6 +107,7 @@
 | `snapshot.nudges[i].ui.stage_label` | `string`. `stage`가 0이면 "아직 알리지 않음", 1 "소식 보냄", 2 "알림 보냄", 그 밖 "확인 카드 보냄" | `view/work.rs:108` `match n.stage { 0 => …, 1 => …, 2 => …, _ => … }` |
 | `snapshot.tasks_open[i].ui.status_label` | `string`. 작업 상태 이름("대기", "하는 중", …) | `view/work.rs:132` `t.status.label()` |
 | `snapshot.tasks_closed[i].ui.status_label` | 같음 | `view/work.rs:147` `t.status.label()` |
+| `snapshot.tasks_open[i].ui.agent_name`·`room_href` | `string\|null`. 다른 에이전트가 맡은 작업이면 그 이름과 맡김 방 주소(`/rooms/<id>`), 아니면 null. `tasks_closed`에도 같다(22.4) | `admin/derive.rs` `Snapshot.task_rooms`(`admin/rooms.rs` `task_rooms`) |
 | `snapshot.tasks_closed[i].ui.tone` | `Tone`. 완료면 `ok`, 아니면 `warn`. (`tasks_open`에도 같은 칸이 있으나 쓰지 않는다) | `view/work.rs:143` `t.status == lucia_core::TaskStatus::Done` |
 | `snapshot.followups_open[i].ui.uses_browser` | `boolean`. 이 후속 조치가 그 시각에 브라우저(누르기·입력)를 쓸 수 있나. `false`이면 "브라우저 허용" 단추를 보인다 | `view/work.rs:172,176` `crate::autonomy::followup_uses_browser(&f.origin)` |
 | `snapshot.followups_open[i].ui.origin_label` | `string`. "브라우저 허용함"(사용자가 허용), "대화에서 등록(브라우저 사용)", "브리핑에서 등록(위임 사이트 읽기만)" | `view/work.rs:171-173` `f.origin == crate::autonomy::ORIGIN_USER` + `followup_uses_browser` |
@@ -991,3 +992,302 @@
 
 활동 종류는 `login_approval`("로그인: 다른 기기 승인")과 `login_via`("로그인 수단")다(아이콘 `shield`). 시험 데이터(`healthy`)에는 계정 둘이 더 있다: `accounts.kakao.com`(수단으로 쓰임)과 `shop.example.net`(`via`가 카카오, 레시피에 `optional` 단계). 두 번째 계정(`www.example.com`)은 승인을 기다리는 중이다(남은 160초).
 
+## 21. 에이전트 (새 화면, 결정 0077 단계 2)
+
+데몬 코드: `crates/luciad/src/admin/agents.rs`(화면 자료·처리기), `crates/luciad/src/agents/`(등록부 쓰기 `registry.rs`, 자기 샌드박스 `sandbox.rs`, 점검·인사 `check.rs`). 화면은 이름·설명을 계산하지 않고 아래 값을 그대로 쓴다. 비밀은 오지 않는다.
+
+### 21.0 공통
+
+- Page 키: `agents`(`Page::Agents`), 주소 `/agents`, 제목 "에이전트", 메뉴 묶음 "Lucia"(nav.ts는 화면 쪽이 더한다). `consts.pages`에 자동으로 실린다.
+- 네 화면 모두 같은 Page(`agents`)이고 `data.extra.view`로 가른다: `list` · `new` · `detail` · `revision` (+ 없는 것: `missing` = `{view, id, back:"/agents"}`, `revision_missing`, HTTP 404).
+- 쓰기는 모두 POST 폼(`application/x-www-form-urlencoded`, 그림만 multipart)이고 `csrf` 칸이 있어야 한다. 답은 다른 처리기와 같다: 리다이렉트 + 안내(화면이 JSON으로 물으면 `{"redirect", "flash"}`).
+- 시각은 RFC 3339 글(화면이 `Time`으로 적는다). 돈은 USD 숫자(화면이 `usd()`로 적는다).
+- `tone`은 `"ok" | "muted" | "info" | "warn" | "bad"`.
+- 그림 주소 `avatar_url`: `/agents/<id>/avatar/<그림 id>`(로그인한 사람만, 내용 해시라 영구 캐시). 그림이 없으면 `null`(화면이 기본 모습을 그린다).
+- 홈 "확인할 것"(`data.notices`)에 확인 필요인 에이전트가 한 줄씩 더해진다: `{tone:"warn", text:"에이전트 ‘이름’ 확인 필요: 까닭", page:"/agents"}`. 스냅숏에는 `snapshot.agents_attention[] = {id, name, reason}`.
+
+### 21.1 목록 `GET /agents` → `extra.view = "list"`
+
+```
+extra = {
+  view: "list",
+  lucia: {                       // 맨 앞 카드. 고치기 없음, 길만.
+    name, avatar_url: string|null, rank_label: "주",
+    one_line: "사용자와 말하는 주 에이전트입니다. 캐릭터와 이름·그림은 아래 화면에서 고칩니다.",
+    model_label,                 // 지금 주 모델 이름
+    links: [{label:"캐릭터", href:"/character"}, {label:"이름·그림(초기 설정)", href:"/start"}]
+  },
+  agents: [Card],                // 만든 순서
+  count, max,                    // 지금 수, 상한(12)
+  can_create: bool, create_block: string|null,   // 상한이면 까닭
+  create_href: "/agents/new"
+}
+Card = {
+  id, href: "/agents/<id>", name, avatar_url: string|null,
+  rank: "superior"|"subordinate", rank_label: "상위"|"하위",
+  one_line: string,              // 비었으면 빈 글
+  harness, harness_label: "Claude Code", model_label: "기본"|"Sonnet"…, effort_label: string|null,
+  isolation, isolation_label,
+  status: "on"|"off"|"attention", status_label: "켜짐"|"꺼짐"|"확인 필요", status_tone: "ok"|"muted"|"warn",
+  status_reason: string|null,
+  spend_today_usd: number,       // 오늘(데몬 시간대 자정부터) 쓴 비용
+  sandbox: string|null           // 자기 샌드박스면 그 이름
+}
+```
+
+### 21.2 만들기 `GET /agents/new` → `extra.view = "new"`
+
+```
+extra = {
+  view: "new",
+  action: "/agents/new",
+  can_create, create_block: string|null,
+  form: {                        // 처음 값
+    id:"", name:"", rank:"subordinate",
+    one_line:"", specialty:"", strengths:"", weaknesses:"", brief_hints:"",
+    harness:"claude-code", model:"", effort:"",
+    isolation:"shared", memory_mib:2048,
+    tools: [],                   // 켠 도구 value 목록
+    max_grade:"read", data_boundary:"allow",
+    room_budget_usd:3, run_timeout_secs:1800, daily_budget_usd:null,
+    character: "<중립 캐릭터 글>"
+  },
+  options: Options,
+  character_max_bytes: 16384, safety_heading: "## 캐릭터보다 우선하는 것",
+  creating_note: string          // "저장하면 … 샌드박스를 만들고 점검합니다(1~2분 걸릴 수 있습니다)" 같은 안내
+}
+Options = {
+  ranks:      [{value:"subordinate", label:"하위", about}, {value:"superior", label:"상위", about}],
+  harnesses:  [{
+     value:"claude-code", label:"Claude Code", provider:"anthropic", provider_label:"Anthropic",
+     same_provider: true,        // Lucia와 같은 제공자
+     models:  [{value:"", label:"기본", about}, {value:"fable", label:"Fable", about}, …],   // crate::models::CHOICES + 기본
+     efforts: [{value:"", label:"기본"}, {value:"low", label:"low"}, …],
+     data_boundaries: [{value:"allow", label:"허용", about}, {value:"block", label:"막기", about}],  // 같은 제공자면 ask 없음
+     tools_note: "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다."
+  }],
+  isolations: [{value:"shared", label:"나눠 쓰는 샌드박스", about}, {value:"own", label:"자기 샌드박스", about}],
+  tools:      [{value, label, about}],   // AGENT_TOOLS: memory, google, browser, skills, code, web_search
+  tools_always: "보고와 작업 진행은 늘 열려 있습니다.",
+  grades:     [{value:"read", label:"읽기", about}, {value:"local_write", label:"로컬 쓰기", about}],
+  memory_mib: {default:2048, min:1024, max:4096},
+  limits: {
+    room_budget_usd:  {default:3, min:0.1, max:20},
+    run_timeout_secs: {default:1800, min:60, max:3600},
+    daily_budget_usd: {default:null, min:0.1, max:50}      // 비우면 끔
+  },
+  id_rule:   "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+  name_rule: "1~24자. 다른 에이전트·Lucia와 겹치지 않게."
+}
+```
+
+폼 `POST /agents/new` 칸: `csrf, id, name, rank, one_line, specialty, strengths, weaknesses, brief_hints, harness, model, effort, isolation, memory_mib, tool_<value>=on(켠 도구마다), max_grade, data_boundary, room_budget_usd, run_timeout_secs, daily_budget_usd(비우면 끔), character(비우면 중립 틀)`.
+- 성공 → `/agents/<id>`로(안내: 만들었음 + 점검 결과). 검증 실패·상한 → `/agents/new`로(안내 Bad, 입력은 남지 않는다).
+- 만들기는 동기다: 자기 샌드박스면 샌드박스를 만들고 점검까지 마친 뒤 답한다(오래 걸릴 수 있어 단추를 누른 뒤 "만드는 중" 표시를 권한다).
+
+### 21.3 세부 `GET /agents/<id>` → `extra.view = "detail"`
+
+`lucia`면 `/agents`로 리다이렉트. 없거나 지운 id면 `view:"missing"`(404).
+
+```
+extra = {
+  view: "detail",
+  agent: {
+    id, name, avatar_url: string|null,
+    avatar: {width, height, size, set_at}|null,
+    rank, rank_label,
+    intro: {one_line, specialty, strengths, weaknesses, brief_hints},
+    harness, harness_label, provider_label,
+    model: string ("" = 기본), model_label, effort: string ("" = 기본), effort_label,
+    isolation, isolation_label, memory_mib: number|null, sandbox: string|null,   // 격리·메모리는 만든 뒤 바꾸지 않는다(보기만)
+    tools: [{value, label, about, on: bool}],
+    max_grade, max_grade_label, data_boundary, data_boundary_label,
+    room_budget_usd: number|null, run_timeout_secs: number|null, daily_budget_usd: number|null,
+    status, status_label, status_tone, status_reason: string|null,
+    harness_version: string|null,
+    created_at, updated_at,
+    spend_today_usd
+  },
+  options: Options,              // 2장과 같다
+  record: {                      // 실적(tasks.agent, 원장). 맡긴 일이 없으면 모두 0/null, empty=true
+    empty: bool, assigned, open, closed, done,
+    done_ratio: number|null (0~1), done_ratio_label: "—"|"75%",
+    avg_secs: number|null, avg_cost_usd: number|null,
+    last_failure: {at, title, reason}|null
+  },
+  character: {
+    content: string|null, error: string|null,       // 파일을 읽지 못하면 error
+    fingerprint: string|null, content_bytes: number|null, max_bytes: 16384,
+    safety_missing: bool,                            // "## 캐릭터보다 우선하는 것"이 없으면 true(경고)
+    history: [{id, at, note, ui:{bytes}, href:"/agents/<id>/character/<rev>"}]
+  },
+  check: {                       // 마지막 점검(모델 없음). 한 번도 안 했으면 at·ok가 null, lines 빈 목록
+    at: string|null, ok: bool|null,
+    lines: [{ok: bool, name, detail}],
+    live: {at, ok, text, cost_usd}|null    // 마지막 "인사 한 번"의 보고나 실패 까닭(없으면 null)
+  },
+  actions: {
+    can_enable: bool, can_disable: bool,
+    can_delete: bool, delete_block: string|null,     // 끝나지 않은 맡은 작업이 있으면 까닭
+    delete_confirm: "<id>",                          // 지우기 폼의 confirm 칸에 넣어야 할 글
+    delete_note: string,                             // 샌드박스·작업 공간을 어떻게 하는지
+    can_check: true,
+    can_greet: bool, greet_block: string|null,       // 꺼짐·확인 필요여도 인사는 된다(점검용). 실행기가 없으면 false
+    greet_note: "모델을 한 번 부릅니다. 구독 사용량이 듭니다."
+  },
+  rooms: {recent: [Line], open_count, all_href},   // 이 에이전트의 최근 대화방(22.4)
+  avatar_rules: "움직이지 않는 PNG·JPEG, 정사각형, 한 변 128~2048px, 3 MiB까지",
+  urls: {
+    profile, intro, harness, permissions, limits,   // POST /agents/<id>/<구역>
+    character, avatar, avatar_remove, enable, disable, delete, check, greet
+  }
+}
+```
+
+### 21.4 캐릭터 개정 `GET /agents/<id>/character/<rev>` → `extra.view = "revision"`
+
+```
+extra = { view:"revision", agent:{id, name, href:"/agents/<id>"},
+          revision:{id, at, note, content}, is_current: bool,
+          restore_url: "/agents/<id>/character/<rev>/restore" }
+```
+없는 개정(또는 다른 에이전트의 개정): `{view:"revision_missing", agent:{id, name, href}}`(404).
+
+### 21.5 처리기(POST, 모두 csrf·로그인)
+
+활동 기록 종류(아이콘 `users`): `agent_create` "에이전트 만듦", `agent_edit` "에이전트 고침", `agent_enable` "에이전트 켜기", `agent_disable` "에이전트 끔", `agent_delete` "에이전트 지움", `agent_check` "에이전트 점검", `agent_greet` "에이전트 인사". 캐릭터를 고치면 Lucia와 같은 `character_edit`("에이전트 <id>의 캐릭터를 고쳤다…").
+
+시험 데이터: 목록(`/agents`)은 묶음마다 다르다(`fresh` 비어 있음, `healthy` 켜짐·자기 샌드박스·그림 있는 `coder`와 꺼짐·나눠 씀·실적 없는 `advisor`, `troubled`·`full`·`alt`·`open`·`stress`는 확인 필요 `searcher`가 더해진다). 하위 화면: `agents?full`(상한까지 찬 목록), `agents/new`, `agents/new-full`, `agents/<id>`(에이전트마다: `advisor`는 캐릭터 읽기 오류·실행기 없음, `searcher`는 맡은 일이 남아 지우기 막힘), `agents/rev-current`, `agents/rev-old`, `agents/rev-missing`, `agents/missing`. 그림 주소는 시험 데이터 서버가 PNG로 답한다.
+
+| 주소 | 칸 | 성공 뒤 |
+|---|---|---|
+| `/agents/new` | 2장 | `/agents/<id>` |
+| `/agents/<id>/profile` | `name, rank` | `/agents/<id>` |
+| `/agents/<id>/intro` | `one_line, specialty, strengths, weaknesses, brief_hints` | 〃 |
+| `/agents/<id>/harness` | `harness, model, effort` | 〃 |
+| `/agents/<id>/permissions` | `tool_<value>=on`(켠 것만), `max_grade, data_boundary` | 〃 |
+| `/agents/<id>/limits` | `room_budget_usd, run_timeout_secs, daily_budget_usd`(비우면 끔) | 〃 |
+| `/agents/<id>/character` | `content, base`(화면을 연 때의 fingerprint), `note` | 〃 |
+| `/agents/<id>/character/<rev>/restore` | — | 〃 |
+| `/agents/<id>/avatar` | multipart: `csrf, file` | 〃 |
+| `/agents/<id>/avatar/remove` | — | 〃 |
+| `/agents/<id>/enable` | — (점검을 돌려 통과하면 켠다) | 〃 |
+| `/agents/<id>/disable` | — | 〃 |
+| `/agents/<id>/delete` | `confirm`=id | `/agents` |
+| `/agents/<id>/check` | — (모델 없음) | `/agents/<id>` |
+| `/agents/<id>/greet` | — (모델 사용) | `/agents/<id>` |
+
+- `lucia`에 대한 쓰기는 모두 거절(안내 Bad: "Lucia는 ‘캐릭터’·‘초기 설정’ 화면에서 고칩니다"), `/agents`로.
+- 실패는 `/agents/<id>`로 안내 Bad.
+
+## 22. 대화 (새 화면, 결정 0077 단계 3)
+
+데몬 코드: `crates/luciad/src/admin/rooms.rs`(화면 자료·처리기), 저장소 `lucia-store/src/agent_rooms.rs`(`agent_rooms_page`·`agent_rooms_count`), 멈추기는 `Engine::stop_agent_room`(엔진은 `AdminState::set_room_stops`로 붙는다). Lucia와 다른 에이전트가 일을 두고 주고받은 방과 말을 들여다보고 열린 방을 멈춘다. 사용자가 끼어드는 한마디·참여는 아직 없다(단계 5). 화면은 이름·설명·결을 계산하지 않고 아래 값을 그대로 쓴다.
+
+### 22.0 공통
+
+- Page 키: `rooms`(`Page::Rooms`), 주소 `/rooms`, 제목 "대화", 메뉴에서 "에이전트" 바로 뒤(nav.ts는 화면 쪽이 더한다).
+- 세 화면 모두 같은 Page이고 `data.extra.view`로 가른다: `list` · `detail` · `missing`(`{view, id, back:"/rooms"}`, HTTP 404).
+- 시각은 RFC 3339 글, 돈은 USD 숫자. `tone`은 `"ok" | "muted" | "info" | "warn" | "bad"`.
+- 거르기·쪽·앞의 말은 모두 GET 링크이고 주소는 데몬이 만든다(화면이 주소를 짜지 않는다). 거르기 주소의 순서는 `agent` → `state` → `page`로 늘 같다.
+
+```
+Who = {                          // 방의 에이전트, 말한 이
+  kind: "lucia"|"agent"|"user"|"daemon",
+  id, name,                      // 에이전트가 지워졌으면 id를 이름으로
+  avatar_url: string|null,       // 그림이 없으면 null(화면이 icon을 그린다)
+  rank_label: string|null,       // Lucia "주", 에이전트 "상위"|"하위", 사용자·데몬 null
+  href: string|null,             // 에이전트면 "/agents/<id>"(지운 에이전트면 null), 그 밖 null
+  icon: "chat"|"users"|"home"|"server"
+}
+Line = {                         // 방 한 줄(목록·세부·에이전트 세부가 같이 쓴다)
+  id, href: "/rooms/<id>", agent: Who,
+  kind: "assign"|"ask", kind_label: "맡김"|"물음",
+  title,
+  root: "human_chat"|"human_task"|"self", root_label: "사람이 대화 중"|"사람이 맡긴 작업"|"스스로",
+  status: "queued"|"running"|"waiting_lucia"|"done"|"failed"|"cancelled"|"expired",
+  status_label: "차례 기다림"|"도는 중"|"Lucia를 기다림"|"끝"|"실패"|"그만둠"|"만료",
+  status_tone,                   // running info, waiting_lucia warn, done ok, failed bad, 그 밖 muted
+  status_note: string|null,      // 닫힌 까닭(실패·멈춤·만료)
+  open: bool,                    // queued·running·waiting_lucia
+  cost_usd, budget_usd, turns, turns_max,   // turns_max = 12(방 하나의 에이전트 차례 상한)
+  tainted: bool,                 // 외부 글에 닿은 실행이 이 방에서 말한 적이 있다
+  created_at, updated_at, closed_at: string|null,
+  last: {at, sender_name, kind_label, text}|null,   // 마지막 말(한 줄로 줄인 글), 말이 없으면 null
+  task: {id, title, status_label, href:"/work#tasks"}|null   // 이어진 작업(맡김 방)
+}
+```
+
+### 22.1 목록 `GET /rooms[?agent=<id>][&state=open|closed][&page=N]` → `extra.view = "list"`
+
+열린 방이 먼저, 그다음 최근에 바뀐 순. 한 쪽에 20개. 이상한 `page`는 1로, 없는 `state`는 모두로 읽는다.
+
+```
+extra = {
+  view: "list",
+  rooms: [Line],
+  filter: {
+    agent: string|null, agent_name: string|null, state: "all"|"open"|"closed",
+    states: [{key:"all"|"open"|"closed", label:"모두"|"열린 방"|"끝난 방", href, current}],   // 에이전트 거르기를 지킨다
+    agents: [{key:"all"|<id>, label:"모든 에이전트"|<이름>, href, current}],             // 상태 거르기를 지킨다. 지운 에이전트는 없다
+    any: bool,                   // 거르기가 하나라도 걸렸다
+    clear_href: "/rooms"
+  },
+  pager: {page, pages, total, range_label: "45개 중 21~40", prev_href: string|null, next_href: string|null},
+  limits: {open_max: 10, turns_max: 12, daily_wakes_max: 40, stale_days: 7}   // 설명 글에 쓴다
+}
+```
+
+### 22.2 세부 `GET /rooms/<id>[?before=<말 id>]` → `extra.view = "detail"`
+
+말은 오래된 것부터 한 번에 50개. `before`가 없으면 가장 최근 50개, 있으면 그 말보다 앞의 50개.
+
+```
+extra = {
+  view: "detail",
+  room: Line,
+  messages: [{
+    id, at, sender: Who,
+    recipient_name: string|null, // 받는 이를 적은 말만
+    kind: "instruction"|"request"|"message"|"question"|"progress"|"report"|"advice"|"user"|"notice",
+    kind_label: "지시"|"요청"|"말"|"질문"|"진행"|"보고"|"조언"|"사용자의 말"|"알림",
+    kind_tone,                   // 보고 ok, 질문 warn, 지시·요청·조언·사용자의 말 info, 그 밖 muted
+    body,                        // 글 그대로(화면이 글로만 넣는다)
+    fold: bool,                  // 진행이면 true(화면이 접어 둔다)
+    one_line,                    // 접었을 때 보이는 한 줄
+    files: [{id, name, href:"/files/<id>/download"}],   // 파일 목록에 없는 id는 id를 이름으로
+    external: bool,              // 외부 글에 닿은 실행이 쓴 말
+    external_note: string|null   // external이면 그 뜻("외부 글에 닿은 실행이 쓴 말입니다. …")
+  }],
+  earlier_href: string|null,     // 앞의 말이 더 있으면 "/rooms/<id>?before=<보이는 첫 말 id>"
+  latest_href: string|null,      // 앞의 말을 보는 중이면 "/rooms/<id>"
+  refresh_secs: number|null,     // 열린 방의 최근 말을 볼 때 10(화면이 조용히 다시 묻는다), 그 밖 null
+  actions: {
+    can_stop: bool,              // 열린 방이고 엔진이 붙어 있을 때
+    stop_block: string|null,     // 열린 방인데 멈출 수 없으면 까닭("이 데몬에는 방을 멈출 엔진이 붙어 있지 않습니다."), 닫힌 방은 null
+    stop_url: "/rooms/<id>/stop",
+    stop_question: string        // 묻는 창의 글
+  },
+  back: "/rooms",
+  agent_rooms_href: "/rooms?agent=<에이전트 id>"
+}
+```
+
+### 22.3 처리기 `POST /rooms/<id>/stop`(csrf·로그인)
+
+칸은 `csrf`뿐. 열린 방이면 `Engine::stop_agent_room`(도는 차례를 끝내고 이어진 작업을 그만둔다, 방 상태 `cancelled`, 까닭 "관리 화면에서 사용자가 멈췄다").
+
+| 경우 | 안내 | 가는 곳 |
+|---|---|---|
+| 멈춤 | Ok "방을 멈췄습니다. 도는 차례를 끝내고 이어진 작업도 그만두었습니다." | `/rooms/<id>` |
+| 그 사이 닫힘 | Warn "그 사이 방이 끝나 바꾸지 않았습니다." | 〃 |
+| 이미 끝난 방 | Warn "이미 끝난 방이라 바꾸지 않았습니다(<상태>)." | 〃 |
+| 엔진 없음(시험·도구 명령) | Bad "이 데몬에는 방을 멈출 엔진이 붙어 있지 않습니다." | 〃 |
+| 없는 방 | Bad | `/rooms` |
+
+### 22.4 다른 화면에서 잇기
+
+- 에이전트 세부(21.3)에 `extra.rooms = {recent: [Line](최근 5개, 열린 방 먼저), open_count, all_href: "/rooms?agent=<id>"}`.
+- 할 일 화면의 작업 줄: `snapshot.tasks_open[i].ui`·`tasks_closed[i].ui`에 `agent_name: string|null`(다른 에이전트가 맡은 작업이면 그 이름), `room_href: string|null`(그 작업의 맡김 방 `/rooms/<방 id>`). Lucia가 직접 하는 작업은 둘 다 null.
+
+시험 데이터(묶음 `full`·`alt`·`stress` 등, `fresh`는 방이 없다): 도는 맡김 방 `r1a2b3c4d`(진행 접기, 외부 글 표지, 이어진 작업, 앞의 말 있음), Lucia를 기다리는 물음 방 `r2b3c4d5e`(질문), 상위 에이전트의 조언 방 `r3c4d5e6f`(태그·& ·긴 주소가 든 본문), 실패한 방 `r4d5e6f7a`(외부 글에 닿음, 예산 한도 알림), 끝난 맡김 방 `r5e6f7a8b`(파일 붙은 보고). 하위 화면: `rooms?open`, `rooms?agent`, `rooms?page`(2쪽, 모두 45개), `rooms/<id>`, `rooms/earlier`, `rooms/stop-blocked`(엔진 없음), `rooms/missing`(404).

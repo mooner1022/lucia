@@ -474,6 +474,16 @@ pub fn run_checks(cfg: &Config) -> Vec<Check> {
         Ok(store) => {
             checks.push(check("저장소", true, cfg.db_path().display().to_string()));
             checks.push(addons_check(cfg, &store.lock().expect("store lock")));
+            // 다른 에이전트(결정 0077): 확인 필요인 것마다 한 줄(저장소만 본다, sbx·모델 없음).
+            for (who, reason) in
+                crate::agents::check::attention_lines(&store.lock().expect("store lock"))
+            {
+                checks.push(check(
+                    "에이전트",
+                    false,
+                    format!("{who}: {reason} (luciad agent-check로 다시 본다)"),
+                ));
+            }
         }
         Err(err) => checks.push(check("저장소", false, format!("{err:#}"))),
     }

@@ -4,8 +4,11 @@
 //! 엔진은 [`AgentRunner`] 트레이트만 알므로, 시험에서는 [`FakeRunner`]로 바꿔 모델 없이 돌린다.
 
 use std::future::Future;
+use std::sync::Arc;
 #[cfg(test)]
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+
+use lucia_runner::FailKind;
 
 use uuid::Uuid;
 
@@ -48,17 +51,23 @@ pub struct AgentRequest {
     pub budget_usd: Option<f64>,
     /// Code mode 세션의 대화 실행(결정 0070): 실행 도구(`repl`)를 연다.
     pub code_mode: bool,
+    /// 지우지 않은 다른 에이전트가 있다(결정 0077 단계 3): 맡기기·묻기를 여는 실행 종류면 `agent_*`를 연다.
+    pub agents: bool,
 }
 
 impl AgentRequest {
     /// 이 실행의 범위: 실행 종류의 범위에, Code mode 세션의 대화면 실행 도구를 더한다.
     pub fn grants(&self) -> crate::mcp::RunGrants {
-        let base = self.profile.grants();
+        let mut base = self.profile.grants();
         if self.code_mode && self.profile == RunProfile::Chat && self.target.is_none() {
-            base.with(crate::tools::Group::Repl)
-        } else {
-            base
+            base = base.with(crate::tools::Group::Repl);
         }
+        // 다른 에이전트에게 맡기기·묻기(결정 0077 단계 3, 사용자 결정 7: 사람 없는 실행에서도). 상주 VM에서 도는
+        // Lucia의 실행만이다(개발 작업의 임시 샌드박스나 다른 에이전트의 실행은 아니다).
+        if self.agents && self.target.is_none() && self.profile.delegates() {
+            base = base.with(crate::tools::Group::Agents);
+        }
+        base
     }
 }
 
@@ -135,9 +144,31 @@ pub enum RunProfile {
     Dream,
     /// 꿈의 자기 평가(결정 0079 B3-가, 사람 없음): `lessons_submit`과 보고만. 기억·찾기·부르기도 없다.
     DreamEval,
+    /// 다른 에이전트가 맡은 일을 하는 차례(결정 0077 단계 3, 사람 없음): 보고·진행, 기억·메일·일정·파일·브라우저·
+    /// 스킬·코드까지 로컬 쓰기. 실제 범위는 이것과 그 에이전트의 상한의 교집합이다(`AgentRunner::run_agent`).
+    /// 맡기기·묻기(`Agents`)는 없다(깊이 1). 틀 밖을 청하는 카드(`bounds_request`)도 없다.
+    AgentTask,
+    /// 다른 에이전트가 물음에 답하는 차례: [`Self::AgentTask`]와 같은 갈래를 읽기로만(보고·진행은 쓴다).
+    AgentAsk,
 }
 
 impl RunProfile {
+    /// 다른 에이전트에게 맡기고 묻는 실행 종류인가(결정 0077 단계 3). 대화, 맡긴 작업, 후속 조치, 브리핑·루틴,
+    /// 숙고, 목표 점검, 스스로 만든 작업. 에이전트의 말로 깬 실행은 후속 조치·작업 종류로 돈다.
+    pub fn delegates(self) -> bool {
+        matches!(
+            self,
+            Self::Chat
+                | Self::Task
+                | Self::Followup
+                | Self::FollowupLimited
+                | Self::Background
+                | Self::Ponder
+                | Self::GoalReview
+                | Self::TaskLimited
+        )
+    }
+
     /// 실행 종류별 범위(결정 0013): 열린 갈래, 최대 등급, 사람 있음. 도구별 허용은 [`crate::tools::TOOLS`]의
     /// 선언과 이것으로 계산한다.
     pub fn grants(self) -> crate::mcp::RunGrants {
@@ -276,9 +307,27 @@ impl RunProfile {
                 false,
             )
             .with_outward_cards(),
+            Self::AgentTask => Policy::new(AGENT_RUN_GROUPS, LocalWrite, false).for_other_agent(),
+            Self::AgentAsk => {
+                let mut p = Policy::new(AGENT_RUN_GROUPS, LocalWrite, false).for_other_agent();
+                for g in AGENT_RUN_GROUPS {
+                    if !matches!(g, Report | TaskRun) {
+                        p = p.with_read_only(*g);
+                    }
+                }
+                p
+            }
         }
     }
 }
+
+/// 다른 에이전트의 차례가 쓸 수 있는 갈래(결정 0077 단계 3). 에이전트 상한(`crate::agents::cap`)과 교집합을 낸다.
+const AGENT_RUN_GROUPS: &[crate::tools::Group] = {
+    use crate::tools::Group::*;
+    &[
+        Report, TaskRun, Memory, Google, Files, Browser, Skills, Code,
+    ]
+};
 
 /// 실행 하나의 사용량(원장용).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -376,6 +425,39 @@ pub fn merge_reports(
     vec![merged]
 }
 
+/// 다른 에이전트의 실행 결과(결정 0077 단계 1). 하네스 계약의 공통 이벤트에서 읽은 것을 더한다.
+// 읽는 쪽(엔진의 맡기기, 상태 바꾸기)은 단계 2·3이다.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone)]
+pub struct AgentRunOutcome {
+    pub response: AgentResponse,
+    /// 하네스가 알린 실패 갈래(끝 이벤트가 실패일 때만). 인증·속도 제한·예산이면 데몬이 상태를 바꾼다(단계 2).
+    pub fail: Option<FailKind>,
+    /// 하네스 버전(시작 이벤트). 바뀌면 "확인 필요"로 둔다(계획서 4.6 버전 고정).
+    pub harness_version: Option<String>,
+    /// 하네스가 알린 세션(끝 이벤트, 없으면 시작 이벤트).
+    pub session: Option<String>,
+}
+
+impl AgentRunOutcome {
+    /// 돌리지 못한 실행(보고 없음, 사용량 없음).
+    pub fn error(message: &str) -> Self {
+        Self {
+            response: AgentResponse {
+                reports: Vec::new(),
+                usage: RunUsage::default(),
+                error: Some(message.to_owned()),
+                session_missing: false,
+                compaction: None,
+                tool_calls: Vec::new(),
+            },
+            fail: None,
+            harness_version: None,
+            session: None,
+        }
+    }
+}
+
 impl AgentResponse {
     /// 보고가 정확히 하나면 그 보고. 아니면 계약 위반(명세 §출력 계약). 여러 번 온 보고는 실행기가 이미 합쳤다.
     pub fn single_report(&self) -> Option<&ReportResult> {
@@ -400,6 +482,22 @@ pub trait AgentRunner: Send + Sync {
         let _ = run_id;
         async { false }
     }
+
+    /// 다른 에이전트의 실행 하나(결정 0077 "실행의 두 길"): 그 에이전트의 하네스로 하네스 계약을 거쳐 돈다.
+    /// Lucia 자신의 실행은 [`Self::run`]이다. 멈추기는 같은 [`Self::stop`]으로 한다.
+    /// 기본은 돌리지 못한다는 오류다.
+    // 엔진이 부르는 것은 단계 3(맡기기)이다. 지금은 시험만 부른다.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn run_agent(
+        &self,
+        request: AgentRequest,
+        agent: Arc<crate::agents::AgentRun>,
+    ) -> impl Future<Output = AgentRunOutcome> + Send {
+        let _ = (request, agent);
+        async {
+            AgentRunOutcome::error("이 실행기는 다른 에이전트를 돌리지 못한다")
+        }
+    }
 }
 
 /// 시험용 실행기: 받은 요청을 기록하고, 정해 둔 응답(없으면 기본 보고)을 돌려준다.
@@ -417,6 +515,9 @@ pub struct FakeRunner {
     in_flight: Arc<std::sync::atomic::AtomicUsize>,
     /// 동시에 돌던 실행 수의 최댓값.
     pub max_in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    /// 다른 에이전트의 실행으로 받은 (요청, 에이전트 id).
+    pub agent_requests: Arc<Mutex<Vec<(AgentRequest, String)>>>,
+    agent_script: Arc<Mutex<std::collections::VecDeque<AgentRunOutcome>>>,
 }
 
 #[cfg(test)]
@@ -441,8 +542,35 @@ impl FakeRunner {
         self
     }
 
+    /// 다음 다른 에이전트 실행의 결과.
+    pub fn then_agent(&self, outcome: AgentRunOutcome) -> &Self {
+        self.agent_script.lock().unwrap().push_back(outcome);
+        self
+    }
+
     pub fn calls(&self) -> usize {
         self.requests.lock().unwrap().len()
+    }
+
+    /// 정한 시간만큼 기다린다(멈춰 달라고 하면 바로 끊긴다). 멈췄으면 `true`.
+    async fn wait_or_stop(&self, run_id: &str) -> bool {
+        if let Some(delay) = self.delay {
+            let step = std::time::Duration::from_millis(10);
+            let mut waited = std::time::Duration::ZERO;
+            while waited < delay && !self.stopped.lock().unwrap().iter().any(|r| r == run_id) {
+                tokio::time::sleep(step).await;
+                waited += step;
+            }
+        }
+        self.stopped.lock().unwrap().iter().any(|r| r == run_id)
+    }
+
+    /// 멈춘 실행의 응답.
+    fn killed() -> AgentResponse {
+        let mut killed = Self::reply("");
+        killed.reports.clear();
+        killed.error = Some("실행 실패: 프로세스가 끝났다".into());
+        killed
     }
 
     pub fn last_prompt(&self) -> String {
@@ -514,21 +642,9 @@ impl AgentRunner for FakeRunner {
         let sink = request.events.clone();
         let run_id = request.run_id.clone();
         self.requests.lock().unwrap().push(request);
-        if let Some(delay) = self.delay {
-            // 기다리는 동안 멈춰 달라고 하면 바로 끊긴다.
-            let step = std::time::Duration::from_millis(10);
-            let mut waited = std::time::Duration::ZERO;
-            while waited < delay && !self.stopped.lock().unwrap().contains(&run_id) {
-                tokio::time::sleep(step).await;
-                waited += step;
-            }
-        }
-        if self.stopped.lock().unwrap().contains(&run_id) {
+        if self.wait_or_stop(&run_id).await {
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            let mut killed = Self::reply("");
-            killed.reports.clear();
-            killed.error = Some("실행 실패: 프로세스가 끝났다".into());
-            return killed;
+            return Self::killed();
         }
         let events = self.events.lock().unwrap().pop_front().unwrap_or_default();
         if let Some(sink) = sink {
@@ -542,6 +658,37 @@ impl AgentRunner for FakeRunner {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Self::reply("알겠습니다."))
+    }
+
+    async fn run_agent(
+        &self,
+        request: AgentRequest,
+        agent: Arc<crate::agents::AgentRun>,
+    ) -> AgentRunOutcome {
+        use std::sync::atomic::Ordering;
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(now, Ordering::SeqCst);
+        let run_id = request.run_id.clone();
+        self.agent_requests
+            .lock()
+            .unwrap()
+            .push((request, agent.id.clone()));
+        let stopped = self.wait_or_stop(&run_id).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        if stopped {
+            return AgentRunOutcome {
+                response: Self::killed(),
+                ..AgentRunOutcome::error("")
+            };
+        }
+        self.agent_script
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| AgentRunOutcome {
+                response: Self::reply("알겠습니다."),
+                ..AgentRunOutcome::error("")
+            })
     }
 }
 
@@ -631,5 +778,83 @@ mod merge_tests {
         );
         assert_eq!(merged[0].status, ReportStatus::NeedsInput);
         assert!(merge_reports(Vec::new(), &[]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod agent_run_tests {
+    use super::*;
+
+    fn request(run_id: &str) -> AgentRequest {
+        AgentRequest {
+            run_id: run_id.into(),
+            session: SessionStart::New(Uuid::nil()),
+            model: "sonnet".into(),
+            prompt: "조사해 줘".into(),
+            blocks: Vec::new(),
+            events: None,
+            profile: RunProfile::Task,
+            target: None,
+            budget_usd: None,
+            code_mode: false,
+            agents: false,
+        }
+    }
+
+    /// 다른 에이전트를 돌리지 못하는 실행기는 오류 응답을 돌려준다(기본 구현).
+    #[tokio::test]
+    async fn the_default_run_agent_refuses() {
+        struct OnlyLucia;
+        impl AgentRunner for OnlyLucia {
+            async fn run(&self, _request: AgentRequest) -> AgentResponse {
+                FakeRunner::reply("")
+            }
+        }
+        let agent = Arc::new(crate::agents::AgentRun::for_test("scout"));
+        let out = OnlyLucia.run_agent(request("r"), agent).await;
+        assert!(out.response.reports.is_empty());
+        assert!(out.response.error.unwrap().contains("다른 에이전트"));
+        assert_eq!(out.fail, None);
+    }
+
+    #[tokio::test]
+    async fn the_fake_runner_records_agent_runs() {
+        let fake = FakeRunner::default();
+        let agent = Arc::new(crate::agents::AgentRun::for_test("scout"));
+        let out = fake.run_agent(request("r1"), agent.clone()).await;
+        assert_eq!(out.response.single_report().unwrap().summary, "알겠습니다.");
+        assert_eq!(out.fail, None);
+
+        let mut failed = AgentRunOutcome::error("인증: Not logged in");
+        failed.fail = Some(FailKind::Auth);
+        fake.then_agent(failed);
+        let out = fake.run_agent(request("r2"), agent.clone()).await;
+        assert_eq!(out.fail, Some(FailKind::Auth));
+
+        let seen = fake.agent_requests.lock().unwrap();
+        assert_eq!(
+            seen.iter()
+                .map(|(r, a)| (r.run_id.as_str(), a.as_str()))
+                .collect::<Vec<_>>(),
+            [("r1", "scout"), ("r2", "scout")]
+        );
+        assert_eq!(fake.calls(), 0, "Lucia의 실행과 따로 센다");
+    }
+
+    #[tokio::test]
+    async fn the_fake_runner_stops_agent_runs_like_lucia_runs() {
+        let fake = FakeRunner::with_delay(std::time::Duration::from_secs(5));
+        let agent = Arc::new(crate::agents::AgentRun::for_test("scout"));
+        let run = fake.run_agent(request("long"), agent);
+        let stop = async {
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            assert!(fake.stop("long").await);
+        };
+        let (out, ()) = tokio::join!(run, stop);
+        assert!(out.response.error.unwrap().contains("끝났다"));
+        assert_eq!(
+            fake.max_in_flight.load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
     }
 }

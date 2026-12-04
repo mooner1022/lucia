@@ -54,6 +54,9 @@ pub struct Runtime<C> {
     pub repl: Arc<crate::repl::Repl>,
     /// 애드온(제안 addons.md). 데몬이 관리 페이지와 알림에 잇는다.
     pub addons: Arc<crate::addons::Addons>,
+    /// 대화방의 차례와 멈추기를 받는 쪽(결정 0077 단계 3). 데몬이 가져가 에이전트 줄에 잇는다.
+    pub agent_jobs: Option<mpsc::UnboundedReceiver<crate::agents::AgentJob>>,
+    pub agent_stops: Option<mpsc::UnboundedReceiver<crate::agents::RoomStop>>,
 }
 
 pub fn open_store(cfg: &Config) -> anyhow::Result<Arc<Mutex<Store>>> {
@@ -386,6 +389,13 @@ pub async fn build<C: ChannelAdapter>(
         stops: Some(task_stops_tx.clone()),
     };
 
+    // 대화방(결정 0077 단계 3): 도구와 엔진이 같은 통로를 쓴다. 차례와 멈추기는 데몬이 에이전트 줄에서 돌린다.
+    let (agent_rooms, agent_jobs_rx, agent_stops_rx) = crate::agents::RoomAccess::new(
+        store.clone(),
+        crate::agents::AgentEnv::from_config(cfg),
+        tz,
+    );
+
     let actions = actions.unwrap_or_else(|| crate::actions::ActionGate::new(store.clone(), None));
     let tokens = RunTokens::default();
     // 공개 페이지 가져오기(감시·스크립트 fetch): 브라우저 프록시와 같은 검사(차단 목록, 검사한 주소로만 연결).
@@ -607,6 +617,7 @@ pub async fn build<C: ChannelAdapter>(
             android: Some(android_tools),
             repl: Some(repl.clone()),
             addons: Some(addons.clone()),
+            agent_rooms: Some(agent_rooms.clone()),
         },
         reports_tx,
     )
@@ -718,6 +729,7 @@ pub async fn build<C: ChannelAdapter>(
         engine
             .with_calendar_read(calendar_read)
             .with_task_jobs(task_jobs_tx)
+            .with_agent_rooms(Some(agent_rooms))
             .with_self_task_timeout(Duration::from_secs(cfg.sandbox.self_task_timeout_secs))
             .with_dev(dev)
             .with_scripts(Some(scripts))
@@ -779,5 +791,7 @@ pub async fn build<C: ChannelAdapter>(
         app: app_slot,
         repl,
         addons,
+        agent_jobs: Some(agent_jobs_rx),
+        agent_stops: Some(agent_stops_rx),
     })
 }

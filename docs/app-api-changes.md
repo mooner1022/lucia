@@ -6,6 +6,120 @@
 
 ---
 
+## 2026-12-04: 멀티 에이전트(결정 0077)
+
+Lucia가 다른 에이전트(같은 데몬이 VM 안에서 돌리는 다른 하네스·캐릭터)에게 일을 맡기거나 묻게 됐다. **사용자와 말하는 것은 Lucia뿐이라 앱의 대화는 그대로다.** 앱에는 에이전트 목록과 에이전트끼리의 대화방을 **읽기만** 하는 길이 더해졌다. 모두 더하기라 판은 2 그대로이고, 고치지 않은 앱도 그대로 동작한다.
+
+### 한눈에
+
+| 무엇 | 전 | 후 |
+|---|---|---|
+| 에이전트 목록(사양서 6.10, 8.11) | 없음 | `agents.list` 메서드와 `GET /v1/agents`: 맨 앞은 Lucia(`main: true`), 그다음 지우지 않은 에이전트. 이름·서열·한 줄 소개·상태·그림 |
+| 에이전트 그림(8.12) | 없음 | `GET /v1/agents/{id}/avatar/{file}`. 머리·캐시는 프로필 그림(8.8)과 같다. Lucia의 그림은 그대로 `/v1/profile/avatar/{id}` |
+| 맡은 일 `tasks.list`(6.9) | 맡은 이가 늘 Lucia | 항목마다 `agent`(다른 에이전트가 맡은 작업이면 `{id, name}`, 아니면 `null`)와 `room`(이어진 대화방 id 또는 `null`) |
+| 대화방(6.11) | 관리 화면에만 | `rooms.list`(방 목록, 커서 쪽 나누기)와 `rooms.get`(방 하나와 말, 말 id 쪽 나누기). 읽기만 |
+| 번호 없는 프레임(5.5) | `tasks` 등 | `agents`(등록부가 바뀜), `rooms`(방 목록이나 말이 바뀜). 내용 없음, 10초에 한 번까지 |
+| `welcome`(5.3) | | `capabilities.agents: true`, `methods`에 `agents.list`·`rooms.get`·`rooms.list` |
+| 범위(3.4) | | 기본 권한에 "에이전트·대화방 보기". 새 범위는 없다 |
+| 메서드 오류(15.2) | | `not_found`(없는 대화방) |
+| 대화(`history`, `text` 등) | | **바뀌지 않는다** |
+| 프로토콜 판 | 2 | 2 |
+
+### 새 모양
+
+**`agents.list`(사양서 6.10).** `GET /v1/agents`도 같은 답이다.
+
+```json
+{"agents": [
+  {"id": "lucia", "name": "Lucia", "main": true, "rank": "main", "rank_label": "주", "one_line": null,
+   "status": "on", "status_label": "켜짐",
+   "avatar": {"id": "a_cfc0dacd5dcd71abf496c418", "url": "/v1/profile/avatar/a_cfc0dacd5dcd71abf496c418",
+              "mime": "image/png", "width": 800, "height": 800, "size": 579183, "updated_at": "2026-11-20T04:43:07Z"}},
+  {"id": "scout", "name": "스카우트", "main": false, "rank": "subordinate", "rank_label": "하위",
+   "one_line": "웹에서 값을 찾아 표로 정리한다.", "status": "on", "status_label": "켜짐", "avatar": null}]}
+```
+
+- `rank`: `main`(Lucia), `superior`(상위, 조언자), `subordinate`(하위, 맡은 일을 한다). `status`: `on`, `off`, `attention`(확인 필요). 이름 글(`*_label`)은 데몬이 준다.
+- `avatar`는 프로필 그림의 꼴에 `url`(받을 경로)이 더해진 것이다. `avatar.id`를 캐시 키로 쓴다.
+- 소개서의 나머지·모델·권한·한도·캐릭터는 싣지 않는다.
+
+**`tasks.list` 항목(6.9).**
+
+```json
+{"id": "t-5f1c2a9e", "kind": "task", "title": "노트북 세 모델 가격 비교", "state": "running",
+ "note": "두 번째 모델의 가격을 찾는 중", "updated_at": "2026-12-04T01:14:31Z", "quiet": false, "cause": null,
+ "agent": {"id": "scout", "name": "스카우트"}, "room": "r3f9a0c12"}
+```
+
+- `agent`·`room`은 모든 항목에 있다. 목표·후속 조치·Lucia의 작업은 둘 다 `null`.
+
+**`rooms.list` / `rooms.get`(6.11).**
+
+```json
+→ {"type": "call", "id": "c9", "method": "rooms.list", "params": {"open": true, "limit": 20}}
+← {"type": "result", "id": "c9", "ok": true, "data": {"rooms": [
+     {"id": "r3f9a0c12", "agent": {"id": "scout", "name": "스카우트"},
+      "kind": "assign", "kind_label": "맡긴 일", "title": "노트북 세 모델 가격 비교",
+      "root": "human_chat", "root_label": "사람이 대화 중",
+      "status": "running", "status_label": "도는 중", "note": null, "open": true,
+      "cost_usd": 0.42, "budget_usd": 3.0, "turns": 2, "turn_limit": 12,
+      "task": "t-5f1c2a9e", "created_at": "2026-12-04T01:10:00Z", "updated_at": "2026-12-04T01:14:31Z",
+      "closed_at": null,
+      "last": {"at": "2026-12-04T01:14:31Z", "from": {"kind": "agent", "id": "scout", "name": "스카우트"},
+               "kind": "progress", "kind_label": "진행", "line": "두 번째 모델의 가격을 찾는 중"}}],
+    "next": null}}
+
+→ {"type": "call", "id": "c10", "method": "rooms.get", "params": {"id": "r3f9a0c12", "limit": 50}}
+← {"type": "result", "id": "c10", "ok": true, "data": {
+     "room": {"id": "r3f9a0c12", …rooms.list의 방과 같다…},
+     "messages": [
+       {"id": 311, "at": "2026-12-04T01:10:00Z",
+        "from": {"kind": "lucia", "id": "lucia", "name": "Lucia"},
+        "to": {"kind": "agent", "id": "scout", "name": "스카우트"},
+        "kind": "instruction", "kind_label": "맡김",
+        "body": "노트북 세 모델 가격 비교\n\n아래 세 모델의 최저가를 표로 정리해 줘.",
+        "files": [{"id": "f_9c1e0a7b2d4f", "name": "모델.txt", "size": 120, "mime": "text/plain",
+                   "kind": "text", "reachable": true}],
+        "external": false}],
+     "more": false}}
+```
+
+- `rooms.list`: params `agent?`, `open?`(불), `before?`(앞 답의 `next`, 해석하지 않는다), `limit?`(기본 20, 1~50). 열린 방이 먼저, 그 안에서 최근에 바뀐 순. `next`가 `null`이면 마지막 쪽.
+- `rooms.get`: params `id`, `before?`(말 id), `limit?`(기본 50, 1~100). 말은 오래된 것부터, `more`가 참이면 첫 말의 `id`를 `before`로 더 앞을 읽는다(`history`와 같다). 없는 방은 `not_found`.
+- 말의 `from`·`to`: `{kind: lucia|agent|user|daemon, id, name}`. 종류(`kind`)는 `instruction`(맡김), `request`(물음), `message`(말), `question`(질문), `progress`(진행), `report`(보고), `advice`(조언), `user`(사용자의 말), `notice`(데몬 알림).
+- `body`는 가림 필터를 거친 본문 전체(8 KiB까지). `files`는 기록(`history` `shape: 2`)의 파일과 같은 꼴(`reachable`, `gone`)이다.
+
+**프레임(5.5).**
+
+```json
+{"type": "agents"}
+{"type": "rooms"}
+```
+
+### 앱이 할 일
+
+**꼭 할 것**: 없다. 새 필드와 프레임은 모르면 무시하면 된다(4장). 맡은 일은 전처럼 보이고, 다른 에이전트가 맡은 작업도 그 목록에 들어 있다.
+
+**하면 좋은 것**(사양서 12.9, `welcome.capabilities.agents`가 참일 때만)
+
+- [ ] 연결할 때와 `agents` 프레임마다 `agents.list`를 읽어 두고, 그림은 `avatar.id`를 키로 캐시한다(인증 머리를 붙여 받는다).
+- [ ] 맡은 일 목록에서 `agent`가 있는 작업에 맡은 이의 이름·그림을 작게 붙이고, `room`이 있으면 누를 때 대화방 보기로 간다.
+- [ ] 대화방 보기 화면: 목록(열린 방 위, 상태·마지막 말·비용/예산·차례)과 방(말한 이의 이름·그림, 종류 표지, 진행·데몬 알림은 작게). **입력창 없이 읽기만.** 멈추기·끼어들기는 관리 화면에서 한다고 안내한다.
+- [ ] `rooms` 프레임이 오면 보고 있는 것(목록 첫 쪽이나 연 방)을 다시 읽는다. 연 방은 `before` 없이 불러 마지막 말들을 받고 말 `id`로 합친다.
+- [ ] 대화방의 파일은 `reachable: true`인 것만 받기 단추를 보인다.
+
+### 알아 둘 것
+
+- **대화에는 바뀌는 것이 없다.** 다른 에이전트는 사용자와 직접 말하지 않는다. `history`의 `from`은 그대로 `user`·`lucia`·`daemon`이고, `text` 프레임에 다른 에이전트의 이름·그림으로 오는 말은 없다. 맡긴 일의 결과는 Lucia가 판단해 **자기 말로** 전한다(전하지 않고 참조만 할 수도 있다). 대화 타임라인에 다른 에이전트의 말풍선을 그리지 않는다.
+- **끼어들기·멈추기는 나중이다.** 앱에서 방에 말하기, 참여·나가기, 멈추기는 이 판에 없다. 멈추기는 관리 화면에서 한다. 끼어들기는 관리 화면에 먼저 들어가고(계획서 단계 5), 앱에 열 때 다시 알린다.
+- **관리 화면과 같은 기록이다.** 대화방과 말은 관리 화면 "에이전트 → 대화"가 보는 저장소의 기록 그대로다(본문은 가림 필터를 거친다). 실행의 자세한 자취(도구 호출)는 관리 화면에만 있다.
+- 지운 에이전트는 `agents.list`에서 빠지지만 지난 대화방·맡은 일에는 이름이 남는다. 그 그림은 지운 뒤에도 받을 수 있으나 목록에 주소가 없으니, 미리 캐시해 둔 것이 없으면 이름만 보인다.
+- `rooms` 프레임은 10초마다 최근에 바뀐 방 50개를 보고 보낸다. 도는 방의 새 말은 10초 안에 알 수 있다.
+- **[제안]인 값**: 방 목록 한 쪽 20(최대 50), 프레임 간격 10초, 차례 한도 12, 방 예산 3달러, 열린 방 10개.
+- 사양서 머리말, 3.4, 4, 5.3, 5.5, 6.2, 6.9, 6.10(새), 6.11(새), 8.2, 8.11(새), 8.12(새), 12.1, 12.9(새), 14, 15.2, 15.3에 반영했다. 결정 문서는 `docs/decisions/0077-multi-agent-direction.md`다.
+
+---
+
 ## 2026-11-26: 메신저 브리지와 안드로이드 기기(결정 0072·0073)
 
 - **앱은 고칠 것이 없다.** 앱이 받는 프레임·필드·메서드는 바뀌지 않았다. 판은 2 그대로다.

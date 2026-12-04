@@ -42,6 +42,10 @@ pub enum Page {
     Memory,
     Skills,
     Character,
+    /// 에이전트(결정 0077 단계 2): Lucia가 일을 맡기는 다른 에이전트의 등록부.
+    Agents,
+    /// 대화(결정 0077 단계 3): 에이전트 대화방 들여다보기와 멈추기.
+    Rooms,
     /// 앱 이모지·스티커(결정 0045).
     Expressions,
     /// 생각 틱과 상황판(결정 0071).
@@ -68,7 +72,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 20] = [
+    pub const ALL: [Page; 22] = [
         Page::Overview,
         Page::Work,
         Page::Automation,
@@ -76,6 +80,8 @@ impl Page {
         Page::Memory,
         Page::Skills,
         Page::Character,
+        Page::Agents,
+        Page::Rooms,
         Page::Expressions,
         Page::Thinking,
         Page::Autonomy,
@@ -103,6 +109,8 @@ impl Page {
             Self::Memory => "/memory",
             Self::Skills => "/skills",
             Self::Character => "/character",
+            Self::Agents => "/agents",
+            Self::Rooms => "/rooms",
             Self::Expressions => "/expressions",
             Self::Thinking => "/thinking",
             Self::Autonomy => "/autonomy",
@@ -129,6 +137,8 @@ impl Page {
             Self::Memory => "기억",
             Self::Skills => "스킬",
             Self::Character => "캐릭터",
+            Self::Agents => "에이전트",
+            Self::Rooms => "대화",
             Self::Expressions => "이모지·스티커",
             Self::Thinking => "생각",
             Self::Autonomy => "자율",
@@ -418,6 +428,27 @@ pub struct Snapshot {
     pub setup: SetupView,
     /// 애드온(제안 addons.md).
     pub addons: super::addons::AddonsView,
+    /// 확인 필요인 다른 에이전트(결정 0077 단계 2). 홈 "확인할 것"에 한 줄씩 더한다.
+    pub agents_attention: Vec<AgentAttention>,
+    /// 다른 에이전트가 맡은 작업의 대화방(결정 0077 단계 3). JSON에는 싣지 않는다: `tasks_open[i].ui`가 방 길로 푼다.
+    #[serde(skip)]
+    pub task_rooms: Vec<TaskRoom>,
+}
+
+/// 맡은 작업 하나와 그 대화방.
+#[derive(Debug, Clone, Default)]
+pub struct TaskRoom {
+    pub task: String,
+    pub room: String,
+    pub agent_name: String,
+}
+
+/// 확인 필요인 에이전트 하나.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct AgentAttention {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
 }
 
 /// 이미지 생성(결정 0046).
@@ -701,6 +732,14 @@ pub fn activity_label(kind: &str) -> &'static str {
         "login_recipe" => "로그인 레시피",
         "login_approval" => "로그인: 다른 기기 승인",
         "login_via" => "로그인 수단",
+        // 에이전트(결정 0077 단계 2).
+        "agent_create" => "에이전트 만듦",
+        "agent_edit" => "에이전트 고침",
+        "agent_enable" => "에이전트 켜기",
+        "agent_disable" => "에이전트 끔",
+        "agent_delete" => "에이전트 지움",
+        "agent_check" => "에이전트 점검",
+        "agent_greet" => "에이전트 인사",
         // 화면 넘겨받기(결정 0017, 0080 C4).
         "handover_start" => "넘겨받기 시작",
         "handover_end" => "넘겨받기 끝",
@@ -941,6 +980,17 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
             Tone::Warn,
             format!("지난 24시간 동안 Discord로 보내지 못한 알림 {undelivered}건"),
             Page::Activity,
+        );
+    }
+    for a in &s.agents_attention {
+        add(
+            Tone::Warn,
+            if a.reason.is_empty() {
+                format!("에이전트 ‘{}’ 확인 필요", a.name)
+            } else {
+                format!("에이전트 ‘{}’ 확인 필요: {}", a.name, a.reason)
+            },
+            Page::Agents,
         );
     }
     if let Some(run) = &s.last_backup

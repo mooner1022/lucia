@@ -1186,6 +1186,7 @@ fn the_execute_tool_is_listed_only_in_code_mode_sessions() {
         target: None,
         budget_usd: None,
         code_mode: true,
+        agents: false,
     };
     assert!(request.grants().allows("repl"));
     let briefing = crate::agent::AgentRequest {

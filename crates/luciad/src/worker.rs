@@ -246,6 +246,7 @@ pub async fn run_worker<R, C, S, F>(
                 engine.rearm_routines();
                 engine.rearm_goals();
                 engine.expire_stale_tasks();
+                engine.expire_stale_agent_rooms();
                 engine.resume_card_waits();
                 if let Err(err) = engine.flush_notices().await {
                     tracing::warn!(%err, "소식 묶음을 보내지 못했다");
@@ -618,6 +619,12 @@ where
         Err(err) => engine.record_last_run(actions::PRECHECK, false, &format!("{err:#}")),
     };
     match action {
+        // 다른 에이전트의 말로 Lucia를 깨운다(결정 0077 단계 3). 사람의 대화가 끝난 뒤 이 줄에서.
+        crate::agents::rooms::WAKE_ACTION => {
+            let room = payload["room"].as_str().unwrap_or("");
+            let message = payload["message"].as_i64().unwrap_or(0);
+            engine.run_agent_wake(room, message).await
+        }
         actions::MORNING_BRIEFING => {
             let checked = engine.run_prechecks(&mut sources()).await;
             precheck(&checked);

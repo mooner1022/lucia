@@ -57,6 +57,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "chat" => "대화가 조용해짐",
         "node" => "하루의 마디",
         "manual" => "직접 깨움",
+        "agent" => "에이전트의 말",
         _ => "깨움",
     }
 }
@@ -634,7 +635,22 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             .ponder_exchange(p, turn, &run_id, session, new_session, &wakes, started)
             .await
         {
-            Ok(run) => Ok(run),
+            Ok(run) => {
+                // 다른 에이전트의 말로 깬 턴(결정 0077 단계 3): 그 방에 더 말하지 않았으면 결과를 받은 것으로 닫는다.
+                if run.turn.outcome != "failed" {
+                    for w in &wakes {
+                        if let Some((room, msg)) = w
+                            .key
+                            .strip_prefix("room:")
+                            .and_then(|k| k.split_once(':'))
+                            .and_then(|(r, m)| Some((r, m.parse::<i64>().ok()?)))
+                        {
+                            self.settle_agent_room(room, msg, Some(&run_id));
+                        }
+                    }
+                }
+                Ok(run)
+            }
             Err(err) => {
                 // 기록을 닫는다(쓴 것이 없으니 깨움은 한 번 다시 기다린다).
                 let now = self.clock.now();
@@ -985,6 +1001,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             .block(&crate::goals::context_block(&store, now, tz))
             .block(&crate::attention::context_block(&store, tz))
             .block(&bounds_block)
+            // 다른 에이전트(결정 0077 단계 3): 있을 때만.
+            .block(&self.agents_block(&store))
             .block(&crate::lessons::block_for(
                 &store,
                 "ponder",

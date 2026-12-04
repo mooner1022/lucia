@@ -248,6 +248,20 @@
         "tab_label": "캐릭터"
       },
       {
+        "key": "agents",
+        "label": "에이전트",
+        "nav_label": "에이전트",
+        "path": "/agents",
+        "tab_label": "에이전트"
+      },
+      {
+        "key": "rooms",
+        "label": "대화",
+        "nav_label": "대화",
+        "path": "/rooms",
+        "tab_label": "대화"
+      },
+      {
         "key": "expressions",
         "label": "이모지·스티커",
         "nav_label": "이모지·스티커",
@@ -488,6 +502,11 @@
     {
       "page": "/activity",
       "text": "지난 24시간 동안 Discord로 보내지 못한 알림 1건",
+      "tone": "warn"
+    },
+    {
+      "page": "/agents",
+      "text": "에이전트 ‘qz-agent-attention-name’ 확인 필요: qz-agent-attention-reason",
       "tone": "warn"
     },
     {
@@ -1323,6 +1342,13 @@
         }
       ]
     },
+    "agents_attention": [
+      {
+        "id": "searcher",
+        "name": "qz-agent-attention-name",
+        "reason": "qz-agent-attention-reason"
+      }
+    ],
     "alerts": [
       {
         "at": "2026-11-16T09:30:00Z",
@@ -3207,6 +3233,7 @@
     "task_channel": "1234567890123456789",
     "tasks_closed": [
       {
+        "agent": "coder",
         "base": null,
         "brief": "qz-task-done-brief",
         "cause": "",
@@ -3227,12 +3254,15 @@
         "thread": false,
         "title": "qz-task-done-title",
         "ui": {
+          "agent_name": "qz-agent-coder-name",
+          "room_href": "/rooms/r5e6f7a8b",
           "status_label": "완료",
           "tone": "ok"
         },
         "updated_at": "2026-11-16T09:30:00Z"
       },
       {
+        "agent": "lucia",
         "base": null,
         "brief": "qz-task-failed-brief",
         "cause": "",
@@ -3253,6 +3283,8 @@
         "thread": false,
         "title": "qz-task-failed-title",
         "ui": {
+          "agent_name": null,
+          "room_href": null,
           "status_label": "실패",
           "tone": "warn"
         },
@@ -3261,6 +3293,7 @@
     ],
     "tasks_open": [
       {
+        "agent": "coder",
         "base": null,
         "brief": "qz-task-run-brief",
         "cause": "",
@@ -3281,12 +3314,15 @@
         "thread": true,
         "title": "qz-task-run-title",
         "ui": {
+          "agent_name": "qz-agent-coder-name",
+          "room_href": "/rooms/r1a2b3c4d",
           "status_label": "하는 중",
           "tone": "warn"
         },
         "updated_at": "2026-11-16T09:30:00Z"
       },
       {
+        "agent": "lucia",
         "base": null,
         "brief": "qz-task-wait-brief",
         "cause": "",
@@ -3307,6 +3343,8 @@
         "thread": false,
         "title": "qz-task-wait-title",
         "ui": {
+          "agent_name": null,
+          "room_href": null,
           "status_label": "승인 대기",
           "tone": "warn"
         },

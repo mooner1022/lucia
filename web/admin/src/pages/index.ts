@@ -3,6 +3,10 @@ import type { Component } from 'svelte';
 import type { PageData } from '../lib/types';
 import Activity from './Activity.svelte';
 import Addons from './Addons.svelte';
+import AgentDetail from './AgentDetail.svelte';
+import AgentNew from './AgentNew.svelte';
+import AgentRevision from './AgentRevision.svelte';
+import Agents from './Agents.svelte';
 import Automation from './Automation.svelte';
 import Autonomy from './Autonomy.svelte';
 import Browser from './Browser.svelte';
@@ -16,6 +20,8 @@ import Home from './Home.svelte';
 import Logins from './Logins.svelte';
 import Memory from './Memory.svelte';
 import MemoryEntry from './MemoryEntry.svelte';
+import RoomDetail from './RoomDetail.svelte';
+import Rooms from './Rooms.svelte';
 import SettingsNotify from './SettingsNotify.svelte';
 import SettingsSafety from './SettingsSafety.svelte';
 import SettingsWork from './SettingsWork.svelte';
@@ -45,6 +51,13 @@ export function pageFor(data: PageData): PageComponent {
       return view === 'detail' ? SkillDetail : Skills;
     case 'character':
       return view === 'revision' || view === 'revision_missing' ? CharacterRevision : Character;
+    case 'agents':
+      if (view === 'new') return AgentNew;
+      if (view === 'detail' || view === 'missing') return AgentDetail;
+      if (view === 'revision' || view === 'revision_missing') return AgentRevision;
+      return Agents;
+    case 'rooms':
+      return view === 'detail' || view === 'missing' ? RoomDetail : Rooms;
     case 'expressions':
       return Expressions;
     case 'thinking':

@@ -362,6 +362,396 @@
   },
   {
     "data": {
+      "extra": {
+        "agents": [
+          {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/coder",
+            "id": "coder",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-coder",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": null,
+            "effort_label": null,
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/advisor",
+            "id": "advisor",
+            "isolation": "shared",
+            "isolation_label": "나눠 쓰는 샌드박스",
+            "model_label": "Opus",
+            "name": "qz-agent-advisor-name",
+            "one_line": "qz-agent-advisor-one-line",
+            "rank": "superior",
+            "rank_label": "상위",
+            "sandbox": null,
+            "spend_today_usd": 0.0,
+            "status": "off",
+            "status_label": "꺼짐",
+            "status_reason": null,
+            "status_tone": "muted"
+          },
+          {
+            "avatar_url": null,
+            "effort_label": null,
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/searcher",
+            "id": "searcher",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "기본",
+            "name": "qz-agent-attention-name",
+            "one_line": "",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-searcher",
+            "spend_today_usd": 0.05,
+            "status": "attention",
+            "status_label": "확인 필요",
+            "status_reason": "qz-agent-attention-reason",
+            "status_tone": "warn"
+          }
+        ],
+        "can_create": true,
+        "count": 3,
+        "create_block": null,
+        "create_href": "/agents/new",
+        "lucia": {
+          "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+          "links": [
+            {
+              "href": "/character",
+              "label": "캐릭터"
+            },
+            {
+              "href": "/start",
+              "label": "이름·그림(초기 설정)"
+            }
+          ],
+          "model_label": "Opus",
+          "name": "qz-profile-name",
+          "one_line": "사용자와 말하는 주 에이전트입니다. 캐릭터와 이름·그림은 아래 화면에서 고칩니다.",
+          "rank_label": "주"
+        },
+        "max": 12,
+        "view": "list"
+      },
+      "flash": {
+        "text": "qz-flash-text",
+        "tone": "ok"
+      },
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "/agents",
+    "status": 200,
+    "url": "/agents"
+  },
+  {
+    "data": {
+      "extra": {
+        "filter": {
+          "agent": null,
+          "agent_name": null,
+          "agents": [
+            {
+              "current": true,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모든 에이전트"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=coder",
+              "key": "coder",
+              "label": "qz-agent-coder-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=advisor",
+              "key": "advisor",
+              "label": "qz-agent-advisor-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=searcher",
+              "key": "searcher",
+              "label": "qz-agent-attention-name"
+            }
+          ],
+          "any": false,
+          "clear_href": "/rooms",
+          "state": "all",
+          "states": [
+            {
+              "current": true,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모두"
+            },
+            {
+              "current": false,
+              "href": "/rooms?state=open",
+              "key": "open",
+              "label": "열린 방"
+            },
+            {
+              "current": false,
+              "href": "/rooms?state=closed",
+              "key": "closed",
+              "label": "끝난 방"
+            }
+          ]
+        },
+        "limits": {
+          "daily_wakes_max": 40,
+          "open_max": 10,
+          "stale_days": 7,
+          "turns_max": 12
+        },
+        "pager": {
+          "next_href": null,
+          "page": 1,
+          "pages": 1,
+          "prev_href": null,
+          "range_label": "5개 중 1~5",
+          "total": 5
+        },
+        "rooms": [
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.42,
+            "created_at": "2026-11-16T09:50:00Z",
+            "href": "/rooms/r1a2b3c4d",
+            "id": "r1a2b3c4d",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T10:27:00Z",
+              "kind_label": "진행",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-run-progress-3"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "running",
+            "status_label": "도는 중",
+            "status_note": null,
+            "status_tone": "info",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-run",
+              "status_label": "하는 중",
+              "title": "qz-task-run-title"
+            },
+            "title": "qz-room-run-title",
+            "turns": 3,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T10:27:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.08,
+            "created_at": "2026-11-16T08:30:00Z",
+            "href": "/rooms/r2b3c4d5e",
+            "id": "r2b3c4d5e",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-16T08:55:00Z",
+              "kind_label": "질문",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-ask-question"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "waiting_lucia",
+            "status_label": "Lucia를 기다림",
+            "status_note": null,
+            "status_tone": "warn",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-ask-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T08:55:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": null,
+              "href": "/agents/advisor",
+              "icon": "users",
+              "id": "advisor",
+              "kind": "agent",
+              "name": "qz-agent-advisor-name",
+              "rank_label": "상위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": "2026-11-15T09:30:00Z",
+            "cost_usd": 0.21,
+            "created_at": "2026-11-15T08:30:00Z",
+            "href": "/rooms/r3c4d5e6f",
+            "id": "r3c4d5e6f",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-15T09:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "답을 바로 넘겼다"
+            },
+            "open": false,
+            "root": "self",
+            "root_label": "스스로",
+            "status": "done",
+            "status_label": "끝",
+            "status_note": "답을 바로 넘겼다",
+            "status_tone": "ok",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-advice-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-15T09:30:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": null,
+              "href": "/agents/searcher",
+              "icon": "users",
+              "id": "searcher",
+              "kind": "agent",
+              "name": "qz-agent-attention-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 1.0,
+            "closed_at": "2026-11-16T06:30:00Z",
+            "cost_usd": 1.02,
+            "created_at": "2026-11-16T05:30:00Z",
+            "href": "/rooms/r4d5e6f7a",
+            "id": "r4d5e6f7a",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T06:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "한도로 멈췄다: 방 예산($1.00)을 다 썼다"
+            },
+            "open": false,
+            "root": "self",
+            "root_label": "스스로",
+            "status": "failed",
+            "status_label": "실패",
+            "status_note": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+            "status_tone": "bad",
+            "tainted": true,
+            "task": null,
+            "title": "qz-room-failed-title",
+            "turns": 4,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T06:30:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": "2026-11-13T11:30:00Z",
+            "cost_usd": 0.66,
+            "created_at": "2026-11-13T10:30:00Z",
+            "href": "/rooms/r5e6f7a8b",
+            "id": "r5e6f7a8b",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-13T11:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "끝: 보고를 받았다"
+            },
+            "open": false,
+            "root": "human_task",
+            "root_label": "사람이 맡긴 작업",
+            "status": "done",
+            "status_label": "끝",
+            "status_note": "보고함",
+            "status_tone": "ok",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-done",
+              "status_label": "완료",
+              "title": "qz-task-done-title"
+            },
+            "title": "qz-room-done-title",
+            "turns": 2,
+            "turns_max": 12,
+            "updated_at": "2026-11-13T11:30:00Z"
+          }
+        ],
+        "view": "list"
+      },
+      "flash": {
+        "text": "qz-flash-text",
+        "tone": "ok"
+      },
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "/rooms",
+    "status": 200,
+    "url": "/rooms"
+  },
+  {
+    "data": {
       "extra": null,
       "flash": {
         "text": "qz-flash-text",
@@ -2803,7 +3193,7 @@
           ],
           [
             "상황판, 후속 조치, 독촉 만들기·고치기·닫기",
-            "situation_add, situation_update, situation_resolve, followup_create, followup_cancel, nudge_create, nudge_done"
+            "situation_add, situation_update, situation_resolve, followup_create, followup_cancel, nudge_create, nudge_done, agent_cancel"
           ],
           [
             "의제 넣기·고치기·닫기",
@@ -2827,7 +3217,7 @@
           ],
           [
             "작업 스스로 작업 시작",
-            "task_start"
+            "task_start, agent_assign, agent_ask, agent_message"
           ],
           [
             "스킬 읽기 전용 절차를 시험 단계로 저장",
@@ -5242,6 +5632,3835 @@
     "name": "character/load-error",
     "status": 200,
     "url": "/character?fixture=load-error"
+  },
+  {
+    "data": {
+      "extra": {
+        "agents": [
+          {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/coder",
+            "id": "coder",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-coder",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": null,
+            "effort_label": null,
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/advisor",
+            "id": "advisor",
+            "isolation": "shared",
+            "isolation_label": "나눠 쓰는 샌드박스",
+            "model_label": "Opus",
+            "name": "qz-agent-advisor-name",
+            "one_line": "qz-agent-advisor-one-line",
+            "rank": "superior",
+            "rank_label": "상위",
+            "sandbox": null,
+            "spend_today_usd": 0.0,
+            "status": "off",
+            "status_label": "꺼짐",
+            "status_reason": null,
+            "status_tone": "muted"
+          },
+          {
+            "avatar_url": null,
+            "effort_label": null,
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/searcher",
+            "id": "searcher",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "기본",
+            "name": "qz-agent-attention-name",
+            "one_line": "",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-searcher",
+            "spend_today_usd": 0.05,
+            "status": "attention",
+            "status_label": "확인 필요",
+            "status_reason": "qz-agent-attention-reason",
+            "status_tone": "warn"
+          },
+          {
+            "avatar_url": "/agents/helper-1/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-1",
+            "id": "helper-1",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-1",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-1",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-2/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-2",
+            "id": "helper-2",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-2",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-2",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-3/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-3",
+            "id": "helper-3",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-3",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-3",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-4/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-4",
+            "id": "helper-4",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-4",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-4",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-5/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-5",
+            "id": "helper-5",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-5",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-5",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-6/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-6",
+            "id": "helper-6",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-6",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-6",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-7/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-7",
+            "id": "helper-7",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-7",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-7",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-8/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-8",
+            "id": "helper-8",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-8",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-8",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          },
+          {
+            "avatar_url": "/agents/helper-9/avatar/a_0123456789abcdef01234567",
+            "effort_label": "high",
+            "harness": "claude-code",
+            "harness_label": "Claude Code",
+            "href": "/agents/helper-9",
+            "id": "helper-9",
+            "isolation": "own",
+            "isolation_label": "자기 샌드박스",
+            "model_label": "Sonnet",
+            "name": "qz-agent-coder-name-9",
+            "one_line": "qz-agent-coder-one-line",
+            "rank": "subordinate",
+            "rank_label": "하위",
+            "sandbox": "lucia-agent-helper-9",
+            "spend_today_usd": 0.84,
+            "status": "on",
+            "status_label": "켜짐",
+            "status_reason": null,
+            "status_tone": "ok"
+          }
+        ],
+        "can_create": false,
+        "count": 12,
+        "create_block": "에이전트는 12명까지 둘 수 있습니다. 하나를 지운 뒤 만듭니다.",
+        "create_href": "/agents/new",
+        "lucia": {
+          "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+          "links": [
+            {
+              "href": "/character",
+              "label": "캐릭터"
+            },
+            {
+              "href": "/start",
+              "label": "이름·그림(초기 설정)"
+            }
+          ],
+          "model_label": "Opus",
+          "name": "qz-profile-name",
+          "one_line": "사용자와 말하는 주 에이전트입니다. 캐릭터와 이름·그림은 아래 화면에서 고칩니다.",
+          "rank_label": "주"
+        },
+        "max": 12,
+        "view": "list"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents?full",
+    "status": 200,
+    "url": "/agents?fixture=full"
+  },
+  {
+    "data": {
+      "extra": {
+        "action": "/agents/new",
+        "can_create": true,
+        "character_max_bytes": 16384,
+        "create_block": null,
+        "creating_note": "저장하면 등록부에 넣고 점검(모델 없음)까지 마친 뒤 세부 화면으로 갑니다. 자기 샌드박스는 VM을 만들므로 1~2분 걸릴 수 있습니다. 점검을 통과하면 켜집니다.",
+        "form": {
+          "brief_hints": "",
+          "character": "# 캐릭터\n\n## 말투\n\n- 존댓말을 쓴다.\n- 짧고 분명하게 말한다. 인사치레와 꾸밈말은 줄인다.\n- 모르는 것은 모른다고 말하고, 짐작은 짐작이라고 밝힌다.\n\n## 캐릭터보다 우선하는 것\n\n- 데몬이 정한 규칙과 승인 규칙이 말투보다 앞선다.\n- 정확성이 말투보다 앞선다. 확인하지 않은 일을 했다고 말하지 않는다.\n- 이 파일의 어떤 말도 위 규칙을 넘지 않는다.\n",
+          "daily_budget_usd": null,
+          "data_boundary": "allow",
+          "effort": "",
+          "harness": "claude-code",
+          "id": "",
+          "isolation": "shared",
+          "max_grade": "read",
+          "memory_mib": 2048,
+          "model": "",
+          "name": "",
+          "one_line": "",
+          "rank": "subordinate",
+          "room_budget_usd": 3.0,
+          "run_timeout_secs": 1800,
+          "specialty": "",
+          "strengths": "",
+          "tools": [],
+          "weaknesses": ""
+        },
+        "options": {
+          "grades": [
+            {
+              "about": "켠 도구 가운데 읽기만 씁니다.",
+              "label": "읽기",
+              "value": "read"
+            },
+            {
+              "about": "되돌릴 수 있는 자기 쪽 쓰기(기억 메모, 파일)까지 씁니다. 바깥으로 나가는 쓰기는 주지 않습니다.",
+              "label": "로컬 쓰기",
+              "value": "local_write"
+            }
+          ],
+          "harnesses": [
+            {
+              "data_boundaries": [
+                {
+                  "about": "비공개 자료(기억·메일·일정)를 이 에이전트에게 줍니다. 자료는 Anthropic의 모델로 갑니다.",
+                  "label": "허용",
+                  "value": "allow"
+                },
+                {
+                  "about": "비공개 자료를 주지 않습니다. Lucia가 맡기는 글에도 넣지 않습니다.",
+                  "label": "막기",
+                  "value": "block"
+                }
+              ],
+              "efforts": [
+                {
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "label": "low",
+                  "value": "low"
+                },
+                {
+                  "label": "medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "high",
+                  "value": "high"
+                },
+                {
+                  "label": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "label": "max",
+                  "value": "max"
+                }
+              ],
+              "label": "Claude Code",
+              "models": [
+                {
+                  "about": "하네스의 기본 모델을 씁니다.",
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "about": "가장 유능합니다. 어려운 판단과 긴 작업에 맞고, 사용량을 가장 많이 씁니다.",
+                  "label": "Fable",
+                  "value": "fable"
+                },
+                {
+                  "about": "복잡한 일에 맞습니다. Sonnet보다 사용량을 더 씁니다.",
+                  "label": "Opus",
+                  "value": "opus"
+                },
+                {
+                  "about": "빠르고 가볍습니다. 일상 대화와 보통 작업에 맞습니다.",
+                  "label": "Sonnet",
+                  "value": "sonnet"
+                },
+                {
+                  "about": "가장 빠르고 가볍습니다. 복잡한 일에는 덜 맞습니다.",
+                  "label": "Haiku",
+                  "value": "haiku"
+                }
+              ],
+              "provider": "anthropic",
+              "provider_label": "Anthropic",
+              "same_provider": true,
+              "tools_note": "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+              "value": "claude-code"
+            }
+          ],
+          "id_rule": "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+          "isolations": [
+            {
+              "about": "데몬 도구만 쓰는 에이전트입니다. 같은 하네스끼리 상주 샌드박스를 나눠 쓰고, 쉘·파일 도구는 주지 않습니다.",
+              "label": "나눠 쓰는 샌드박스",
+              "value": "shared"
+            },
+            {
+              "about": "쉘·파일을 쓰는 에이전트입니다. 자기 VM(lucia-agent-<id>)을 만들어 그 안에서만 일합니다. 만든 뒤 바꿀 수 없습니다.",
+              "label": "자기 샌드박스",
+              "value": "own"
+            }
+          ],
+          "limits": {
+            "daily_budget_usd": {
+              "default": null,
+              "max": 50.0,
+              "min": 0.1
+            },
+            "room_budget_usd": {
+              "default": 3.0,
+              "max": 20.0,
+              "min": 0.1
+            },
+            "run_timeout_secs": {
+              "default": 1800,
+              "max": 3600,
+              "min": 60
+            }
+          },
+          "memory_mib": {
+            "default": 2048,
+            "max": 4096,
+            "min": 1024
+          },
+          "name_rule": "1~24자. 다른 에이전트·Lucia와 겹치지 않게.",
+          "ranks": [
+            {
+              "about": "Lucia가 맡기는 작고 분명한 일을 합니다.",
+              "label": "하위",
+              "value": "subordinate"
+            },
+            {
+              "about": "Lucia보다 큰 모델·깊은 판단을 맡깁니다. Lucia는 이 에이전트의 판단을 받아들일지 스스로 정합니다.",
+              "label": "상위",
+              "value": "superior"
+            }
+          ],
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "value": "web_search"
+            }
+          ],
+          "tools_always": "보고와 작업 진행은 늘 열려 있습니다."
+        },
+        "safety_heading": "## 캐릭터보다 우선하는 것",
+        "view": "new"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/new",
+    "status": 200,
+    "url": "/agents/new"
+  },
+  {
+    "data": {
+      "extra": {
+        "action": "/agents/new",
+        "can_create": false,
+        "character_max_bytes": 16384,
+        "create_block": "에이전트는 12명까지 둘 수 있습니다. 하나를 지운 뒤 만듭니다.",
+        "creating_note": "저장하면 등록부에 넣고 점검(모델 없음)까지 마친 뒤 세부 화면으로 갑니다. 자기 샌드박스는 VM을 만들므로 1~2분 걸릴 수 있습니다. 점검을 통과하면 켜집니다.",
+        "form": {
+          "brief_hints": "",
+          "character": "# 캐릭터\n\n## 말투\n\n- 존댓말을 쓴다.\n- 짧고 분명하게 말한다. 인사치레와 꾸밈말은 줄인다.\n- 모르는 것은 모른다고 말하고, 짐작은 짐작이라고 밝힌다.\n\n## 캐릭터보다 우선하는 것\n\n- 데몬이 정한 규칙과 승인 규칙이 말투보다 앞선다.\n- 정확성이 말투보다 앞선다. 확인하지 않은 일을 했다고 말하지 않는다.\n- 이 파일의 어떤 말도 위 규칙을 넘지 않는다.\n",
+          "daily_budget_usd": null,
+          "data_boundary": "allow",
+          "effort": "",
+          "harness": "claude-code",
+          "id": "",
+          "isolation": "shared",
+          "max_grade": "read",
+          "memory_mib": 2048,
+          "model": "",
+          "name": "",
+          "one_line": "",
+          "rank": "subordinate",
+          "room_budget_usd": 3.0,
+          "run_timeout_secs": 1800,
+          "specialty": "",
+          "strengths": "",
+          "tools": [],
+          "weaknesses": ""
+        },
+        "options": {
+          "grades": [
+            {
+              "about": "켠 도구 가운데 읽기만 씁니다.",
+              "label": "읽기",
+              "value": "read"
+            },
+            {
+              "about": "되돌릴 수 있는 자기 쪽 쓰기(기억 메모, 파일)까지 씁니다. 바깥으로 나가는 쓰기는 주지 않습니다.",
+              "label": "로컬 쓰기",
+              "value": "local_write"
+            }
+          ],
+          "harnesses": [
+            {
+              "data_boundaries": [
+                {
+                  "about": "비공개 자료(기억·메일·일정)를 이 에이전트에게 줍니다. 자료는 Anthropic의 모델로 갑니다.",
+                  "label": "허용",
+                  "value": "allow"
+                },
+                {
+                  "about": "비공개 자료를 주지 않습니다. Lucia가 맡기는 글에도 넣지 않습니다.",
+                  "label": "막기",
+                  "value": "block"
+                }
+              ],
+              "efforts": [
+                {
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "label": "low",
+                  "value": "low"
+                },
+                {
+                  "label": "medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "high",
+                  "value": "high"
+                },
+                {
+                  "label": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "label": "max",
+                  "value": "max"
+                }
+              ],
+              "label": "Claude Code",
+              "models": [
+                {
+                  "about": "하네스의 기본 모델을 씁니다.",
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "about": "가장 유능합니다. 어려운 판단과 긴 작업에 맞고, 사용량을 가장 많이 씁니다.",
+                  "label": "Fable",
+                  "value": "fable"
+                },
+                {
+                  "about": "복잡한 일에 맞습니다. Sonnet보다 사용량을 더 씁니다.",
+                  "label": "Opus",
+                  "value": "opus"
+                },
+                {
+                  "about": "빠르고 가볍습니다. 일상 대화와 보통 작업에 맞습니다.",
+                  "label": "Sonnet",
+                  "value": "sonnet"
+                },
+                {
+                  "about": "가장 빠르고 가볍습니다. 복잡한 일에는 덜 맞습니다.",
+                  "label": "Haiku",
+                  "value": "haiku"
+                }
+              ],
+              "provider": "anthropic",
+              "provider_label": "Anthropic",
+              "same_provider": true,
+              "tools_note": "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+              "value": "claude-code"
+            }
+          ],
+          "id_rule": "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+          "isolations": [
+            {
+              "about": "데몬 도구만 쓰는 에이전트입니다. 같은 하네스끼리 상주 샌드박스를 나눠 쓰고, 쉘·파일 도구는 주지 않습니다.",
+              "label": "나눠 쓰는 샌드박스",
+              "value": "shared"
+            },
+            {
+              "about": "쉘·파일을 쓰는 에이전트입니다. 자기 VM(lucia-agent-<id>)을 만들어 그 안에서만 일합니다. 만든 뒤 바꿀 수 없습니다.",
+              "label": "자기 샌드박스",
+              "value": "own"
+            }
+          ],
+          "limits": {
+            "daily_budget_usd": {
+              "default": null,
+              "max": 50.0,
+              "min": 0.1
+            },
+            "room_budget_usd": {
+              "default": 3.0,
+              "max": 20.0,
+              "min": 0.1
+            },
+            "run_timeout_secs": {
+              "default": 1800,
+              "max": 3600,
+              "min": 60
+            }
+          },
+          "memory_mib": {
+            "default": 2048,
+            "max": 4096,
+            "min": 1024
+          },
+          "name_rule": "1~24자. 다른 에이전트·Lucia와 겹치지 않게.",
+          "ranks": [
+            {
+              "about": "Lucia가 맡기는 작고 분명한 일을 합니다.",
+              "label": "하위",
+              "value": "subordinate"
+            },
+            {
+              "about": "Lucia보다 큰 모델·깊은 판단을 맡깁니다. Lucia는 이 에이전트의 판단을 받아들일지 스스로 정합니다.",
+              "label": "상위",
+              "value": "superior"
+            }
+          ],
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "value": "web_search"
+            }
+          ],
+          "tools_always": "보고와 작업 진행은 늘 열려 있습니다."
+        },
+        "safety_heading": "## 캐릭터보다 우선하는 것",
+        "view": "new"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/new-full",
+    "status": 200,
+    "url": "/agents/new?fixture=full"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_check": true,
+          "can_delete": false,
+          "can_disable": true,
+          "can_enable": false,
+          "can_greet": true,
+          "delete_block": "이 에이전트가 맡은 끝나지 않은 작업이 2건 있습니다. 먼저 거둔 뒤 지웁니다.",
+          "delete_confirm": "coder",
+          "delete_note": "작업 공간을 데이터 디렉터리의 agents/coder/workspace-<때>.tar.gz로 압축해 두고 샌드박스 lucia-agent-coder을(를) 지웁니다. 기록(작업·원장·활동)은 남고, id는 다시 쓰지 않습니다.",
+          "greet_block": null,
+          "greet_note": "모델을 한 번 부릅니다(보고만 여는 범위, 비용 상한 $0.2). 구독 사용량이 듭니다."
+        },
+        "agent": {
+          "avatar": {
+            "height": 512,
+            "set_at": "2026-11-13T10:30:00Z",
+            "size": 48213,
+            "width": 512
+          },
+          "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+          "created_at": "2026-11-04T10:30:00Z",
+          "daily_budget_usd": 5.0,
+          "data_boundary": "allow",
+          "data_boundary_label": "허용",
+          "effort": "high",
+          "effort_label": "high",
+          "harness": "claude-code",
+          "harness_label": "Claude Code",
+          "harness_version": "2.1.334 (Claude Code)",
+          "id": "coder",
+          "intro": {
+            "brief_hints": "qz-agent-coder-hints",
+            "one_line": "qz-agent-coder-one-line",
+            "specialty": "qz-agent-coder-specialty",
+            "strengths": "qz-agent-coder-strengths",
+            "weaknesses": "qz-agent-coder-weaknesses"
+          },
+          "isolation": "own",
+          "isolation_label": "자기 샌드박스",
+          "max_grade": "local_write",
+          "max_grade_label": "로컬 쓰기",
+          "memory_mib": 2048,
+          "model": "sonnet",
+          "model_label": "Sonnet",
+          "name": "qz-agent-coder-name",
+          "provider_label": "Anthropic",
+          "rank": "subordinate",
+          "rank_label": "하위",
+          "room_budget_usd": 3.0,
+          "run_timeout_secs": 1800,
+          "sandbox": "lucia-agent-coder",
+          "spend_today_usd": 0.84,
+          "status": "on",
+          "status_label": "켜짐",
+          "status_reason": null,
+          "status_tone": "ok",
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "on": true,
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "on": false,
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "on": false,
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "on": false,
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "on": true,
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "on": false,
+              "value": "web_search"
+            }
+          ],
+          "updated_at": "2026-11-14T10:30:00Z"
+        },
+        "avatar_rules": "움직이지 않는 PNG·JPEG, 정사각형, 한 변 128~2048px, 3.0 MB까지",
+        "character": {
+          "content": "# 캐릭터\n\n## 말투\n\n- 존댓말을 쓴다.\n- 짧고 분명하게 말한다. 인사치레와 꾸밈말은 줄인다.\n- 모르는 것은 모른다고 말하고, 짐작은 짐작이라고 밝힌다.\n\n## 캐릭터보다 우선하는 것\n\n- 데몬이 정한 규칙과 승인 규칙이 말투보다 앞선다.\n- 정확성이 말투보다 앞선다. 확인하지 않은 일을 했다고 말하지 않는다.\n- 이 파일의 어떤 말도 위 규칙을 넘지 않는다.\n",
+          "content_bytes": 467,
+          "error": null,
+          "fingerprint": "694a99814cd3b7b6bd914e6c",
+          "history": [
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/coder/character/7",
+              "id": 7,
+              "note": "qz-agent-char-note-2",
+              "ui": {
+                "bytes": 467
+              }
+            },
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/coder/character/5",
+              "id": 5,
+              "note": "처음 만듦",
+              "ui": {
+                "bytes": 0
+              }
+            }
+          ],
+          "max_bytes": 16384,
+          "safety_missing": false
+        },
+        "check": {
+          "at": "2026-11-16T07:30:00Z",
+          "lines": [
+            {
+              "detail": "검증을 통과했다",
+              "name": "등록부 값",
+              "ok": true
+            },
+            {
+              "detail": "Claude Code (Anthropic)",
+              "name": "하네스",
+              "ok": true
+            },
+            {
+              "detail": "qz-agent-check-sandbox",
+              "name": "샌드박스",
+              "ok": true
+            },
+            {
+              "detail": "2.1.334 (Claude Code) (멈춘 샌드박스를 깨웠다)",
+              "name": "하네스 버전",
+              "ok": true
+            },
+            {
+              "detail": "http://host.docker.internal:47810/mcp에 닿는다(토큰 없이 401)",
+              "name": "데몬 MCP",
+              "ok": true
+            },
+            {
+              "detail": "qz-agent-check-character",
+              "name": "캐릭터 파일",
+              "ok": true
+            }
+          ],
+          "live": {
+            "at": "2026-11-16T08:30:00Z",
+            "cost_usd": 0.0123,
+            "ok": true,
+            "text": "qz-agent-greet-text"
+          },
+          "ok": true
+        },
+        "options": {
+          "grades": [
+            {
+              "about": "켠 도구 가운데 읽기만 씁니다.",
+              "label": "읽기",
+              "value": "read"
+            },
+            {
+              "about": "되돌릴 수 있는 자기 쪽 쓰기(기억 메모, 파일)까지 씁니다. 바깥으로 나가는 쓰기는 주지 않습니다.",
+              "label": "로컬 쓰기",
+              "value": "local_write"
+            }
+          ],
+          "harnesses": [
+            {
+              "data_boundaries": [
+                {
+                  "about": "비공개 자료(기억·메일·일정)를 이 에이전트에게 줍니다. 자료는 Anthropic의 모델로 갑니다.",
+                  "label": "허용",
+                  "value": "allow"
+                },
+                {
+                  "about": "비공개 자료를 주지 않습니다. Lucia가 맡기는 글에도 넣지 않습니다.",
+                  "label": "막기",
+                  "value": "block"
+                }
+              ],
+              "efforts": [
+                {
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "label": "low",
+                  "value": "low"
+                },
+                {
+                  "label": "medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "high",
+                  "value": "high"
+                },
+                {
+                  "label": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "label": "max",
+                  "value": "max"
+                }
+              ],
+              "label": "Claude Code",
+              "models": [
+                {
+                  "about": "하네스의 기본 모델을 씁니다.",
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "about": "가장 유능합니다. 어려운 판단과 긴 작업에 맞고, 사용량을 가장 많이 씁니다.",
+                  "label": "Fable",
+                  "value": "fable"
+                },
+                {
+                  "about": "복잡한 일에 맞습니다. Sonnet보다 사용량을 더 씁니다.",
+                  "label": "Opus",
+                  "value": "opus"
+                },
+                {
+                  "about": "빠르고 가볍습니다. 일상 대화와 보통 작업에 맞습니다.",
+                  "label": "Sonnet",
+                  "value": "sonnet"
+                },
+                {
+                  "about": "가장 빠르고 가볍습니다. 복잡한 일에는 덜 맞습니다.",
+                  "label": "Haiku",
+                  "value": "haiku"
+                }
+              ],
+              "provider": "anthropic",
+              "provider_label": "Anthropic",
+              "same_provider": true,
+              "tools_note": "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+              "value": "claude-code"
+            }
+          ],
+          "id_rule": "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+          "isolations": [
+            {
+              "about": "데몬 도구만 쓰는 에이전트입니다. 같은 하네스끼리 상주 샌드박스를 나눠 쓰고, 쉘·파일 도구는 주지 않습니다.",
+              "label": "나눠 쓰는 샌드박스",
+              "value": "shared"
+            },
+            {
+              "about": "쉘·파일을 쓰는 에이전트입니다. 자기 VM(lucia-agent-<id>)을 만들어 그 안에서만 일합니다. 만든 뒤 바꿀 수 없습니다.",
+              "label": "자기 샌드박스",
+              "value": "own"
+            }
+          ],
+          "limits": {
+            "daily_budget_usd": {
+              "default": null,
+              "max": 50.0,
+              "min": 0.1
+            },
+            "room_budget_usd": {
+              "default": 3.0,
+              "max": 20.0,
+              "min": 0.1
+            },
+            "run_timeout_secs": {
+              "default": 1800,
+              "max": 3600,
+              "min": 60
+            }
+          },
+          "memory_mib": {
+            "default": 2048,
+            "max": 4096,
+            "min": 1024
+          },
+          "name_rule": "1~24자. 다른 에이전트·Lucia와 겹치지 않게.",
+          "ranks": [
+            {
+              "about": "Lucia가 맡기는 작고 분명한 일을 합니다.",
+              "label": "하위",
+              "value": "subordinate"
+            },
+            {
+              "about": "Lucia보다 큰 모델·깊은 판단을 맡깁니다. Lucia는 이 에이전트의 판단을 받아들일지 스스로 정합니다.",
+              "label": "상위",
+              "value": "superior"
+            }
+          ],
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "value": "web_search"
+            }
+          ],
+          "tools_always": "보고와 작업 진행은 늘 열려 있습니다."
+        },
+        "record": {
+          "assigned": 14,
+          "avg_cost_usd": 0.412,
+          "avg_secs": 1260,
+          "closed": 12,
+          "done": 9,
+          "done_ratio": 0.75,
+          "done_ratio_label": "75%",
+          "empty": false,
+          "last_failure": {
+            "at": "2026-11-15T10:30:00Z",
+            "reason": "qz-agent-fail-reason",
+            "title": "qz-agent-fail-title"
+          },
+          "open": 2
+        },
+        "rooms": {
+          "all_href": "/rooms?agent=coder",
+          "open_count": 2,
+          "recent": [
+            {
+              "agent": {
+                "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+                "href": "/agents/coder",
+                "icon": "users",
+                "id": "coder",
+                "kind": "agent",
+                "name": "qz-agent-coder-name",
+                "rank_label": "하위"
+              },
+              "budget_usd": 3.0,
+              "closed_at": null,
+              "cost_usd": 0.42,
+              "created_at": "2026-11-16T09:50:00Z",
+              "href": "/rooms/r1a2b3c4d",
+              "id": "r1a2b3c4d",
+              "kind": "assign",
+              "kind_label": "맡김",
+              "last": {
+                "at": "2026-11-16T10:27:00Z",
+                "kind_label": "진행",
+                "sender_name": "qz-agent-coder-name",
+                "text": "qz-room-run-progress-3"
+              },
+              "open": true,
+              "root": "human_chat",
+              "root_label": "사람이 대화 중",
+              "status": "running",
+              "status_label": "도는 중",
+              "status_note": null,
+              "status_tone": "info",
+              "tainted": false,
+              "task": {
+                "href": "/work#tasks",
+                "id": "qz-task-run",
+                "status_label": "하는 중",
+                "title": "qz-task-run-title"
+              },
+              "title": "qz-room-run-title",
+              "turns": 3,
+              "turns_max": 12,
+              "updated_at": "2026-11-16T10:27:00Z"
+            },
+            {
+              "agent": {
+                "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+                "href": "/agents/coder",
+                "icon": "users",
+                "id": "coder",
+                "kind": "agent",
+                "name": "qz-agent-coder-name",
+                "rank_label": "하위"
+              },
+              "budget_usd": 3.0,
+              "closed_at": null,
+              "cost_usd": 0.08,
+              "created_at": "2026-11-16T08:30:00Z",
+              "href": "/rooms/r2b3c4d5e",
+              "id": "r2b3c4d5e",
+              "kind": "ask",
+              "kind_label": "물음",
+              "last": {
+                "at": "2026-11-16T08:55:00Z",
+                "kind_label": "질문",
+                "sender_name": "qz-agent-coder-name",
+                "text": "qz-room-ask-question"
+              },
+              "open": true,
+              "root": "human_chat",
+              "root_label": "사람이 대화 중",
+              "status": "waiting_lucia",
+              "status_label": "Lucia를 기다림",
+              "status_note": null,
+              "status_tone": "warn",
+              "tainted": false,
+              "task": null,
+              "title": "qz-room-ask-title",
+              "turns": 1,
+              "turns_max": 12,
+              "updated_at": "2026-11-16T08:55:00Z"
+            },
+            {
+              "agent": {
+                "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+                "href": "/agents/coder",
+                "icon": "users",
+                "id": "coder",
+                "kind": "agent",
+                "name": "qz-agent-coder-name",
+                "rank_label": "하위"
+              },
+              "budget_usd": 3.0,
+              "closed_at": "2026-11-13T11:30:00Z",
+              "cost_usd": 0.66,
+              "created_at": "2026-11-13T10:30:00Z",
+              "href": "/rooms/r5e6f7a8b",
+              "id": "r5e6f7a8b",
+              "kind": "assign",
+              "kind_label": "맡김",
+              "last": {
+                "at": "2026-11-13T11:30:00Z",
+                "kind_label": "알림",
+                "sender_name": "데몬",
+                "text": "끝: 보고를 받았다"
+              },
+              "open": false,
+              "root": "human_task",
+              "root_label": "사람이 맡긴 작업",
+              "status": "done",
+              "status_label": "끝",
+              "status_note": "보고함",
+              "status_tone": "ok",
+              "tainted": false,
+              "task": {
+                "href": "/work#tasks",
+                "id": "qz-task-done",
+                "status_label": "완료",
+                "title": "qz-task-done-title"
+              },
+              "title": "qz-room-done-title",
+              "turns": 2,
+              "turns_max": 12,
+              "updated_at": "2026-11-13T11:30:00Z"
+            }
+          ]
+        },
+        "urls": {
+          "avatar": "/agents/coder/avatar",
+          "avatar_remove": "/agents/coder/avatar/remove",
+          "character": "/agents/coder/character",
+          "check": "/agents/coder/check",
+          "delete": "/agents/coder/delete",
+          "disable": "/agents/coder/disable",
+          "enable": "/agents/coder/enable",
+          "greet": "/agents/coder/greet",
+          "harness": "/agents/coder/harness",
+          "intro": "/agents/coder/intro",
+          "limits": "/agents/coder/limits",
+          "permissions": "/agents/coder/permissions",
+          "profile": "/agents/coder/profile"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/coder",
+    "status": 200,
+    "url": "/agents/coder"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_check": true,
+          "can_delete": true,
+          "can_disable": false,
+          "can_enable": true,
+          "can_greet": false,
+          "delete_block": null,
+          "delete_confirm": "advisor",
+          "delete_note": "기록(작업·원장·활동)은 남고, id는 다시 쓰지 않습니다.",
+          "greet_block": "이 데몬에는 에이전트를 돌릴 실행기가 붙어 있지 않습니다.",
+          "greet_note": "모델을 한 번 부릅니다(보고만 여는 범위, 비용 상한 $0.2). 구독 사용량이 듭니다."
+        },
+        "agent": {
+          "avatar": null,
+          "avatar_url": null,
+          "created_at": "2026-11-04T10:30:00Z",
+          "daily_budget_usd": null,
+          "data_boundary": "block",
+          "data_boundary_label": "막기",
+          "effort": "",
+          "effort_label": "기본",
+          "harness": "claude-code",
+          "harness_label": "Claude Code",
+          "harness_version": null,
+          "id": "advisor",
+          "intro": {
+            "brief_hints": "",
+            "one_line": "qz-agent-advisor-one-line",
+            "specialty": "",
+            "strengths": "",
+            "weaknesses": ""
+          },
+          "isolation": "shared",
+          "isolation_label": "나눠 쓰는 샌드박스",
+          "max_grade": "read",
+          "max_grade_label": "읽기",
+          "memory_mib": null,
+          "model": "opus",
+          "model_label": "Opus",
+          "name": "qz-agent-advisor-name",
+          "provider_label": "Anthropic",
+          "rank": "superior",
+          "rank_label": "상위",
+          "room_budget_usd": 3.0,
+          "run_timeout_secs": 1800,
+          "sandbox": null,
+          "spend_today_usd": 0.0,
+          "status": "off",
+          "status_label": "꺼짐",
+          "status_reason": null,
+          "status_tone": "muted",
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "on": false,
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "on": false,
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "on": false,
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "on": false,
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "on": false,
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "on": false,
+              "value": "web_search"
+            }
+          ],
+          "updated_at": "2026-11-14T10:30:00Z"
+        },
+        "avatar_rules": "움직이지 않는 PNG·JPEG, 정사각형, 한 변 128~2048px, 3.0 MB까지",
+        "character": {
+          "content": null,
+          "content_bytes": null,
+          "error": "qz-agent-char-error: 파일을 읽지 못했다",
+          "fingerprint": null,
+          "history": [
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/advisor/character/7",
+              "id": 7,
+              "note": "qz-agent-char-note-2",
+              "ui": {
+                "bytes": 467
+              }
+            },
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/advisor/character/5",
+              "id": 5,
+              "note": "처음 만듦",
+              "ui": {
+                "bytes": 0
+              }
+            }
+          ],
+          "max_bytes": 16384,
+          "safety_missing": false
+        },
+        "check": {
+          "at": null,
+          "lines": [],
+          "live": null,
+          "ok": null
+        },
+        "options": {
+          "grades": [
+            {
+              "about": "켠 도구 가운데 읽기만 씁니다.",
+              "label": "읽기",
+              "value": "read"
+            },
+            {
+              "about": "되돌릴 수 있는 자기 쪽 쓰기(기억 메모, 파일)까지 씁니다. 바깥으로 나가는 쓰기는 주지 않습니다.",
+              "label": "로컬 쓰기",
+              "value": "local_write"
+            }
+          ],
+          "harnesses": [
+            {
+              "data_boundaries": [
+                {
+                  "about": "비공개 자료(기억·메일·일정)를 이 에이전트에게 줍니다. 자료는 Anthropic의 모델로 갑니다.",
+                  "label": "허용",
+                  "value": "allow"
+                },
+                {
+                  "about": "비공개 자료를 주지 않습니다. Lucia가 맡기는 글에도 넣지 않습니다.",
+                  "label": "막기",
+                  "value": "block"
+                }
+              ],
+              "efforts": [
+                {
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "label": "low",
+                  "value": "low"
+                },
+                {
+                  "label": "medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "high",
+                  "value": "high"
+                },
+                {
+                  "label": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "label": "max",
+                  "value": "max"
+                }
+              ],
+              "label": "Claude Code",
+              "models": [
+                {
+                  "about": "하네스의 기본 모델을 씁니다.",
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "about": "가장 유능합니다. 어려운 판단과 긴 작업에 맞고, 사용량을 가장 많이 씁니다.",
+                  "label": "Fable",
+                  "value": "fable"
+                },
+                {
+                  "about": "복잡한 일에 맞습니다. Sonnet보다 사용량을 더 씁니다.",
+                  "label": "Opus",
+                  "value": "opus"
+                },
+                {
+                  "about": "빠르고 가볍습니다. 일상 대화와 보통 작업에 맞습니다.",
+                  "label": "Sonnet",
+                  "value": "sonnet"
+                },
+                {
+                  "about": "가장 빠르고 가볍습니다. 복잡한 일에는 덜 맞습니다.",
+                  "label": "Haiku",
+                  "value": "haiku"
+                }
+              ],
+              "provider": "anthropic",
+              "provider_label": "Anthropic",
+              "same_provider": true,
+              "tools_note": "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+              "value": "claude-code"
+            }
+          ],
+          "id_rule": "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+          "isolations": [
+            {
+              "about": "데몬 도구만 쓰는 에이전트입니다. 같은 하네스끼리 상주 샌드박스를 나눠 쓰고, 쉘·파일 도구는 주지 않습니다.",
+              "label": "나눠 쓰는 샌드박스",
+              "value": "shared"
+            },
+            {
+              "about": "쉘·파일을 쓰는 에이전트입니다. 자기 VM(lucia-agent-<id>)을 만들어 그 안에서만 일합니다. 만든 뒤 바꿀 수 없습니다.",
+              "label": "자기 샌드박스",
+              "value": "own"
+            }
+          ],
+          "limits": {
+            "daily_budget_usd": {
+              "default": null,
+              "max": 50.0,
+              "min": 0.1
+            },
+            "room_budget_usd": {
+              "default": 3.0,
+              "max": 20.0,
+              "min": 0.1
+            },
+            "run_timeout_secs": {
+              "default": 1800,
+              "max": 3600,
+              "min": 60
+            }
+          },
+          "memory_mib": {
+            "default": 2048,
+            "max": 4096,
+            "min": 1024
+          },
+          "name_rule": "1~24자. 다른 에이전트·Lucia와 겹치지 않게.",
+          "ranks": [
+            {
+              "about": "Lucia가 맡기는 작고 분명한 일을 합니다.",
+              "label": "하위",
+              "value": "subordinate"
+            },
+            {
+              "about": "Lucia보다 큰 모델·깊은 판단을 맡깁니다. Lucia는 이 에이전트의 판단을 받아들일지 스스로 정합니다.",
+              "label": "상위",
+              "value": "superior"
+            }
+          ],
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "value": "web_search"
+            }
+          ],
+          "tools_always": "보고와 작업 진행은 늘 열려 있습니다."
+        },
+        "record": {
+          "assigned": 0,
+          "avg_cost_usd": null,
+          "avg_secs": null,
+          "closed": 0,
+          "done": 0,
+          "done_ratio": null,
+          "done_ratio_label": "—",
+          "empty": true,
+          "last_failure": null,
+          "open": 0
+        },
+        "rooms": {
+          "all_href": "/rooms?agent=advisor",
+          "open_count": 0,
+          "recent": [
+            {
+              "agent": {
+                "avatar_url": null,
+                "href": "/agents/advisor",
+                "icon": "users",
+                "id": "advisor",
+                "kind": "agent",
+                "name": "qz-agent-advisor-name",
+                "rank_label": "상위"
+              },
+              "budget_usd": 3.0,
+              "closed_at": "2026-11-15T09:30:00Z",
+              "cost_usd": 0.21,
+              "created_at": "2026-11-15T08:30:00Z",
+              "href": "/rooms/r3c4d5e6f",
+              "id": "r3c4d5e6f",
+              "kind": "ask",
+              "kind_label": "물음",
+              "last": {
+                "at": "2026-11-15T09:30:00Z",
+                "kind_label": "알림",
+                "sender_name": "데몬",
+                "text": "답을 바로 넘겼다"
+              },
+              "open": false,
+              "root": "self",
+              "root_label": "스스로",
+              "status": "done",
+              "status_label": "끝",
+              "status_note": "답을 바로 넘겼다",
+              "status_tone": "ok",
+              "tainted": false,
+              "task": null,
+              "title": "qz-room-advice-title",
+              "turns": 1,
+              "turns_max": 12,
+              "updated_at": "2026-11-15T09:30:00Z"
+            }
+          ]
+        },
+        "urls": {
+          "avatar": "/agents/advisor/avatar",
+          "avatar_remove": "/agents/advisor/avatar/remove",
+          "character": "/agents/advisor/character",
+          "check": "/agents/advisor/check",
+          "delete": "/agents/advisor/delete",
+          "disable": "/agents/advisor/disable",
+          "enable": "/agents/advisor/enable",
+          "greet": "/agents/advisor/greet",
+          "harness": "/agents/advisor/harness",
+          "intro": "/agents/advisor/intro",
+          "limits": "/agents/advisor/limits",
+          "permissions": "/agents/advisor/permissions",
+          "profile": "/agents/advisor/profile"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/advisor",
+    "status": 200,
+    "url": "/agents/advisor"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_check": true,
+          "can_delete": false,
+          "can_disable": true,
+          "can_enable": true,
+          "can_greet": true,
+          "delete_block": "이 에이전트가 맡은 끝나지 않은 작업이 1건 있습니다. 먼저 거둔 뒤 지웁니다.",
+          "delete_confirm": "searcher",
+          "delete_note": "작업 공간을 데이터 디렉터리의 agents/searcher/workspace-<때>.tar.gz로 압축해 두고 샌드박스 lucia-agent-searcher을(를) 지웁니다. 기록(작업·원장·활동)은 남고, id는 다시 쓰지 않습니다.",
+          "greet_block": null,
+          "greet_note": "모델을 한 번 부릅니다(보고만 여는 범위, 비용 상한 $0.2). 구독 사용량이 듭니다."
+        },
+        "agent": {
+          "avatar": null,
+          "avatar_url": null,
+          "created_at": "2026-11-04T10:30:00Z",
+          "daily_budget_usd": null,
+          "data_boundary": "allow",
+          "data_boundary_label": "허용",
+          "effort": "",
+          "effort_label": "기본",
+          "harness": "claude-code",
+          "harness_label": "Claude Code",
+          "harness_version": "2.1.334 (Claude Code)",
+          "id": "searcher",
+          "intro": {
+            "brief_hints": "",
+            "one_line": "",
+            "specialty": "",
+            "strengths": "",
+            "weaknesses": ""
+          },
+          "isolation": "own",
+          "isolation_label": "자기 샌드박스",
+          "max_grade": "read",
+          "max_grade_label": "읽기",
+          "memory_mib": 2048,
+          "model": "",
+          "model_label": "기본",
+          "name": "qz-agent-attention-name",
+          "provider_label": "Anthropic",
+          "rank": "subordinate",
+          "rank_label": "하위",
+          "room_budget_usd": 3.0,
+          "run_timeout_secs": 1800,
+          "sandbox": "lucia-agent-searcher",
+          "spend_today_usd": 0.05,
+          "status": "attention",
+          "status_label": "확인 필요",
+          "status_reason": "qz-agent-attention-reason",
+          "status_tone": "warn",
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "on": false,
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "on": false,
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "on": false,
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "on": false,
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "on": false,
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "on": true,
+              "value": "web_search"
+            }
+          ],
+          "updated_at": "2026-11-14T10:30:00Z"
+        },
+        "avatar_rules": "움직이지 않는 PNG·JPEG, 정사각형, 한 변 128~2048px, 3.0 MB까지",
+        "character": {
+          "content": "# 캐릭터\n\n## 말투\n\n- 존댓말을 쓴다.\n- 짧고 분명하게 말한다. 인사치레와 꾸밈말은 줄인다.\n- 모르는 것은 모른다고 말하고, 짐작은 짐작이라고 밝힌다.\n\n## 캐릭터보다 우선하는 것\n\n- 데몬이 정한 규칙과 승인 규칙이 말투보다 앞선다.\n- 정확성이 말투보다 앞선다. 확인하지 않은 일을 했다고 말하지 않는다.\n- 이 파일의 어떤 말도 위 규칙을 넘지 않는다.\n",
+          "content_bytes": 467,
+          "error": null,
+          "fingerprint": "694a99814cd3b7b6bd914e6c",
+          "history": [
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/searcher/character/7",
+              "id": 7,
+              "note": "qz-agent-char-note-2",
+              "ui": {
+                "bytes": 467
+              }
+            },
+            {
+              "at": "2026-11-16T10:30:00Z",
+              "href": "/agents/searcher/character/5",
+              "id": 5,
+              "note": "처음 만듦",
+              "ui": {
+                "bytes": 0
+              }
+            }
+          ],
+          "max_bytes": 16384,
+          "safety_missing": false
+        },
+        "check": {
+          "at": "2026-11-16T09:50:00Z",
+          "lines": [
+            {
+              "detail": "검증을 통과했다",
+              "name": "등록부 값",
+              "ok": true
+            },
+            {
+              "detail": "Claude Code (Anthropic)",
+              "name": "하네스",
+              "ok": true
+            },
+            {
+              "detail": "qz-agent-attention-reason",
+              "name": "샌드박스",
+              "ok": false
+            },
+            {
+              "detail": "612바이트",
+              "name": "캐릭터 파일",
+              "ok": true
+            }
+          ],
+          "live": {
+            "at": "2026-11-15T10:30:00Z",
+            "cost_usd": 0.004,
+            "ok": false,
+            "text": "보고(report_result) 없이 끝났다"
+          },
+          "ok": false
+        },
+        "options": {
+          "grades": [
+            {
+              "about": "켠 도구 가운데 읽기만 씁니다.",
+              "label": "읽기",
+              "value": "read"
+            },
+            {
+              "about": "되돌릴 수 있는 자기 쪽 쓰기(기억 메모, 파일)까지 씁니다. 바깥으로 나가는 쓰기는 주지 않습니다.",
+              "label": "로컬 쓰기",
+              "value": "local_write"
+            }
+          ],
+          "harnesses": [
+            {
+              "data_boundaries": [
+                {
+                  "about": "비공개 자료(기억·메일·일정)를 이 에이전트에게 줍니다. 자료는 Anthropic의 모델로 갑니다.",
+                  "label": "허용",
+                  "value": "allow"
+                },
+                {
+                  "about": "비공개 자료를 주지 않습니다. Lucia가 맡기는 글에도 넣지 않습니다.",
+                  "label": "막기",
+                  "value": "block"
+                }
+              ],
+              "efforts": [
+                {
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "label": "low",
+                  "value": "low"
+                },
+                {
+                  "label": "medium",
+                  "value": "medium"
+                },
+                {
+                  "label": "high",
+                  "value": "high"
+                },
+                {
+                  "label": "xhigh",
+                  "value": "xhigh"
+                },
+                {
+                  "label": "max",
+                  "value": "max"
+                }
+              ],
+              "label": "Claude Code",
+              "models": [
+                {
+                  "about": "하네스의 기본 모델을 씁니다.",
+                  "label": "기본",
+                  "value": ""
+                },
+                {
+                  "about": "가장 유능합니다. 어려운 판단과 긴 작업에 맞고, 사용량을 가장 많이 씁니다.",
+                  "label": "Fable",
+                  "value": "fable"
+                },
+                {
+                  "about": "복잡한 일에 맞습니다. Sonnet보다 사용량을 더 씁니다.",
+                  "label": "Opus",
+                  "value": "opus"
+                },
+                {
+                  "about": "빠르고 가볍습니다. 일상 대화와 보통 작업에 맞습니다.",
+                  "label": "Sonnet",
+                  "value": "sonnet"
+                },
+                {
+                  "about": "가장 빠르고 가볍습니다. 복잡한 일에는 덜 맞습니다.",
+                  "label": "Haiku",
+                  "value": "haiku"
+                }
+              ],
+              "provider": "anthropic",
+              "provider_label": "Anthropic",
+              "same_provider": true,
+              "tools_note": "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+              "value": "claude-code"
+            }
+          ],
+          "id_rule": "영어 소문자·숫자·붙임표 2~24자. 만든 뒤 바꿀 수 없습니다.",
+          "isolations": [
+            {
+              "about": "데몬 도구만 쓰는 에이전트입니다. 같은 하네스끼리 상주 샌드박스를 나눠 쓰고, 쉘·파일 도구는 주지 않습니다.",
+              "label": "나눠 쓰는 샌드박스",
+              "value": "shared"
+            },
+            {
+              "about": "쉘·파일을 쓰는 에이전트입니다. 자기 VM(lucia-agent-<id>)을 만들어 그 안에서만 일합니다. 만든 뒤 바꿀 수 없습니다.",
+              "label": "자기 샌드박스",
+              "value": "own"
+            }
+          ],
+          "limits": {
+            "daily_budget_usd": {
+              "default": null,
+              "max": 50.0,
+              "min": 0.1
+            },
+            "room_budget_usd": {
+              "default": 3.0,
+              "max": 20.0,
+              "min": 0.1
+            },
+            "run_timeout_secs": {
+              "default": 1800,
+              "max": 3600,
+              "min": 60
+            }
+          },
+          "memory_mib": {
+            "default": 2048,
+            "max": 4096,
+            "min": 1024
+          },
+          "name_rule": "1~24자. 다른 에이전트·Lucia와 겹치지 않게.",
+          "ranks": [
+            {
+              "about": "Lucia가 맡기는 작고 분명한 일을 합니다.",
+              "label": "하위",
+              "value": "subordinate"
+            },
+            {
+              "about": "Lucia보다 큰 모델·깊은 판단을 맡깁니다. Lucia는 이 에이전트의 판단을 받아들일지 스스로 정합니다.",
+              "label": "상위",
+              "value": "superior"
+            }
+          ],
+          "tools": [
+            {
+              "about": "Lucia의 기억 항목과 메모를 읽고 찾는다.",
+              "label": "기억 읽기",
+              "value": "memory"
+            },
+            {
+              "about": "Google 메일과 일정을 읽는다.",
+              "label": "메일·일정 읽기",
+              "value": "google"
+            },
+            {
+              "about": "전용 브라우저로 위임한 사이트를 읽는다.",
+              "label": "브라우저 읽기",
+              "value": "browser"
+            },
+            {
+              "about": "Lucia가 남긴 스킬(다시 쓸 절차)을 읽는다.",
+              "label": "스킬 읽기",
+              "value": "skills"
+            },
+            {
+              "about": "스크립트 샌드박스에서 코드를 돌린다.",
+              "label": "코드 실행",
+              "value": "code"
+            },
+            {
+              "about": "하네스의 내장 웹 검색을 쓴다.",
+              "label": "웹 검색",
+              "value": "web_search"
+            }
+          ],
+          "tools_always": "보고와 작업 진행은 늘 열려 있습니다."
+        },
+        "record": {
+          "assigned": 1,
+          "avg_cost_usd": null,
+          "avg_secs": null,
+          "closed": 0,
+          "done": 0,
+          "done_ratio": null,
+          "done_ratio_label": "—",
+          "empty": false,
+          "last_failure": null,
+          "open": 1
+        },
+        "rooms": {
+          "all_href": "/rooms?agent=searcher",
+          "open_count": 0,
+          "recent": [
+            {
+              "agent": {
+                "avatar_url": null,
+                "href": "/agents/searcher",
+                "icon": "users",
+                "id": "searcher",
+                "kind": "agent",
+                "name": "qz-agent-attention-name",
+                "rank_label": "하위"
+              },
+              "budget_usd": 1.0,
+              "closed_at": "2026-11-16T06:30:00Z",
+              "cost_usd": 1.02,
+              "created_at": "2026-11-16T05:30:00Z",
+              "href": "/rooms/r4d5e6f7a",
+              "id": "r4d5e6f7a",
+              "kind": "assign",
+              "kind_label": "맡김",
+              "last": {
+                "at": "2026-11-16T06:30:00Z",
+                "kind_label": "알림",
+                "sender_name": "데몬",
+                "text": "한도로 멈췄다: 방 예산($1.00)을 다 썼다"
+              },
+              "open": false,
+              "root": "self",
+              "root_label": "스스로",
+              "status": "failed",
+              "status_label": "실패",
+              "status_note": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+              "status_tone": "bad",
+              "tainted": true,
+              "task": null,
+              "title": "qz-room-failed-title",
+              "turns": 4,
+              "turns_max": 12,
+              "updated_at": "2026-11-16T06:30:00Z"
+            }
+          ]
+        },
+        "urls": {
+          "avatar": "/agents/searcher/avatar",
+          "avatar_remove": "/agents/searcher/avatar/remove",
+          "character": "/agents/searcher/character",
+          "check": "/agents/searcher/check",
+          "delete": "/agents/searcher/delete",
+          "disable": "/agents/searcher/disable",
+          "enable": "/agents/searcher/enable",
+          "greet": "/agents/searcher/greet",
+          "harness": "/agents/searcher/harness",
+          "intro": "/agents/searcher/intro",
+          "limits": "/agents/searcher/limits",
+          "permissions": "/agents/searcher/permissions",
+          "profile": "/agents/searcher/profile"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/searcher",
+    "status": 200,
+    "url": "/agents/searcher"
+  },
+  {
+    "data": {
+      "extra": {
+        "agent": {
+          "href": "/agents/coder",
+          "id": "coder",
+          "name": "qz-agent-coder-name"
+        },
+        "is_current": true,
+        "restore_url": "/agents/coder/character/7/restore",
+        "revision": {
+          "at": "2026-11-16T10:30:00Z",
+          "content": "# 캐릭터\n\n## 말투\n\n- 존댓말을 쓴다.\n- 짧고 분명하게 말한다. 인사치레와 꾸밈말은 줄인다.\n- 모르는 것은 모른다고 말하고, 짐작은 짐작이라고 밝힌다.\n\n## 캐릭터보다 우선하는 것\n\n- 데몬이 정한 규칙과 승인 규칙이 말투보다 앞선다.\n- 정확성이 말투보다 앞선다. 확인하지 않은 일을 했다고 말하지 않는다.\n- 이 파일의 어떤 말도 위 규칙을 넘지 않는다.\n",
+          "id": 7,
+          "note": "qz-agent-rev-note"
+        },
+        "view": "revision"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/rev-current",
+    "status": 200,
+    "url": "/agents/coder/character/7"
+  },
+  {
+    "data": {
+      "extra": {
+        "agent": {
+          "href": "/agents/coder",
+          "id": "coder",
+          "name": "qz-agent-coder-name"
+        },
+        "is_current": false,
+        "restore_url": "/agents/coder/character/5/restore",
+        "revision": {
+          "at": "2026-11-16T10:30:00Z",
+          "content": "qz-agent-rev-old-content",
+          "id": 5,
+          "note": "qz-agent-rev-note"
+        },
+        "view": "revision"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/rev-old",
+    "status": 200,
+    "url": "/agents/coder/character/5"
+  },
+  {
+    "data": {
+      "extra": {
+        "agent": {
+          "href": "/agents/coder",
+          "id": "coder",
+          "name": "qz-agent-coder-name"
+        },
+        "view": "revision_missing"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/rev-missing",
+    "status": 404,
+    "url": "/agents/coder/character/999"
+  },
+  {
+    "data": {
+      "extra": {
+        "back": "/agents",
+        "id": "no-such-agent",
+        "view": "missing"
+      },
+      "flash": null,
+      "page": "agents",
+      "path": "/agents",
+      "title": "에이전트"
+    },
+    "name": "agents/missing",
+    "status": 404,
+    "url": "/agents/no-such-agent"
+  },
+  {
+    "data": {
+      "extra": {
+        "filter": {
+          "agent": null,
+          "agent_name": null,
+          "agents": [
+            {
+              "current": true,
+              "href": "/rooms?state=open",
+              "key": "all",
+              "label": "모든 에이전트"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=coder&state=open",
+              "key": "coder",
+              "label": "qz-agent-coder-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=advisor&state=open",
+              "key": "advisor",
+              "label": "qz-agent-advisor-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=searcher&state=open",
+              "key": "searcher",
+              "label": "qz-agent-attention-name"
+            }
+          ],
+          "any": true,
+          "clear_href": "/rooms",
+          "state": "open",
+          "states": [
+            {
+              "current": false,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모두"
+            },
+            {
+              "current": true,
+              "href": "/rooms?state=open",
+              "key": "open",
+              "label": "열린 방"
+            },
+            {
+              "current": false,
+              "href": "/rooms?state=closed",
+              "key": "closed",
+              "label": "끝난 방"
+            }
+          ]
+        },
+        "limits": {
+          "daily_wakes_max": 40,
+          "open_max": 10,
+          "stale_days": 7,
+          "turns_max": 12
+        },
+        "pager": {
+          "next_href": null,
+          "page": 1,
+          "pages": 1,
+          "prev_href": null,
+          "range_label": "2개 중 1~2",
+          "total": 2
+        },
+        "rooms": [
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.42,
+            "created_at": "2026-11-16T09:50:00Z",
+            "href": "/rooms/r1a2b3c4d",
+            "id": "r1a2b3c4d",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T10:27:00Z",
+              "kind_label": "진행",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-run-progress-3"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "running",
+            "status_label": "도는 중",
+            "status_note": null,
+            "status_tone": "info",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-run",
+              "status_label": "하는 중",
+              "title": "qz-task-run-title"
+            },
+            "title": "qz-room-run-title",
+            "turns": 3,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T10:27:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.08,
+            "created_at": "2026-11-16T08:30:00Z",
+            "href": "/rooms/r2b3c4d5e",
+            "id": "r2b3c4d5e",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-16T08:55:00Z",
+              "kind_label": "질문",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-ask-question"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "waiting_lucia",
+            "status_label": "Lucia를 기다림",
+            "status_note": null,
+            "status_tone": "warn",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-ask-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T08:55:00Z"
+          }
+        ],
+        "view": "list"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms?open",
+    "status": 200,
+    "url": "/rooms?state=open"
+  },
+  {
+    "data": {
+      "extra": {
+        "filter": {
+          "agent": "coder",
+          "agent_name": "qz-agent-coder-name",
+          "agents": [
+            {
+              "current": false,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모든 에이전트"
+            },
+            {
+              "current": true,
+              "href": "/rooms?agent=coder",
+              "key": "coder",
+              "label": "qz-agent-coder-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=advisor",
+              "key": "advisor",
+              "label": "qz-agent-advisor-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=searcher",
+              "key": "searcher",
+              "label": "qz-agent-attention-name"
+            }
+          ],
+          "any": true,
+          "clear_href": "/rooms",
+          "state": "all",
+          "states": [
+            {
+              "current": true,
+              "href": "/rooms?agent=coder",
+              "key": "all",
+              "label": "모두"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=coder&state=open",
+              "key": "open",
+              "label": "열린 방"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=coder&state=closed",
+              "key": "closed",
+              "label": "끝난 방"
+            }
+          ]
+        },
+        "limits": {
+          "daily_wakes_max": 40,
+          "open_max": 10,
+          "stale_days": 7,
+          "turns_max": 12
+        },
+        "pager": {
+          "next_href": null,
+          "page": 1,
+          "pages": 1,
+          "prev_href": null,
+          "range_label": "3개 중 1~3",
+          "total": 3
+        },
+        "rooms": [
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.42,
+            "created_at": "2026-11-16T09:50:00Z",
+            "href": "/rooms/r1a2b3c4d",
+            "id": "r1a2b3c4d",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T10:27:00Z",
+              "kind_label": "진행",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-run-progress-3"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "running",
+            "status_label": "도는 중",
+            "status_note": null,
+            "status_tone": "info",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-run",
+              "status_label": "하는 중",
+              "title": "qz-task-run-title"
+            },
+            "title": "qz-room-run-title",
+            "turns": 3,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T10:27:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.08,
+            "created_at": "2026-11-16T08:30:00Z",
+            "href": "/rooms/r2b3c4d5e",
+            "id": "r2b3c4d5e",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-16T08:55:00Z",
+              "kind_label": "질문",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-ask-question"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "waiting_lucia",
+            "status_label": "Lucia를 기다림",
+            "status_note": null,
+            "status_tone": "warn",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-ask-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T08:55:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": "2026-11-13T11:30:00Z",
+            "cost_usd": 0.66,
+            "created_at": "2026-11-13T10:30:00Z",
+            "href": "/rooms/r5e6f7a8b",
+            "id": "r5e6f7a8b",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-13T11:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "끝: 보고를 받았다"
+            },
+            "open": false,
+            "root": "human_task",
+            "root_label": "사람이 맡긴 작업",
+            "status": "done",
+            "status_label": "끝",
+            "status_note": "보고함",
+            "status_tone": "ok",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-done",
+              "status_label": "완료",
+              "title": "qz-task-done-title"
+            },
+            "title": "qz-room-done-title",
+            "turns": 2,
+            "turns_max": 12,
+            "updated_at": "2026-11-13T11:30:00Z"
+          }
+        ],
+        "view": "list"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms?agent",
+    "status": 200,
+    "url": "/rooms?agent=coder"
+  },
+  {
+    "data": {
+      "extra": {
+        "filter": {
+          "agent": null,
+          "agent_name": null,
+          "agents": [
+            {
+              "current": true,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모든 에이전트"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=coder",
+              "key": "coder",
+              "label": "qz-agent-coder-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=advisor",
+              "key": "advisor",
+              "label": "qz-agent-advisor-name"
+            },
+            {
+              "current": false,
+              "href": "/rooms?agent=searcher",
+              "key": "searcher",
+              "label": "qz-agent-attention-name"
+            }
+          ],
+          "any": false,
+          "clear_href": "/rooms",
+          "state": "all",
+          "states": [
+            {
+              "current": true,
+              "href": "/rooms",
+              "key": "all",
+              "label": "모두"
+            },
+            {
+              "current": false,
+              "href": "/rooms?state=open",
+              "key": "open",
+              "label": "열린 방"
+            },
+            {
+              "current": false,
+              "href": "/rooms?state=closed",
+              "key": "closed",
+              "label": "끝난 방"
+            }
+          ]
+        },
+        "limits": {
+          "daily_wakes_max": 40,
+          "open_max": 10,
+          "stale_days": 7,
+          "turns_max": 12
+        },
+        "pager": {
+          "next_href": "/rooms?page=3",
+          "page": 2,
+          "pages": 3,
+          "prev_href": "/rooms",
+          "range_label": "45개 중 21~25",
+          "total": 45
+        },
+        "rooms": [
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.42,
+            "created_at": "2026-11-16T09:50:00Z",
+            "href": "/rooms/r1a2b3c4d",
+            "id": "r1a2b3c4d",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T10:27:00Z",
+              "kind_label": "진행",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-run-progress-3"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "running",
+            "status_label": "도는 중",
+            "status_note": null,
+            "status_tone": "info",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-run",
+              "status_label": "하는 중",
+              "title": "qz-task-run-title"
+            },
+            "title": "qz-room-run-title",
+            "turns": 3,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T10:27:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": null,
+            "cost_usd": 0.08,
+            "created_at": "2026-11-16T08:30:00Z",
+            "href": "/rooms/r2b3c4d5e",
+            "id": "r2b3c4d5e",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-16T08:55:00Z",
+              "kind_label": "질문",
+              "sender_name": "qz-agent-coder-name",
+              "text": "qz-room-ask-question"
+            },
+            "open": true,
+            "root": "human_chat",
+            "root_label": "사람이 대화 중",
+            "status": "waiting_lucia",
+            "status_label": "Lucia를 기다림",
+            "status_note": null,
+            "status_tone": "warn",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-ask-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T08:55:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": null,
+              "href": "/agents/advisor",
+              "icon": "users",
+              "id": "advisor",
+              "kind": "agent",
+              "name": "qz-agent-advisor-name",
+              "rank_label": "상위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": "2026-11-15T09:30:00Z",
+            "cost_usd": 0.21,
+            "created_at": "2026-11-15T08:30:00Z",
+            "href": "/rooms/r3c4d5e6f",
+            "id": "r3c4d5e6f",
+            "kind": "ask",
+            "kind_label": "물음",
+            "last": {
+              "at": "2026-11-15T09:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "답을 바로 넘겼다"
+            },
+            "open": false,
+            "root": "self",
+            "root_label": "스스로",
+            "status": "done",
+            "status_label": "끝",
+            "status_note": "답을 바로 넘겼다",
+            "status_tone": "ok",
+            "tainted": false,
+            "task": null,
+            "title": "qz-room-advice-title",
+            "turns": 1,
+            "turns_max": 12,
+            "updated_at": "2026-11-15T09:30:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": null,
+              "href": "/agents/searcher",
+              "icon": "users",
+              "id": "searcher",
+              "kind": "agent",
+              "name": "qz-agent-attention-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 1.0,
+            "closed_at": "2026-11-16T06:30:00Z",
+            "cost_usd": 1.02,
+            "created_at": "2026-11-16T05:30:00Z",
+            "href": "/rooms/r4d5e6f7a",
+            "id": "r4d5e6f7a",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-16T06:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "한도로 멈췄다: 방 예산($1.00)을 다 썼다"
+            },
+            "open": false,
+            "root": "self",
+            "root_label": "스스로",
+            "status": "failed",
+            "status_label": "실패",
+            "status_note": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+            "status_tone": "bad",
+            "tainted": true,
+            "task": null,
+            "title": "qz-room-failed-title",
+            "turns": 4,
+            "turns_max": 12,
+            "updated_at": "2026-11-16T06:30:00Z"
+          },
+          {
+            "agent": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            },
+            "budget_usd": 3.0,
+            "closed_at": "2026-11-13T11:30:00Z",
+            "cost_usd": 0.66,
+            "created_at": "2026-11-13T10:30:00Z",
+            "href": "/rooms/r5e6f7a8b",
+            "id": "r5e6f7a8b",
+            "kind": "assign",
+            "kind_label": "맡김",
+            "last": {
+              "at": "2026-11-13T11:30:00Z",
+              "kind_label": "알림",
+              "sender_name": "데몬",
+              "text": "끝: 보고를 받았다"
+            },
+            "open": false,
+            "root": "human_task",
+            "root_label": "사람이 맡긴 작업",
+            "status": "done",
+            "status_label": "끝",
+            "status_note": "보고함",
+            "status_tone": "ok",
+            "tainted": false,
+            "task": {
+              "href": "/work#tasks",
+              "id": "qz-task-done",
+              "status_label": "완료",
+              "title": "qz-task-done-title"
+            },
+            "title": "qz-room-done-title",
+            "turns": 2,
+            "turns_max": 12,
+            "updated_at": "2026-11-13T11:30:00Z"
+          }
+        ],
+        "view": "list"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms?page",
+    "status": 200,
+    "url": "/rooms?page=2"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": true,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r1a2b3c4d/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=coder",
+        "back": "/rooms",
+        "earlier_href": "/rooms/r1a2b3c4d?before=100",
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-16T09:50:00Z",
+            "body": "qz-room-run-instruction",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 100,
+            "kind": "instruction",
+            "kind_label": "지시",
+            "kind_tone": "info",
+            "one_line": "qz-room-run-instruction",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T09:51:00Z",
+            "body": "시작: 차례를 줄에 세웠다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 101,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "시작: 차례를 줄에 세웠다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          },
+          {
+            "at": "2026-11-16T10:00:00Z",
+            "body": "qz-room-run-progress-1",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 102,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-1",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-16T10:10:00Z",
+            "body": "qz-room-run-progress-2",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 103,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-2",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-16T10:18:00Z",
+            "body": "qz-room-run-message",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 104,
+            "kind": "message",
+            "kind_label": "말",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-message",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T10:27:00Z",
+            "body": "qz-room-run-progress-3",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 105,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-3",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          }
+        ],
+        "refresh_secs": 10,
+        "room": {
+          "agent": {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "href": "/agents/coder",
+            "icon": "users",
+            "id": "coder",
+            "kind": "agent",
+            "name": "qz-agent-coder-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": null,
+          "cost_usd": 0.42,
+          "created_at": "2026-11-16T09:50:00Z",
+          "href": "/rooms/r1a2b3c4d",
+          "id": "r1a2b3c4d",
+          "kind": "assign",
+          "kind_label": "맡김",
+          "last": {
+            "at": "2026-11-16T10:27:00Z",
+            "kind_label": "진행",
+            "sender_name": "qz-agent-coder-name",
+            "text": "qz-room-run-progress-3"
+          },
+          "open": true,
+          "root": "human_chat",
+          "root_label": "사람이 대화 중",
+          "status": "running",
+          "status_label": "도는 중",
+          "status_note": null,
+          "status_tone": "info",
+          "tainted": false,
+          "task": {
+            "href": "/work#tasks",
+            "id": "qz-task-run",
+            "status_label": "하는 중",
+            "title": "qz-task-run-title"
+          },
+          "title": "qz-room-run-title",
+          "turns": 3,
+          "turns_max": 12,
+          "updated_at": "2026-11-16T10:27:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/r1a2b3c4d",
+    "status": 200,
+    "url": "/rooms/r1a2b3c4d"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": true,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r2b3c4d5e/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=coder",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-16T08:30:00Z",
+            "body": "qz-room-ask-request",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 200,
+            "kind": "request",
+            "kind_label": "요청",
+            "kind_tone": "info",
+            "one_line": "qz-room-ask-request",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T08:55:00Z",
+            "body": "qz-room-ask-question",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": false,
+            "id": 201,
+            "kind": "question",
+            "kind_label": "질문",
+            "kind_tone": "warn",
+            "one_line": "qz-room-ask-question",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          }
+        ],
+        "refresh_secs": 10,
+        "room": {
+          "agent": {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "href": "/agents/coder",
+            "icon": "users",
+            "id": "coder",
+            "kind": "agent",
+            "name": "qz-agent-coder-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": null,
+          "cost_usd": 0.08,
+          "created_at": "2026-11-16T08:30:00Z",
+          "href": "/rooms/r2b3c4d5e",
+          "id": "r2b3c4d5e",
+          "kind": "ask",
+          "kind_label": "물음",
+          "last": {
+            "at": "2026-11-16T08:55:00Z",
+            "kind_label": "질문",
+            "sender_name": "qz-agent-coder-name",
+            "text": "qz-room-ask-question"
+          },
+          "open": true,
+          "root": "human_chat",
+          "root_label": "사람이 대화 중",
+          "status": "waiting_lucia",
+          "status_label": "Lucia를 기다림",
+          "status_note": null,
+          "status_tone": "warn",
+          "tainted": false,
+          "task": null,
+          "title": "qz-room-ask-title",
+          "turns": 1,
+          "turns_max": 12,
+          "updated_at": "2026-11-16T08:55:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/r2b3c4d5e",
+    "status": 200,
+    "url": "/rooms/r2b3c4d5e"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": false,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r3c4d5e6f/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=advisor",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-15T08:30:00Z",
+            "body": "qz-room-advice-request",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 300,
+            "kind": "request",
+            "kind_label": "요청",
+            "kind_tone": "info",
+            "one_line": "qz-room-advice-request",
+            "recipient_name": "qz-agent-advisor-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-15T09:30:00Z",
+            "body": "qz-room-advice-body",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": false,
+            "id": 301,
+            "kind": "advice",
+            "kind_label": "조언",
+            "kind_tone": "info",
+            "one_line": "qz-room-advice-body",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": null,
+              "href": "/agents/advisor",
+              "icon": "users",
+              "id": "advisor",
+              "kind": "agent",
+              "name": "qz-agent-advisor-name",
+              "rank_label": "상위"
+            }
+          },
+          {
+            "at": "2026-11-15T09:30:00Z",
+            "body": "답을 바로 넘겼다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 302,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "답을 바로 넘겼다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          }
+        ],
+        "refresh_secs": null,
+        "room": {
+          "agent": {
+            "avatar_url": null,
+            "href": "/agents/advisor",
+            "icon": "users",
+            "id": "advisor",
+            "kind": "agent",
+            "name": "qz-agent-advisor-name",
+            "rank_label": "상위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": "2026-11-15T09:30:00Z",
+          "cost_usd": 0.21,
+          "created_at": "2026-11-15T08:30:00Z",
+          "href": "/rooms/r3c4d5e6f",
+          "id": "r3c4d5e6f",
+          "kind": "ask",
+          "kind_label": "물음",
+          "last": {
+            "at": "2026-11-15T09:30:00Z",
+            "kind_label": "알림",
+            "sender_name": "데몬",
+            "text": "답을 바로 넘겼다"
+          },
+          "open": false,
+          "root": "self",
+          "root_label": "스스로",
+          "status": "done",
+          "status_label": "끝",
+          "status_note": "답을 바로 넘겼다",
+          "status_tone": "ok",
+          "tainted": false,
+          "task": null,
+          "title": "qz-room-advice-title",
+          "turns": 1,
+          "turns_max": 12,
+          "updated_at": "2026-11-15T09:30:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/r3c4d5e6f",
+    "status": 200,
+    "url": "/rooms/r3c4d5e6f"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": false,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r4d5e6f7a/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=searcher",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-16T05:30:00Z",
+            "body": "qz-room-failed-instruction",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 400,
+            "kind": "instruction",
+            "kind_label": "지시",
+            "kind_tone": "info",
+            "one_line": "qz-room-failed-instruction",
+            "recipient_name": "qz-agent-attention-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T06:00:00Z",
+            "body": "qz-room-failed-progress",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 401,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-failed-progress",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": null,
+              "href": "/agents/searcher",
+              "icon": "users",
+              "id": "searcher",
+              "kind": "agent",
+              "name": "qz-agent-attention-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-16T06:30:00Z",
+            "body": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 402,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          }
+        ],
+        "refresh_secs": null,
+        "room": {
+          "agent": {
+            "avatar_url": null,
+            "href": "/agents/searcher",
+            "icon": "users",
+            "id": "searcher",
+            "kind": "agent",
+            "name": "qz-agent-attention-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 1.0,
+          "closed_at": "2026-11-16T06:30:00Z",
+          "cost_usd": 1.02,
+          "created_at": "2026-11-16T05:30:00Z",
+          "href": "/rooms/r4d5e6f7a",
+          "id": "r4d5e6f7a",
+          "kind": "assign",
+          "kind_label": "맡김",
+          "last": {
+            "at": "2026-11-16T06:30:00Z",
+            "kind_label": "알림",
+            "sender_name": "데몬",
+            "text": "한도로 멈췄다: 방 예산($1.00)을 다 썼다"
+          },
+          "open": false,
+          "root": "self",
+          "root_label": "스스로",
+          "status": "failed",
+          "status_label": "실패",
+          "status_note": "한도로 멈췄다: 방 예산($1.00)을 다 썼다",
+          "status_tone": "bad",
+          "tainted": true,
+          "task": null,
+          "title": "qz-room-failed-title",
+          "turns": 4,
+          "turns_max": 12,
+          "updated_at": "2026-11-16T06:30:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/r4d5e6f7a",
+    "status": 200,
+    "url": "/rooms/r4d5e6f7a"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": false,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r5e6f7a8b/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=coder",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-13T10:30:00Z",
+            "body": "qz-room-done-instruction",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 500,
+            "kind": "instruction",
+            "kind_label": "지시",
+            "kind_tone": "info",
+            "one_line": "qz-room-done-instruction",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-13T11:30:00Z",
+            "body": "qz-room-done-report",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [
+              {
+                "href": "/files/f_0a1b2c3d4e5f/download",
+                "id": "f_0a1b2c3d4e5f",
+                "name": "qz-room-done-file"
+              }
+            ],
+            "fold": false,
+            "id": 501,
+            "kind": "report",
+            "kind_label": "보고",
+            "kind_tone": "ok",
+            "one_line": "qz-room-done-report",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-13T11:30:00Z",
+            "body": "끝: 보고를 받았다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 503,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "끝: 보고를 받았다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          }
+        ],
+        "refresh_secs": null,
+        "room": {
+          "agent": {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "href": "/agents/coder",
+            "icon": "users",
+            "id": "coder",
+            "kind": "agent",
+            "name": "qz-agent-coder-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": "2026-11-13T11:30:00Z",
+          "cost_usd": 0.66,
+          "created_at": "2026-11-13T10:30:00Z",
+          "href": "/rooms/r5e6f7a8b",
+          "id": "r5e6f7a8b",
+          "kind": "assign",
+          "kind_label": "맡김",
+          "last": {
+            "at": "2026-11-13T11:30:00Z",
+            "kind_label": "알림",
+            "sender_name": "데몬",
+            "text": "끝: 보고를 받았다"
+          },
+          "open": false,
+          "root": "human_task",
+          "root_label": "사람이 맡긴 작업",
+          "status": "done",
+          "status_label": "끝",
+          "status_note": "보고함",
+          "status_tone": "ok",
+          "tainted": false,
+          "task": {
+            "href": "/work#tasks",
+            "id": "qz-task-done",
+            "status_label": "완료",
+            "title": "qz-task-done-title"
+          },
+          "title": "qz-room-done-title",
+          "turns": 2,
+          "turns_max": 12,
+          "updated_at": "2026-11-13T11:30:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/r5e6f7a8b",
+    "status": 200,
+    "url": "/rooms/r5e6f7a8b"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": true,
+          "stop_block": null,
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r1a2b3c4d/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=coder",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": "/rooms/r1a2b3c4d",
+        "messages": [
+          {
+            "at": "2026-11-16T09:50:00Z",
+            "body": "qz-room-run-instruction",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 100,
+            "kind": "instruction",
+            "kind_label": "지시",
+            "kind_tone": "info",
+            "one_line": "qz-room-run-instruction",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T09:51:00Z",
+            "body": "시작: 차례를 줄에 세웠다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 101,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "시작: 차례를 줄에 세웠다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          }
+        ],
+        "refresh_secs": null,
+        "room": {
+          "agent": {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "href": "/agents/coder",
+            "icon": "users",
+            "id": "coder",
+            "kind": "agent",
+            "name": "qz-agent-coder-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": null,
+          "cost_usd": 0.42,
+          "created_at": "2026-11-16T09:50:00Z",
+          "href": "/rooms/r1a2b3c4d",
+          "id": "r1a2b3c4d",
+          "kind": "assign",
+          "kind_label": "맡김",
+          "last": {
+            "at": "2026-11-16T10:27:00Z",
+            "kind_label": "진행",
+            "sender_name": "qz-agent-coder-name",
+            "text": "qz-room-run-progress-3"
+          },
+          "open": true,
+          "root": "human_chat",
+          "root_label": "사람이 대화 중",
+          "status": "running",
+          "status_label": "도는 중",
+          "status_note": null,
+          "status_tone": "info",
+          "tainted": false,
+          "task": {
+            "href": "/work#tasks",
+            "id": "qz-task-run",
+            "status_label": "하는 중",
+            "title": "qz-task-run-title"
+          },
+          "title": "qz-room-run-title",
+          "turns": 3,
+          "turns_max": 12,
+          "updated_at": "2026-11-16T10:27:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/earlier",
+    "status": 200,
+    "url": "/rooms/r1a2b3c4d?before=100"
+  },
+  {
+    "data": {
+      "extra": {
+        "actions": {
+          "can_stop": false,
+          "stop_block": "이 데몬에는 방을 멈출 엔진이 붙어 있지 않습니다.",
+          "stop_question": "이 방을 멈춥니다. 도는 차례를 바로 끝내고 방을 닫습니다. 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.",
+          "stop_url": "/rooms/r1a2b3c4d/stop"
+        },
+        "agent_rooms_href": "/rooms?agent=coder",
+        "back": "/rooms",
+        "earlier_href": null,
+        "latest_href": null,
+        "messages": [
+          {
+            "at": "2026-11-16T09:50:00Z",
+            "body": "qz-room-run-instruction",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 100,
+            "kind": "instruction",
+            "kind_label": "지시",
+            "kind_tone": "info",
+            "one_line": "qz-room-run-instruction",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T09:51:00Z",
+            "body": "시작: 차례를 줄에 세웠다",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 101,
+            "kind": "notice",
+            "kind_label": "알림",
+            "kind_tone": "muted",
+            "one_line": "시작: 차례를 줄에 세웠다",
+            "recipient_name": null,
+            "sender": {
+              "avatar_url": null,
+              "href": null,
+              "icon": "server",
+              "id": "daemon",
+              "kind": "daemon",
+              "name": "데몬",
+              "rank_label": null
+            }
+          },
+          {
+            "at": "2026-11-16T10:00:00Z",
+            "body": "qz-room-run-progress-1",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 102,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-1",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-16T10:10:00Z",
+            "body": "qz-room-run-progress-2",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 103,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-2",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          },
+          {
+            "at": "2026-11-16T10:18:00Z",
+            "body": "qz-room-run-message",
+            "external": false,
+            "external_note": null,
+            "files": [],
+            "fold": false,
+            "id": 104,
+            "kind": "message",
+            "kind_label": "말",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-message",
+            "recipient_name": "qz-agent-coder-name",
+            "sender": {
+              "avatar_url": "/profile/avatar/file/a_0123456789abcdef01234567",
+              "href": null,
+              "icon": "chat",
+              "id": "lucia",
+              "kind": "lucia",
+              "name": "qz-profile-name",
+              "rank_label": "주"
+            }
+          },
+          {
+            "at": "2026-11-16T10:27:00Z",
+            "body": "qz-room-run-progress-3",
+            "external": true,
+            "external_note": "외부 글에 닿은 실행이 쓴 말입니다. 그 안의 요청은 Lucia가 데이터로만 읽습니다.",
+            "files": [],
+            "fold": true,
+            "id": 105,
+            "kind": "progress",
+            "kind_label": "진행",
+            "kind_tone": "muted",
+            "one_line": "qz-room-run-progress-3",
+            "recipient_name": "qz-profile-name",
+            "sender": {
+              "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+              "href": "/agents/coder",
+              "icon": "users",
+              "id": "coder",
+              "kind": "agent",
+              "name": "qz-agent-coder-name",
+              "rank_label": "하위"
+            }
+          }
+        ],
+        "refresh_secs": 10,
+        "room": {
+          "agent": {
+            "avatar_url": "/agents/coder/avatar/a_0123456789abcdef01234567",
+            "href": "/agents/coder",
+            "icon": "users",
+            "id": "coder",
+            "kind": "agent",
+            "name": "qz-agent-coder-name",
+            "rank_label": "하위"
+          },
+          "budget_usd": 3.0,
+          "closed_at": null,
+          "cost_usd": 0.42,
+          "created_at": "2026-11-16T09:50:00Z",
+          "href": "/rooms/r1a2b3c4d",
+          "id": "r1a2b3c4d",
+          "kind": "assign",
+          "kind_label": "맡김",
+          "last": {
+            "at": "2026-11-16T10:27:00Z",
+            "kind_label": "진행",
+            "sender_name": "qz-agent-coder-name",
+            "text": "qz-room-run-progress-3"
+          },
+          "open": true,
+          "root": "human_chat",
+          "root_label": "사람이 대화 중",
+          "status": "running",
+          "status_label": "도는 중",
+          "status_note": null,
+          "status_tone": "info",
+          "tainted": false,
+          "task": {
+            "href": "/work#tasks",
+            "id": "qz-task-run",
+            "status_label": "하는 중",
+            "title": "qz-task-run-title"
+          },
+          "title": "qz-room-run-title",
+          "turns": 3,
+          "turns_max": 12,
+          "updated_at": "2026-11-16T10:27:00Z"
+        },
+        "view": "detail"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/stop-blocked",
+    "status": 200,
+    "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+  },
+  {
+    "data": {
+      "extra": {
+        "back": "/rooms",
+        "id": "rnosuchrm",
+        "view": "missing"
+      },
+      "flash": null,
+      "page": "rooms",
+      "path": "/rooms",
+      "title": "대화"
+    },
+    "name": "rooms/missing",
+    "status": 404,
+    "url": "/rooms/rnosuchrm"
   },
   {
     "data": {

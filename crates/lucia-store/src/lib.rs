@@ -7,7 +7,11 @@
 
 mod addons;
 mod admin;
+// 멀티 에이전트 등록부(결정 0077 단계 1).
 mod agenda;
+// 대화방과 말(결정 0077 단계 3).
+mod agent_rooms;
+mod agents;
 mod approvals;
 mod asks;
 mod attention;
@@ -59,6 +63,11 @@ pub use admin::{Alert, keys};
 pub use agenda::{
     AGENDA_STATUSES, AgendaItem, AgendaPatch, MAX_OPEN_AGENDA, NewAgendaItem, agenda_open_status,
 };
+pub use agent_rooms::{
+    AGENT_MESSAGE_MAX_BYTES, AgentMessage, AgentRoom, NewAgentMessage, NewAgentRoom, ROOM_FINAL,
+    ROOM_OPEN, TRUNCATED as AGENT_MESSAGE_TRUNCATED, clip_agent_message,
+};
+pub use agents::{AgentError, AgentIntro, AgentRow, MAIN_AGENT, MAX_AGENTS};
 pub use approvals::{Activity, Approval, ApprovalStatus, Decided, NewApproval};
 pub use asks::{ASK_SUMMARY_MAX, AskCard, AskRefusal, NewAskCard, NewAskRefusal};
 pub use character::CharacterRevision;
@@ -194,6 +203,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0051_thought_lift.sql"),
     include_str!("../migrations/0052_site_via.sql"),
     include_str!("../migrations/0053_task_grants.sql"),
+    include_str!("../migrations/0054_agents.sql"),
+    include_str!("../migrations/0055_agent_rooms.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -410,6 +421,75 @@ mod migration_tests {
         conn.pragma_update(None, "user_version", 5).unwrap();
         assert!(Store::init(conn).unwrap().memories().unwrap().is_empty());
     }
+    /// 0054: 기존 줄은 모두 `lucia`의 것이 되고, 등록부에는 주 에이전트 한 줄이 생긴다.
+    #[test]
+    fn migration_0054_assigns_old_rows_to_lucia_and_seeds_the_registry() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for sql in &MIGRATIONS[..53] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 53).unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions (id, role, status, created_at) VALUES ('s-1', 'resident', 'active', '2026-11-16T00:00:00.000Z');
+             INSERT INTO ledger (run_id, origin, purpose, started_at, finished_at, called_model, outcome, cost_usd)
+                VALUES ('r-1', 'chat', 'chat', '2026-11-16T00:00:00.000Z', '2026-11-16T00:00:05.000Z', 1, 'ok', 0.5);
+             INSERT INTO episodes (at, kind, origin, body) VALUES ('2026-11-16T00:00:00.000Z', 'user_message', 'user', '안녕');
+             INSERT INTO character_revisions (at, note, content) VALUES ('2026-11-16T00:00:00.000Z', '처음', '# 비서');
+             INSERT INTO tasks (id, created_at, updated_at, title, brief, status, initiator, source)
+                VALUES ('t-1', '2026-11-16T00:00:00.000Z', '2026-11-16T00:00:00.000Z', '일', '해라', 'running', 'human', 'chat');",
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        assert_eq!(store.schema_version().unwrap(), MIGRATIONS.len() as u32);
+
+        for table in [
+            "sessions",
+            "ledger",
+            "episodes",
+            "character_revisions",
+            "tasks",
+        ] {
+            let others: i64 = store
+                .conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE agent <> 'lucia'"),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let all: i64 = store
+                .conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!((all, others), (1, 0), "{table}");
+        }
+        assert_eq!(store.task("t-1").unwrap().unwrap().agent, MAIN_AGENT);
+        assert_eq!(store.character_revisions(5).unwrap().len(), 1);
+        assert!(
+            (store
+                .agent_spend_since("lucia", parse_ts("2026-11-15T00:00:00.000Z").unwrap())
+                .unwrap()
+                - 0.5)
+                .abs()
+                < 1e-9
+        );
+
+        let agents = store.agents().unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].id, MAIN_AGENT);
+        // 시드의 시각을 저장소가 읽을 수 있다(agents()가 이미 parse_ts로 읽었다).
+        let raw: String = store
+            .conn
+            .query_row(
+                "SELECT created_at FROM agents WHERE id = 'lucia'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(parse_ts(&raw).is_ok());
+    }
+
     /// 0034: `clients`를 다시 만들어도 클라이언트와 보낸 프레임 상자가 그대로이고, 외래 키가 계속 지켜진다.
     /// 운영과 같이 외래 키를 켠 채로 적용한다(마이그레이션은 그 트랜잭션 안에서 끌 수 없다).
     #[test]

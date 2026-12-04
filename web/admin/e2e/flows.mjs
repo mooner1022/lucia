@@ -1905,6 +1905,382 @@ async function runViewport(vp) {
       await sent(structure.skip_action, structure.skip_label, '바꾸지 못했습니다');
     });
 
+    // ===== 8w. 에이전트(멀티 에이전트 계획안 4.14) =====
+    // 에이전트 화면의 쓰기는 시험 서버에서 진짜로 돌리지 않는다(만들기는 샌드박스를 만들고, 인사는 모델을 부르고, 지우기는 지운다).
+    // 브라우저에서 /agents 아래 POST의 답을 꾸며 주고(처리했다는 안내 + 같은 화면으로 돌아가라는 답), 요청이 알맞은 주소에 알맞은 칸으로
+    // 닿는지와 그 답의 안내가 화면에 보이는지를 본다. 화면의 자료(에이전트 이름·아이디)는 서버가 준 것을 읽어 쓰므로 시험 데이터의
+    // 구체적인 값에 기대지 않는다. 서버가 에이전트 화면을 싣지 않으면 단계는 "건너뜀"이라고 알리고 지나간다.
+    const AGENTS_OK = '시험: 처리했습니다.';
+    const agentsServed = async () => {
+      const response = await ctx.context.request.get(ctx.base + '/agents', { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } });
+      const served = response.ok() && (await response.json()).page === 'agents';
+      if (!served) ctx.notes.push('이 서버는 에이전트 화면을 싣지 않아 건너뜀(데몬의 시험 데이터에 에이전트가 들어오면 돈다)');
+      return served;
+    };
+    const stubAgentPosts = async () => {
+      const handler = async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        const here = new URL(page.url());
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ redirect: here.pathname + here.search, flash: { tone: 'ok', text: AGENTS_OK } }),
+        });
+      };
+      const matcher = (url) => url.pathname === '/agents' || url.pathname.startsWith('/agents/');
+      await page.route(matcher, handler);
+      return () => page.unroute(matcher, handler).catch(() => {});
+    };
+    /** 목록의 첫 에이전트 주소(없으면 null). */
+    const firstAgent = async () => {
+      await open(ctx, '/agents');
+      const link = page.locator('section#agent-list a[href^="/agents/"]').first();
+      return (await link.count()) > 0 ? link.getAttribute('href') : null;
+    };
+
+    await step(ctx, '8w 에이전트: 메뉴에서 목록·세부로 이동(문서 다시 받기 없이)', {}, async () => {
+      await withSet('full', async () => {
+        if (!(await agentsServed())) return;
+        await open(ctx, '/');
+        const marker = await setMarker(ctx);
+        const mark = ctx.reqs.length;
+        await clickNav(ctx, '에이전트');
+        await until(async () => pathOf(ctx) === '/agents' && (await h1Of(ctx)) === '에이전트', '메뉴의 "에이전트"를 눌러도 /agents가 그려지지 않는다');
+        await expectCurrent(ctx, '/agents');
+        const link = page.locator('section#agent-list a[href^="/agents/"]').first();
+        if ((await link.count()) === 0) {
+          ctx.notes.push('시험 데이터에 에이전트가 없어 세부 이동은 건너뜀');
+        } else {
+          const href = await link.getAttribute('href');
+          await link.click();
+          await until(() => pathOf(ctx) === href, '카드를 눌러도 세부 화면으로 가지 않는다(주소 ' + pathOf(ctx) + ')');
+          await settled(ctx);
+          await expectCurrent(ctx, '/agents');
+          await page.locator('main#main a.back').click();
+          await until(() => pathOf(ctx) === '/agents', '"에이전트" 돌아가기 링크가 목록으로 가지 않는다');
+          await page.goBack();
+          await until(() => pathOf(ctx) === href, '뒤로 가기가 세부 화면을 그리지 않는다');
+        }
+        await expectNoDocumentLoad(ctx, mark, marker, '에이전트 메뉴·카드·돌아가기·뒤로 가기');
+      });
+    });
+
+    await step(ctx, '8w2 에이전트: 만들기 폼(/agents/new): 필수 칸·도구 체크 상자·칸 이름', { m: false }, async () => {
+      await withSet('full', async () => {
+        if (!(await agentsServed())) return;
+        await open(ctx, '/agents');
+        const create = page.locator('main#main a[href="/agents/new"]');
+        if ((await create.count()) === 0) {
+          ctx.notes.push('만들 수 없는 상태(상한)라 만들기 폼은 건너뜀');
+          return;
+        }
+        const unstub = await stubAgentPosts();
+        try {
+          await create.first().click();
+          await until(async () => pathOf(ctx) === '/agents/new' && (await h1Of(ctx)) === '새 에이전트', '"새 에이전트 만들기"가 만들기 화면을 그리지 않는다');
+          const csrf = await csrfOf(ctx);
+          const form = page.locator('form[action="/agents/new"]');
+          // 필수 칸(아이디·이름)이 비면 보내지지 않는다.
+          let mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '에이전트 만들기' }).click();
+          await sleep(700);
+          eq(postsTo(ctx, mark, '/agents/new').length, 0, '아이디·이름이 빈 채로 POST가 갔다');
+          await form.locator('input[name=id]').fill('e2e-bot');
+          await form.locator('input[name=name]').fill('시험 봇');
+          await form.locator('select[name=rank]').selectOption('superior');
+          await form.locator('input[name=one_line]').fill('시험용 에이전트');
+          await form.locator('textarea[name=specialty]').fill('흐름 시험');
+          await form.locator('input[type=checkbox][name=tool_memory]').check();
+          await form.locator('input[type=checkbox][name=tool_web_search]').check();
+          await form.locator('input[name=room_budget_usd]').fill('1.5');
+          await form.locator('input[name=run_timeout_secs]').fill('900');
+          await form.locator('input[name=daily_budget_usd]').fill('4');
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '에이전트 만들기' }).click();
+          const body = bodyOf(await exactlyOnePost(ctx, mark, '/agents/new'));
+          eq(body.get('id'), 'e2e-bot', '보낸 id');
+          eq(body.get('name'), '시험 봇', '보낸 name');
+          eq(body.get('rank'), 'superior', '보낸 rank');
+          eq(body.get('one_line'), '시험용 에이전트', '보낸 one_line');
+          eq(body.get('specialty'), '흐름 시험', '보낸 specialty');
+          eq(body.get('tool_memory'), 'on', '보낸 tool_memory');
+          eq(body.get('tool_web_search'), 'on', '보낸 tool_web_search');
+          ok(!body.has('tool_code'), '끈 도구 칸의 tool_code가 본문에 들어 있다');
+          eq(body.get('room_budget_usd'), '1.5', '보낸 room_budget_usd');
+          eq(body.get('run_timeout_secs'), '900', '보낸 run_timeout_secs');
+          eq(body.get('daily_budget_usd'), '4', '보낸 daily_budget_usd');
+          for (const name of ['harness', 'model', 'effort', 'isolation', 'memory_mib', 'max_grade', 'data_boundary', 'character', 'weaknesses', 'brief_hints', 'strengths']) {
+            ok(body.has(name), '보낸 본문에 ' + name + '이 없다');
+          }
+          eq(body.get('csrf'), csrf, '보낸 csrf');
+          ok((body.get('back') ?? '').startsWith('/agents'), '보낸 back: ' + body.get('back')); // 처리기가 스스로 알맞은 화면으로 돌려보내므로 현재 화면의 길(/agents)이면 된다
+          await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+          // 하루 예산을 비우면 빈 값으로 간다(끔). 보낸 뒤 화면이 다시 그려져 입력이 처음 값으로 돌아갔으므로 필수 칸을 다시 채운다.
+          await form.locator('input[name=id]').fill('e2e-bot');
+          await form.locator('input[name=name]').fill('시험 봇');
+          await form.locator('input[name=daily_budget_usd]').fill('');
+          mark = ctx.reqs.length;
+          await form.getByRole('button', { name: '에이전트 만들기' }).click();
+          const off = bodyOf(await exactlyOnePost(ctx, mark, '/agents/new'));
+          eq(off.get('daily_budget_usd'), '', '비운 daily_budget_usd');
+        } finally {
+          await unstub();
+        }
+      });
+    });
+
+    await step(ctx, '8w3 에이전트: 세부의 폼 왕복(프로필·소개서·하네스·권한·한도·캐릭터)', { m: false }, async () => {
+      await withSet('full', async () => {
+        if (!(await agentsServed())) return;
+        const base = await firstAgent();
+        if (!base) {
+          ctx.notes.push('시험 데이터에 에이전트가 없어 건너뜀');
+          return;
+        }
+        const unstub = await stubAgentPosts();
+        try {
+          await open(ctx, base);
+          const csrf = await csrfOf(ctx);
+          const detail = await (await ctx.context.request.get(ctx.base + base, { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } })).json();
+          const form = (verb) => page.locator('form[action="' + base + '/' + verb + '"]');
+          const send = async (verb, button = '저장') => {
+            const mark = ctx.reqs.length;
+            await form(verb).getByRole('button', { name: button, exact: true }).click();
+            const body = bodyOf(await exactlyOnePost(ctx, mark, base + '/' + verb));
+            eq(body.get('csrf'), csrf, verb + '의 보낸 csrf');
+            ok((body.get('back') ?? '').startsWith('/agents'), verb + '의 보낸 back: ' + body.get('back'));
+            await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+            return body;
+          };
+          // 프로필: 이름·서열.
+          await form('profile').locator('input[name=name]').fill('고친 이름');
+          let body = await send('profile');
+          eq(body.get('name'), '고친 이름', '보낸 name');
+          ok(body.has('rank'), '프로필 본문에 rank가 없다');
+          // 소개서: 다섯 칸이 모두 가고 고친 칸은 새 값이다.
+          await form('intro').locator('textarea[name=strengths]').fill('잘하는 것을 고쳤다');
+          body = await send('intro');
+          eq(body.get('strengths'), '잘하는 것을 고쳤다', '보낸 strengths');
+          for (const name of ['one_line', 'specialty', 'weaknesses', 'brief_hints']) ok(body.has(name), '소개서 본문에 ' + name + '이 없다');
+          // 하네스: 모델·노력.
+          const model = form('harness').locator('select[name=model]');
+          const options = await model.locator('option').evaluateAll((els) => els.map((o) => o.value));
+          await model.selectOption(options.at(-1));
+          body = await send('harness');
+          eq(body.get('model'), options.at(-1), '보낸 model');
+          ok(body.has('harness') && body.has('effort'), '하네스 본문에 harness·effort가 없다');
+          // 권한: 도구 체크 상자를 뒤집으면 켠 것만 간다.
+          const memory = form('permissions').locator('input[type=checkbox][name=tool_memory]');
+          const was = await memory.isChecked();
+          await (was ? memory.uncheck() : memory.check());
+          body = await send('permissions');
+          eq(body.has('tool_memory'), !was, '뒤집은 tool_memory가 본문에 들어간 것');
+          ok(body.has('max_grade') && body.has('data_boundary'), '권한 본문에 max_grade·data_boundary가 없다');
+          // 한도: 범위 밖이면 보내지지 않고, 하루 예산은 비우면 빈 값이다.
+          const limits = form('limits');
+          await limits.locator('input[name=room_budget_usd]').fill('999');
+          let mark = ctx.reqs.length;
+          await limits.getByRole('button', { name: '저장', exact: true }).click();
+          await sleep(700);
+          eq(postsTo(ctx, mark, base + '/limits').length, 0, '범위 밖의 예산인데 POST가 갔다');
+          await limits.locator('input[name=room_budget_usd]').fill('2.5');
+          await limits.locator('input[name=daily_budget_usd]').fill('');
+          body = await send('limits');
+          eq(body.get('room_budget_usd'), '2.5', '보낸 room_budget_usd');
+          eq(body.get('daily_budget_usd'), '', '비운 daily_budget_usd');
+          ok(body.has('run_timeout_secs'), '한도 본문에 run_timeout_secs가 없다');
+          // 캐릭터: 화면을 연 때의 지문(base)이 함께 간다.
+          if (detail.extra.character.error === null) {
+            await form('character').locator('textarea[name=content]').fill('# 캐릭터\n\n시험으로 고친 글.');
+            await form('character').locator('input[name=note]').fill('흐름 시험');
+            body = await send('character');
+            eq(body.get('base'), detail.extra.character.fingerprint ?? '', '보낸 base(지문)');
+            eq(body.get('content'), '# 캐릭터\n\n시험으로 고친 글.', '보낸 content');
+            eq(body.get('note'), '흐름 시험', '보낸 note');
+          } else {
+            ctx.notes.push('캐릭터 파일을 읽지 못한 에이전트라 캐릭터 폼은 건너뜀');
+          }
+        } finally {
+          await unstub();
+        }
+      });
+    });
+
+    await step(ctx, '8w4 에이전트: 그림 올리기·켜기·끄기·점검·인사·지우기 묻는 창·캐릭터 개정 되돌리기', { m: false }, async () => {
+      await withSet('full', async () => {
+        if (!(await agentsServed())) return;
+        const base = await firstAgent();
+        if (!base) {
+          ctx.notes.push('시험 데이터에 에이전트가 없어 건너뜀');
+          return;
+        }
+        const unstub = await stubAgentPosts();
+        try {
+          await open(ctx, base);
+          const csrf = await csrfOf(ctx);
+          const form = (verb) => page.locator('form[action="' + base + '/' + verb + '"]');
+          const dialogOf = (verb) => form(verb).locator('xpath=ancestor::dialog[1]');
+          // 그림: multipart로 file과 csrf가 간다.
+          let mark = ctx.reqs.length;
+          await form('avatar').locator('input[type=file][name=file]').setInputFiles({ name: 'agent.png', mimeType: 'image/png', buffer: makePng(256, 256) });
+          await form('avatar').getByRole('button', { name: '올리기', exact: true }).click();
+          await exactlyOnePost(ctx, mark, base + '/avatar');
+          const sentForm = ctx.forms.at(-1);
+          ok(sentForm.url.endsWith(base + '/avatar'), '그림 폼의 주소: ' + sentForm.url);
+          const entry = (name) => sentForm.entries.find(([key]) => key === name)?.[1];
+          eq(entry('csrf'), csrf, '그림 폼의 csrf');
+          eq(entry('file')?.type, 'image/png', '그림 폼의 파일 종류');
+          eq(entry('file')?.file, 'agent.png', '그림 폼의 파일 이름');
+          await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+          // 켜기·끄기·지금 점검: 단추 하나짜리 폼. 있는 것만 본다.
+          for (const [verb, label] of [['enable', '켜기'], ['disable', '끄기'], ['check', '지금 점검']]) {
+            if ((await form(verb).count()) === 0) continue;
+            mark = ctx.reqs.length;
+            await form(verb).getByRole('button', { name: label, exact: true }).click();
+            const body = bodyOf(await exactlyOnePost(ctx, mark, base + '/' + verb));
+            eq(body.get('csrf'), csrf, verb + '의 보낸 csrf');
+            await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+          }
+          // 인사 한 번: 묻는 창이 구독 사용량을 알리고, 확인해야 보낸다.
+          if ((await form('greet').count()) > 0) {
+            const dialog = dialogOf('greet');
+            const opener = dialog.locator('xpath=preceding-sibling::button[1]');
+            await show(opener);
+            await opener.click();
+            await until(() => dialog.evaluate((d) => d.open), '"인사 한 번"을 눌러도 묻는 창이 열리지 않는다');
+            ok((await dialog.innerText()).includes('구독 사용량'), '인사 묻는 창에 구독 사용량 안내가 없다');
+            mark = ctx.reqs.length;
+            await dialog.getByRole('button', { name: '인사하기' }).click();
+            const body = bodyOf(await exactlyOnePost(ctx, mark, base + '/greet'));
+            eq(body.get('csrf'), csrf, '인사의 보낸 csrf');
+            ok(!(await page.locator('dialog[open]').count()), '인사를 보낸 뒤에도 열린 창이 남았다');
+          } else {
+            ctx.notes.push('인사를 할 수 없는 상태라 인사 묻는 창은 건너뜀');
+          }
+          // 지우기: 확인 칸에 아이디를 적어야 보낸다.
+          if ((await form('delete').count()) > 0) {
+            const id = base.split('/').at(-1);
+            const dialog = dialogOf('delete');
+            const opener = dialog.locator('xpath=preceding-sibling::button[1]');
+            await show(opener);
+            await opener.click();
+            await until(() => dialog.evaluate((d) => d.open), '"지우기"를 눌러도 묻는 창이 열리지 않는다');
+            mark = ctx.reqs.length;
+            await dialog.getByRole('button', { name: '지우기', exact: true }).click();
+            await sleep(700);
+            eq(postsTo(ctx, mark, base + '/delete').length, 0, '확인 칸이 빈 채로 POST가 갔다');
+            await form('delete').locator('input[name=confirm]').fill(id);
+            mark = ctx.reqs.length;
+            await dialog.getByRole('button', { name: '지우기', exact: true }).click();
+            const body = bodyOf(await exactlyOnePost(ctx, mark, base + '/delete'));
+            eq(body.get('confirm'), id, '보낸 confirm');
+            eq(body.get('csrf'), csrf, '지우기의 보낸 csrf');
+            await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+          } else {
+            ctx.notes.push('지울 수 없는 상태(맡은 작업이 있음)라 지우기 묻는 창은 건너뜀');
+          }
+          // 캐릭터 개정: 변경 기록의 첫 줄에서 개정 화면으로, 되돌리기 묻는 창.
+          await open(ctx, base);
+          const revs = await page.locator('section#agent-character a[href*="/character/"]').evaluateAll((els) => els.map((a) => a.getAttribute('href')));
+          if (revs.length === 0) {
+            ctx.notes.push('캐릭터 변경 기록이 없어 개정 화면은 건너뜀');
+          } else {
+            // 지금 내용과 같은 개정에는 되돌리기가 없다. 되돌릴 수 있는 개정이 나올 때까지 훑는다.
+            let restored = false;
+            for (const href of revs) {
+              await open(ctx, href);
+              ok((await h1Of(ctx)).startsWith('개정'), href + '의 제목이 개정이 아니다: ' + (await h1Of(ctx)));
+              const opener = page.locator('main#main header').getByRole('button', { name: '이 내용으로 되돌리기' });
+              if ((await opener.count()) === 0) {
+                ok((await page.locator('main#main header').first().innerText()).includes('지금 내용'), href + '에 되돌리기도 "지금 내용" 표지도 없다');
+                continue;
+              }
+              await opener.click();
+              const dialog = page.locator('dialog[open]');
+              await dialog.waitFor();
+              mark = ctx.reqs.length;
+              await dialog.getByRole('button', { name: '되돌리기', exact: true }).click();
+              const body = bodyOf(await exactlyOnePost(ctx, mark, href + '/restore'));
+              eq(body.get('csrf'), csrf, '되돌리기의 보낸 csrf');
+              await expectFlash(ctx, { tone: 'ok', text: AGENTS_OK });
+              restored = true;
+              break;
+            }
+            if (!restored) ctx.notes.push('되돌릴 수 있는 개정이 없어 되돌리기 묻는 창은 건너뜀');
+          }
+          // 에이전트 단계들이 콘솔 오류·CSP 위반·다른 출처 요청을 남기지 않았다(전체 진단은 15b가 보지만 --only로 돌릴 때를 위해 여기서도 본다).
+          const noisy = ctx.diag.events.filter((e) => e.step.startsWith('8w'));
+          ok(noisy.length === 0, '에이전트 단계의 예상 밖 진단 ' + noisy.length + '건: ' + noisy.slice(0, 4).map((e) => e.kind + ': ' + e.text).join(' | '));
+        } finally {
+          await unstub();
+        }
+      });
+    });
+
+    // ===== 8x. 대화(멀티 에이전트 계획안 4.13, 결정 0077 단계 3) =====
+    // 멈추기는 진짜 엔진에 닿지 않게 /rooms 아래 POST의 답을 꾸민다(에이전트 단계와 같은 방법). 방 주소·묻는 글은 서버가 준 것을 읽는다.
+    const ROOMS_OK = '시험: 방을 멈췄습니다.';
+    await step(ctx, '8x 대화: 메뉴 → 목록 → 세부, 멈추기 묻는 창(꾸민 답), 끝난 방에는 멈추기가 없다', { m: false }, async () => {
+      await withSet('full', async () => {
+        const listed = await (await ctx.context.request.get(ctx.base + '/rooms', { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } })).json();
+        if (listed.page !== 'rooms' || listed.extra.rooms.length === 0) {
+          ctx.notes.push('이 서버는 대화 화면이나 방을 싣지 않아 건너뜀');
+          return;
+        }
+        await open(ctx, '/');
+        const marker = await setMarker(ctx);
+        let mark = ctx.reqs.length;
+        await clickNav(ctx, '대화');
+        await until(async () => pathOf(ctx) === '/rooms' && (await h1Of(ctx)) === '대화', '메뉴의 "대화"를 눌러도 /rooms가 그려지지 않는다');
+        await expectCurrent(ctx, '/rooms');
+        const open1 = listed.extra.rooms.find((r) => r.open);
+        const closed = listed.extra.rooms.find((r) => !r.open);
+        await page.locator('section#room-list a[href="' + open1.href + '"]').click();
+        await until(() => pathOf(ctx) === open1.href, '방 줄을 눌러도 세부로 가지 않는다(주소 ' + pathOf(ctx) + ')');
+        await settled(ctx);
+        await expectCurrent(ctx, '/rooms');
+        await expectNoDocumentLoad(ctx, mark, marker, '대화 메뉴·방 줄');
+        const detail = await (await ctx.context.request.get(ctx.base + open1.href, { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } })).json();
+        const stopUrl = detail.extra.actions.stop_url;
+        const handler = async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          const here = new URL(page.url());
+          return route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ redirect: here.pathname + here.search, flash: { tone: 'ok', text: ROOMS_OK } }),
+          });
+        };
+        const matcher = (url) => url.pathname.startsWith('/rooms/');
+        await page.route(matcher, handler);
+        try {
+          const csrf = await csrfOf(ctx);
+          const form = page.locator('form[action="' + stopUrl + '"]');
+          eq(await form.count(), 1, '열린 방의 멈추기 폼 수');
+          const dialog = form.locator('xpath=ancestor::dialog[1]');
+          const opener = dialog.locator('xpath=preceding-sibling::button[1]');
+          await show(opener);
+          await opener.click();
+          await until(() => dialog.evaluate((d) => d.open), '"멈추기"를 눌러도 묻는 창이 열리지 않는다');
+          ok((await dialog.innerText()).includes(detail.extra.actions.stop_question), '묻는 창에 데몬의 묻는 글이 없다');
+          mark = ctx.reqs.length;
+          await dialog.getByRole('button', { name: '멈추기', exact: true }).click();
+          const body = bodyOf(await exactlyOnePost(ctx, mark, stopUrl));
+          eq(body.get('csrf'), csrf, '멈추기의 보낸 csrf');
+          ok(!(await page.locator('dialog[open]').count()), '멈추기를 보낸 뒤에도 열린 창이 남았다');
+          await expectFlash(ctx, { tone: 'ok', text: ROOMS_OK });
+          if (closed) {
+            await open(ctx, closed.href);
+            eq(await page.locator('main#main form[action$="/stop"]').count(), 0, '끝난 방에 멈추기 폼이 있다');
+          }
+          const noisy = ctx.diag.events.filter((e) => e.step.startsWith('8x'));
+          ok(noisy.length === 0, '대화 단계의 예상 밖 진단 ' + noisy.length + '건: ' + noisy.slice(0, 4).map((e) => e.kind + ': ' + e.text).join(' | '));
+        } finally {
+          await page.unroute(matcher, handler).catch(() => {});
+        }
+      });
+    });
+
     // ===== 9. GET 찾기 폼 =====
     await step(ctx, '8p 묻기: 카드 예산 저장 → 새로 열어 보기 → 되돌리기(/autonomy/asks/budget), 기다리는 묻기의 단추는 데몬 자료와 같다', {}, async () => {
       await withSet('live', async () => {

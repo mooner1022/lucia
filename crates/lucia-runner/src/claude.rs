@@ -1,17 +1,16 @@
 //! `claude -p` 한 번 실행.
 //!
 //! 입출력은 stream-json이다. 요청은 stdin에 user 메시지 한 줄로 쓰고 닫는다.
-//! 자식 프로세스의 환경 변수는 비우고 허용한 것만 넘긴다. 데몬의 비밀이 환경으로 새지
-//! 않게 하고, 데몬을 띄운 셸(예: 다른 Claude Code 세션)의 설정이 섞이지 않게 하기 위해서다.
+//! 자식 띄우기·줄 읽기·마감은 하네스와 상관없는 실행기([`crate::command`])가 한다. 환경 변수를 비우고
+//! 허용한 것만 넘기는 것도 거기서 한다.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 use uuid::Uuid;
 
+pub use crate::command::RunError;
+use crate::command::{self, CommandLine};
 use crate::stream_json::{self, Event, Init, RunResult};
 
 /// 세션을 새로 열지, 이어 붙일지.
@@ -55,6 +54,12 @@ pub struct ClaudeCommand {
     /// `--setting-sources`. `restricted`와 함께 쓰지 않는다.
     pub setting_sources: Option<String>,
     pub append_system_prompt_file: Option<PathBuf>,
+    /// `--append-system-prompt`: 시스템 프롬프트에 덧붙일 글. 데몬이 띄우는 다른 에이전트는 상주 VM을 같이 쓰므로
+    /// (마운트는 만들 때만 정한다) 캐릭터를 파일이 아니라 글로 넣는다(결정 0077).
+    /// [`Self::append_system_prompt_file`]이 함께 있으면 파일만 넣는다. 둘을 함께 쓸 수 있는지 문서에 없다.
+    pub append_system_prompt: Option<String>,
+    /// `--effort`: 노력 수준(`claude --help`: low, medium, high, xhigh, max).
+    pub effort: Option<String>,
     /// `--include-hook-events`
     pub include_hook_events: bool,
     /// `--include-partial-messages`: 텍스트·도구 입력 델타를 `stream_event`로 받는다.
@@ -89,6 +94,8 @@ impl ClaudeCommand {
             permission_prompt_tool: None,
             setting_sources: None,
             append_system_prompt_file: None,
+            append_system_prompt: None,
+            effort: None,
             include_hook_events: false,
             include_partial_messages: false,
             extra_args: Vec::new(),
@@ -170,6 +177,11 @@ impl ClaudeCommand {
                 "--append-system-prompt-file".into(),
                 path.display().to_string(),
             ]);
+        } else if let Some(text) = &self.append_system_prompt {
+            args.extend(["--append-system-prompt".into(), text.clone()]);
+        }
+        if let Some(effort) = &self.effort {
+            args.extend(["--effort".into(), effort.clone()]);
         }
         args.extend(self.extra_args.iter().cloned());
         args
@@ -187,122 +199,40 @@ impl ClaudeCommand {
         prompt: &str,
         blocks: &[serde_json::Value],
         record: Option<&Path>,
-        mut on_event: impl FnMut(&Event) + Send,
+        on_event: impl FnMut(&Event) + Send,
     ) -> Result<RunOutput, RunError> {
-        let mut cmd = Command::new(&self.program);
-        cmd.args(self.args())
-            .current_dir(&self.cwd)
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        for key in &self.env_passthrough {
-            if let Ok(value) = std::env::var(key) {
-                cmd.env(key, value);
-            }
-        }
-        cmd.envs(self.env.iter().map(|(k, v)| (k, v)));
-
-        let mut child = cmd.spawn().map_err(RunError::Spawn)?;
-
-        let mut stdin = child.stdin.take().expect("stdin piped");
-        let line = user_message_line(prompt, blocks);
-        stdin
-            .write_all(line.as_bytes())
-            .await
-            .map_err(RunError::Io)?;
-        drop(stdin);
-
-        let stdout = child.stdout.take().expect("stdout piped");
-        let mut stderr = child.stderr.take().expect("stderr piped");
-        let stderr_task = tokio::spawn(async move {
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf).await;
-            buf
-        });
-
-        let mut recorder = match record {
-            Some(path) => Some(tokio::fs::File::create(path).await.map_err(RunError::Io)?),
-            None => None,
-        };
-
-        let after_result = self.after_result;
-        let read_all = async {
-            let mut events = Vec::new();
-            let mut parse_errors = Vec::new();
-            let mut lines = BufReader::new(stdout).lines();
-            // 첫 결과를 받으면 끝날 때까지 기다리는 시간에 마감을 둔다. 결과 뒤에도 닫히지 않으면(뒤로 넘긴 일을
-            // 기다리는 등) 더 기다리지 않는다.
-            let mut deadline: Option<tokio::time::Instant> = None;
-            let mut held_open = false;
-            loop {
-                let next = match deadline {
-                    Some(at) => match tokio::time::timeout_at(at, lines.next_line()).await {
-                        Ok(next) => next,
-                        Err(_) => {
-                            held_open = true;
-                            break;
-                        }
-                    },
-                    None => lines.next_line().await,
-                };
-                let Some(line) = next.map_err(RunError::Io)? else {
-                    break;
-                };
-                if let Some(file) = recorder.as_mut() {
-                    file.write_all(line.as_bytes())
-                        .await
-                        .map_err(RunError::Io)?;
-                    file.write_all(b"\n").await.map_err(RunError::Io)?;
-                }
-                match stream_json::parse_line(&line) {
-                    Ok(Some(event)) => {
-                        on_event(&event);
-                        if deadline.is_none() && matches!(event, Event::Result(_)) {
-                            deadline = Some(tokio::time::Instant::now() + after_result);
-                        }
-                        if !matches!(event, Event::StreamEvent(_)) {
-                            events.push(event);
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(err) => parse_errors.push(format!("{err}: {}", truncate(&line, 200))),
-                }
-            }
-            if let Some(file) = recorder.as_mut() {
-                file.flush().await.map_err(RunError::Io)?;
-            }
-            let waited = match deadline {
-                _ if held_open => None,
-                Some(at) => tokio::time::timeout_at(at, child.wait()).await.ok(),
-                None => Some(child.wait().await),
-            };
-            let status = match waited {
-                Some(status) => status.map_err(RunError::Io)?,
-                None => {
-                    held_open = true;
-                    // 이 프로세스(샌드박스면 호스트의 sbx exec)만 끝난다. 샌드박스 안의 claude는 부른 쪽이 끝낸다.
-                    let _ = child.start_kill();
-                    child.wait().await.map_err(RunError::Io)?
-                }
-            };
-            Ok::<_, RunError>((events, parse_errors, status, held_open))
-        };
-
-        let (events, parse_errors, status, held_open) =
-            tokio::time::timeout(self.timeout, read_all)
-                .await
-                .map_err(|_| RunError::Timeout(self.timeout))??;
-        let stderr = stderr_task.await.unwrap_or_default();
-
+        let line = self.command_line(user_message_line(prompt, blocks));
+        let out = command::run_lines(
+            &line,
+            record,
+            stream_json::parse_line,
+            |event| matches!(event, Event::Result(_)),
+            |event| !matches!(event, Event::StreamEvent(_)),
+            on_event,
+        )
+        .await?;
         Ok(RunOutput {
-            events,
-            parse_errors,
-            exit_code: status.code(),
-            stderr,
-            held_open,
+            events: out.events,
+            parse_errors: out.parse_errors,
+            exit_code: out.exit_code,
+            stderr: out.stderr,
+            held_open: out.held_open,
         })
+    }
+
+    /// 하네스와 상관없는 실행 명령으로 바꾼다. `stdin`은 표준 입력에 쓸 글(보통 [`user_message_line`]).
+    pub fn command_line(&self, stdin: String) -> CommandLine {
+        CommandLine {
+            program: self.program.clone(),
+            args: self.args(),
+            cwd: self.cwd.clone(),
+            env_passthrough: self.env_passthrough.clone(),
+            env: self.env.clone(),
+            stdin,
+            files: Vec::new(),
+            timeout: self.timeout,
+            after_result: self.after_result,
+        }
     }
 }
 
@@ -325,7 +255,8 @@ pub fn sbx_exec_prefix(
     prefix
 }
 
-fn user_message_line(prompt: &str, blocks: &[serde_json::Value]) -> String {
+/// stdin에 쓰는 user 메시지 한 줄(끝에 줄바꿈).
+pub fn user_message_line(prompt: &str, blocks: &[serde_json::Value]) -> String {
     let content = if blocks.is_empty() {
         serde_json::Value::String(prompt.to_owned())
     } else {
@@ -338,13 +269,6 @@ fn user_message_line(prompt: &str, blocks: &[serde_json::Value]) -> String {
         "message": { "role": "user", "content": content },
     });
     format!("{value}\n")
-}
-
-fn truncate(s: &str, max: usize) -> &str {
-    match s.char_indices().nth(max) {
-        Some((idx, _)) => &s[..idx],
-        None => s,
-    }
 }
 
 #[derive(Debug)]
@@ -413,12 +337,109 @@ impl RunOutput {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum RunError {
-    #[error("claude 실행 실패: {0}")]
-    Spawn(std::io::Error),
-    #[error("입출력 오류: {0}")]
-    Io(std::io::Error),
-    #[error("{0:?} 안에 끝나지 않았다")]
-    Timeout(Duration),
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn base() -> ClaudeCommand {
+        let mut cmd = ClaudeCommand::new("sbx", "/work", SessionMode::New(Uuid::from_u128(1)));
+        cmd.prefix = sbx_exec_prefix("lucia", Some("/work"), &[]);
+        cmd.model = Some("sonnet".into());
+        cmd.tools = Some(Vec::new());
+        cmd.extra_args = vec!["--max-budget-usd".into(), "1.00".into()];
+        cmd
+    }
+
+    /// 새 필드를 비워 두면 인자가 예전과 같다.
+    #[test]
+    fn args_without_new_fields_are_unchanged() {
+        let args = base().args();
+        assert_eq!(
+            args,
+            [
+                "exec",
+                "-i",
+                "-w",
+                "/work",
+                "lucia",
+                "claude",
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--session-id",
+                "00000000-0000-0000-0000-000000000001",
+                "--model",
+                "sonnet",
+                "--tools",
+                "",
+                "--max-budget-usd",
+                "1.00",
+            ]
+        );
+    }
+
+    #[test]
+    fn append_system_prompt_and_effort_go_before_extra_args() {
+        let mut cmd = base();
+        cmd.append_system_prompt = Some("캐릭터".into());
+        cmd.effort = Some("high".into());
+        let args = cmd.args();
+        let tail: Vec<&str> = args[args.len() - 6..].iter().map(String::as_str).collect();
+        assert_eq!(
+            tail,
+            [
+                "--append-system-prompt",
+                "캐릭터",
+                "--effort",
+                "high",
+                "--max-budget-usd",
+                "1.00"
+            ]
+        );
+    }
+
+    #[test]
+    fn append_system_prompt_file_wins_over_text() {
+        let mut cmd = base();
+        cmd.append_system_prompt_file = Some(PathBuf::from("/character/character.md"));
+        cmd.append_system_prompt = Some("캐릭터".into());
+        let args = cmd.args();
+        assert!(args.contains(&"--append-system-prompt-file".to_owned()));
+        assert!(!args.contains(&"--append-system-prompt".to_owned()));
+        assert!(!args.contains(&"캐릭터".to_owned()));
+    }
+
+    /// 실행기로 옮긴 뒤에도: stream_event는 on_event에만 넘기고 모으지 않는다, 결과 뒤 닫히지 않으면 끊는다.
+    #[tokio::test]
+    async fn run_streaming_keeps_its_behaviour() {
+        let script = r#"read line; case "$line" in *'"content":"안녕"'*) ;; *) exit 9;; esac
+echo '{"type":"system","subtype":"init","session_id":"s"}'
+echo '{"type":"stream_event","event":{"type":"message_start"}}'
+echo 'not json'
+echo '{"type":"result","subtype":"success","is_error":false,"session_id":"s","result":"끝"}'
+exec sleep 10"#;
+        let mut cmd = ClaudeCommand::new(
+            "/bin/sh",
+            std::env::temp_dir(),
+            SessionMode::New(Uuid::from_u128(2)),
+        );
+        // 뒤에 붙는 claude 인자는 sh의 위치 인자가 되어 쓰이지 않는다.
+        cmd.prefix = vec!["-c".into(), script.into(), "sh".into()];
+        cmd.after_result = Duration::from_millis(200);
+        let mut seen = Vec::new();
+        let out = cmd
+            .run_streaming("안녕", &[], None, |e| {
+                seen.push(matches!(e, Event::StreamEvent(_)))
+            })
+            .await
+            .unwrap();
+        assert_eq!(seen, [false, true, false]);
+        assert_eq!(out.events.len(), 2, "stream_event는 모으지 않는다");
+        assert_eq!(out.result().and_then(|r| r.result.as_deref()), Some("끝"));
+        assert_eq!(out.parse_errors.len(), 1);
+        assert!(out.held_open);
+    }
 }

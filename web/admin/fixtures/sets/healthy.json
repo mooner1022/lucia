@@ -248,6 +248,20 @@
         "tab_label": "캐릭터"
       },
       {
+        "key": "agents",
+        "label": "에이전트",
+        "nav_label": "에이전트",
+        "path": "/agents",
+        "tab_label": "에이전트"
+      },
+      {
+        "key": "rooms",
+        "label": "대화",
+        "nav_label": "대화",
+        "path": "/rooms",
+        "tab_label": "대화"
+      },
+      {
         "key": "expressions",
         "label": "이모지·스티커",
         "nav_label": "이모지·스티커",
@@ -1041,6 +1055,7 @@
         }
       ]
     },
+    "agents_attention": [],
     "alerts": [],
     "app": {
       "fcm_project": null,

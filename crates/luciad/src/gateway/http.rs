@@ -34,6 +34,8 @@ pub(super) fn routes() -> Router<Arc<Gateway>> {
         .route("/v1/expressions/files/{id}", get(expression_file))
         .route("/v1/profile", get(profile))
         .route("/v1/profile/avatar/{id}", get(profile_avatar))
+        .route("/v1/agents", get(agents))
+        .route("/v1/agents/{id}/avatar/{file}", get(agent_avatar))
         .route("/v1/browser/handover/frame/{tab}", get(handover_frame))
         .route("/v1/voice", axum::routing::post(voice))
 }
@@ -476,6 +478,11 @@ async fn profile_avatar(
     let Some((mime, bytes)) = gw.profile().and_then(|p| p.file(&id)) else {
         return error(StatusCode::NOT_FOUND, "not_found", "없는 그림");
     };
+    avatar_response(mime, bytes, &id)
+}
+
+/// 그림 응답(프로필 그림과 에이전트 그림이 같다). id가 내용 해시라 영구 캐시하게 한다.
+fn avatar_response(mime: &'static str, bytes: Vec<u8>, id: &str) -> Response {
     let mut response = bytes.into_response();
     let h = response.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(mime));
@@ -491,6 +498,55 @@ async fn profile_avatar(
         HeaderValue::from_static("private, max-age=31536000, immutable"),
     );
     response
+}
+
+/// 에이전트 목록(결정 0077, `agents.list`와 같다). 등록부가 없는 데몬이면 `501`.
+async fn agents(
+    State(gw): State<Arc<Gateway>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = authorize(&gw, peer, &headers) {
+        return r;
+    }
+    if gw.agent_registry.get().is_none() {
+        return error(
+            StatusCode::NOT_IMPLEMENTED,
+            "unsupported",
+            "이 데몬은 에이전트 목록을 주지 않는다",
+        );
+    }
+    let list = match super::agents::list(&gw) {
+        Ok(list) => list,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, "failed", &e.to_string()),
+    };
+    let mut response = Json(json!({"agents": list})).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    response
+}
+
+/// 에이전트 그림(결정 0077). 지금 그림의 id만 받는다(지운 에이전트의 그림도 준다: 지난 대화방에 보이도록).
+/// Lucia의 그림은 `/v1/profile/avatar/{id}`다.
+async fn agent_avatar(
+    State(gw): State<Arc<Gateway>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path((agent, file)): Path<(String, String)>,
+) -> Response {
+    if let Err(r) = authorize(&gw, peer, &headers) {
+        return r;
+    }
+    let Some((mime, bytes)) = gw
+        .agent_registry
+        .get()
+        .and_then(|reg| reg.avatar_file(&agent, &file))
+    else {
+        return error(StatusCode::NOT_FOUND, "not_found", "없는 그림");
+    };
+    avatar_response(mime, bytes, &file)
 }
 
 /// 넘겨받은 브라우저 화면 한 장(JPEG, 결정 0063). 범위 `browser_handover`가 있는 토큰만. 저장하지 않게 한다.

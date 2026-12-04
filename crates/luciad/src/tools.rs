@@ -80,6 +80,10 @@ pub enum Group {
     /// 꿈의 기억 통합(결정 0079 B2-나): `memory_consolidate`. 통합 실행(`RunProfile::Dream`)에만 연다. 숙고처럼 다른
     /// 실행의 도구 목록·찾기 색인·자주 쓴 도구에 보이지 않는다(프롬프트 캐시가 그대로이게).
     Dream = 1 << 26,
+    /// 다른 에이전트에게 맡기기·묻기(결정 0077 단계 3): `agent_*`. 지우지 않은 다른 에이전트가 있을 때만 Lucia의 실행에
+    /// 더한다([`crate::agent::AgentRequest::grants`]). 다른 에이전트의 실행에는 없다(깊이 1). 숙고처럼 이 갈래가 없는
+    /// 실행의 도구 목록·찾기 색인·자주 쓴 도구에 보이지 않는다(에이전트가 없으면 모델이 받는 것이 그대로이게).
+    Agents = 1 << 27,
 }
 
 impl Group {
@@ -105,6 +109,9 @@ pub enum Category {
     Goals,
     Android,
     Addons,
+    /// 다른 에이전트(결정 0077 단계 3). [`Self::ALL`]에 넣지 않는다: 찾기 색인은 실행과 상관없이 같아야 하는데, 이
+    /// 대분류의 도구는 다른 에이전트가 있을 때만 바로 보인다(`Group::Agents`).
+    Agents,
 }
 
 impl Category {
@@ -139,6 +146,7 @@ impl Category {
             Self::Goals => "goals",
             Self::Android => "android",
             Self::Addons => "addons",
+            Self::Agents => "agents",
         }
     }
 
@@ -157,6 +165,7 @@ impl Category {
             Self::Goals => "목표",
             Self::Android => "안드로이드",
             Self::Addons => "애드온",
+            Self::Agents => "에이전트",
         }
     }
 
@@ -197,6 +206,9 @@ impl Category {
             Self::Addons => {
                 "사용자가 붙인 바깥 기능(애드온: 증권 계좌·시세 같은 바깥 서비스). addon_tools로 지금 쓸 수 있는 기능과 인자를 보고 addon_call로 부른다. 바깥에 남는 동작은 승인 카드를 거치거나, 사용자가 자율로 둔 것은 정해 둔 한도 안에서 바로 한다"
             }
+            Self::Agents => {
+                "다른 에이전트에게 일 맡기기·묻기, 대화방에 말 더하기, 결과 보기, 그만두게 하기"
+            }
             Self::Automation => {
                 "Python 코드로 도구를 불러 많은 자료를 기계적으로 거르고 계산하기·파일(그림 등)을 읽어 고치고 새 파일로 남기기(code_run), 코드가 쓸 Python 패키지 설치·목록(lib_install, lib_list), 반복 루틴(정해진 때·간격·새 메일 같은 변화마다 스크립트를 먼저 돌리고 필요할 때만 알리거나 Lucia를 깨움) 만들기·목록·고치기·지우기"
             }
@@ -207,6 +219,7 @@ impl Category {
         let t = text.trim();
         Self::ALL
             .into_iter()
+            .chain([Self::Agents])
             .find(|c| c.id().eq_ignore_ascii_case(t) || c.label() == t)
     }
 }
@@ -305,6 +318,7 @@ const AUT: Category = Category::Automation;
 const GOL: Category = Category::Goals;
 const AND: Category = Category::Android;
 const ADD: Category = Category::Addons;
+const AGT: Category = Category::Agents;
 
 /// 데몬 MCP 도구 전체. 외부 쓰기(`ExternalWrite`)는 도구 안에서 Discord 승인을 받는다.
 pub const TOOLS: &[ToolSpec] = &[
@@ -616,7 +630,31 @@ pub const TOOLS: &[ToolSpec] = &[
     // 꿈의 자기 평가(결정 0079 B3-가): 교훈 연산. 교훈은 데몬 안의 기록이고 밖으로 나가는 것이 없다. 평가 실행
     // (`RunProfile::DreamEval`)에만 이름으로 연다.
     tool("lessons_submit", Dream, LocalWrite, false, MEM),
+    // 다른 에이전트(결정 0077 단계 3). 사람이 없어도 쓴다(사용자 결정 7: 언제든). 사람 없는 실행에서는 틀의 "작업
+    // 시작"(맡기기·묻기·말 더하기)과 "관리"(그만두게 하기)가 정한다. 방·횟수·깨우기 한도는 도구 안에서 본다.
+    tool("agent_list", Agents, Read, false, AGT),
+    on(
+        Item::TaskStart,
+        tool("agent_assign", Agents, LocalWrite, false, AGT),
+    ),
+    on(
+        Item::TaskStart,
+        tool("agent_ask", Agents, LocalWrite, false, AGT),
+    ),
+    on(
+        Item::TaskStart,
+        tool("agent_message", Agents, LocalWrite, false, AGT),
+    ),
+    tool("agent_result", Agents, Read, false, AGT),
+    on(
+        Item::Upkeep,
+        tool("agent_cancel", Agents, LocalWrite, false, AGT),
+    ),
 ];
+
+/// 다른 에이전트의 실행([`Policy::for_other_agent`])에서는 갈래가 열려 있어도 닫는 도구. 틀 밖을 사용자에게 청하는
+/// 카드는 Lucia만 올린다(다른 에이전트가 권한을 넓히지 못하게, 결정 0077).
+pub const OTHER_AGENT_CLOSED: &[&str] = &["bounds_request"];
 
 /// 꿈의 통합 실행이 쓰는 도구 전부(결정 0079 B2-나). 이 실행은 찾기·부르기도 없이 이것만 본다: 기억 갈래의 다른 쓰기
 /// (`memory_write` 등)로 검증을 건너뛰지 못하게.
@@ -639,7 +677,12 @@ pub fn frequent(usage: &[(String, i64)]) -> Vec<&'static str> {
         .filter(|(_, n)| *n >= FREQUENT_MIN_USES)
         .filter_map(|(name, _)| spec(name))
         // 꿈의 통합 도구는 통합 실행만 쓴다(그 사용 기록으로 다른 실행의 목록이 바뀌지 않게).
-        .filter(|s| s.category.is_some() && !s.featured && s.group != Group::Dream)
+        .filter(|s| {
+            s.category.is_some()
+                && !s.featured
+                && s.group != Group::Dream
+                && s.group != Group::Agents
+        })
         .map(|s| s.name)
         .take(FREQUENT_MAX)
         .collect()
@@ -696,6 +739,11 @@ pub struct Policy {
     /// 사람 없는 실행에 밖으로 나가는 도구([`OUTWARD_CARD_TOOLS`])를 카드로만 연다(결정 0078 A3-나 1절). 갈래·등급과
     /// 상관없이 이 이름들만 열고, 도구가 부를 때마다 카드를 올린다.
     outward: bool,
+    /// 이 갈래들은 최대 등급과 상관없이 읽기 도구만 연다(다른 에이전트의 상한, 계획서 4.11: 최대 등급을 "읽기"로 둔
+    /// 에이전트도 보고·진행(로컬 쓰기)은 늘 쓴다). 지금의 실행 종류는 모두 비어 있다.
+    read_only: u32,
+    /// 다른 에이전트의 실행이다: [`OTHER_AGENT_CLOSED`]를 닫는다(결정 0077 단계 3).
+    other_agent: bool,
 }
 
 /// 사람 없는 실행이 카드로만 쓰는 밖으로 나가는 도구(결정 0078 A3-나 1절): 메일 보내기, 일정 지우기, Discord 글 올리기.
@@ -712,6 +760,8 @@ impl Policy {
         script: false,
         only: None,
         outward: false,
+        read_only: 0,
+        other_agent: false,
     };
 
     pub const fn new(groups: &[Group], max_grade: Grade, human: bool) -> Self {
@@ -728,6 +778,16 @@ impl Policy {
             script: false,
             only: None,
             outward: false,
+            read_only: 0,
+            other_agent: false,
+        }
+    }
+
+    /// 다른 에이전트의 실행 범위로 표시한다: [`OTHER_AGENT_CLOSED`]를 닫는다.
+    pub const fn for_other_agent(self) -> Policy {
+        Policy {
+            other_agent: true,
+            ..self
         }
     }
 
@@ -783,6 +843,42 @@ impl Policy {
             only: self.only,
             // 스크립트는 밖으로 나가는 카드를 올리지 않는다.
             outward: false,
+            read_only: self.read_only,
+            other_agent: self.other_agent,
+        }
+    }
+
+    /// 이 갈래는 읽기 도구만 연다(다른 에이전트의 상한, 계획서 4.11). 갈래를 열지는 않는다.
+    pub const fn with_read_only(self, group: Group) -> Policy {
+        Policy {
+            read_only: self.read_only | group.bit(),
+            ..self
+        }
+    }
+
+    /// 두 범위가 함께 허락하는 것(다른 에이전트의 실행: 부른 쪽의 범위 ∩ 에이전트 상한, 계획서 4.11).
+    /// 갈래·사람 있음·스크립트·밖으로 나가는 카드는 둘 다 있어야 하고, 등급은 낮은 쪽(어느 하나가 없으면 없음),
+    /// 읽기만 여는 갈래는 합친다. 넓어지는 것은 없다.
+    ///
+    /// 이름으로 좁힌 목록([`Self::only`])은 한쪽만 있으면 그것을 쓴다. 둘 다 있으면 `self`의 것을 쓴다: 목록이
+    /// `'static`이라 교집합을 새로 만들 수 없다. 지금 좁힌 목록을 가진 쪽은 실행 종류(꿈)뿐이고 에이전트 상한은
+    /// 목록을 쓰지 않으므로 이 경우가 생기지 않는다.
+    // 다른 에이전트의 실행(`AgentRunner::run_agent`)이 쓴다. 엔진이 부르는 것은 단계 3이다.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn intersect(&self, other: &Policy) -> Policy {
+        let max_grade = match (self.max_grade, other.max_grade) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            _ => None,
+        };
+        Policy {
+            groups: self.groups & other.groups,
+            max_grade,
+            human: self.human && other.human,
+            script: self.script && other.script,
+            only: self.only.or(other.only),
+            outward: self.outward && other.outward,
+            read_only: self.read_only | other.read_only,
+            other_agent: self.other_agent || other.other_agent,
         }
     }
 
@@ -809,11 +905,14 @@ impl Policy {
     pub fn allows_spec(&self, spec: &ToolSpec) -> bool {
         (self.regular(spec) || self.outward(spec))
             && self.only.is_none_or(|names| names.contains(&spec.name))
+            && !(self.other_agent && OTHER_AGENT_CLOSED.contains(&spec.name))
     }
 
     /// 갈래와 등급으로 열리는가(밖으로 나가는 카드 길과 상관없이).
     fn regular(&self, spec: &ToolSpec) -> bool {
-        self.groups & spec.group.bit() != 0 && self.allows_grade(spec.grade, spec.human_only)
+        self.groups & spec.group.bit() != 0
+            && self.allows_grade(spec.grade, spec.human_only)
+            && (self.read_only & spec.group.bit() == 0 || spec.grade <= Grade::Read)
     }
 
     /// 사람 없는 실행에 밖으로 나가는 카드 길(결정 0078 A3-나 1절)로 열리는가.
@@ -861,13 +960,21 @@ impl Policy {
         if self.narrowed() {
             return None;
         }
-        Some(serde_json::json!({
+        let mut v = serde_json::json!({
             "groups": self.groups,
             "max_grade": self.max_grade.map(Grade::as_str),
             "human": self.human,
             "script": self.script,
             "outward": self.outward,
-        }))
+        });
+        // 읽기만 여는 갈래는 있을 때만 싣는다(예전 카드의 모양 그대로).
+        if self.read_only != 0 {
+            v["read_only"] = self.read_only.into();
+        }
+        if self.other_agent {
+            v["other_agent"] = true.into();
+        }
+        Some(v)
     }
 
     /// 카드에 고정한 범위를 되살린다.
@@ -884,6 +991,11 @@ impl Policy {
             script: v["script"].as_bool().unwrap_or(false),
             only: None,
             outward: v["outward"].as_bool().unwrap_or(false),
+            read_only: v["read_only"]
+                .as_u64()
+                .and_then(|b| u32::try_from(b).ok())
+                .unwrap_or(0),
+            other_agent: v["other_agent"].as_bool().unwrap_or(false),
         })
     }
 }
@@ -1040,5 +1152,64 @@ mod tests {
         );
         assert!(!Policy::NONE.allows("report_result"));
         assert!(!Policy::NONE.allows_grade(Read, false));
+    }
+
+    /// 다른 에이전트의 범위(계획서 4.11): 부른 쪽의 범위 ∩ 에이전트 상한. 어느 쪽보다도 넓어지지 않는다.
+    #[test]
+    fn intersect_never_widens() {
+        let task = Policy::new(
+            &[Report, TaskRun, Memory, Google, Browser],
+            ExternalWrite,
+            true,
+        )
+        .with_outward_cards();
+        let cap = Policy::new(&[Report, TaskRun, Memory, Skills], LocalWrite, false);
+        let both = task.intersect(&cap);
+        assert_eq!(both, cap.intersect(&task), "순서와 상관없다");
+        assert!(both.has_group(Memory) && both.has_group(TaskRun));
+        assert!(!both.has_group(Google), "한쪽에만 있는 갈래는 닫힌다");
+        assert!(!both.has_group(Skills));
+        assert!(both.allows("memory_write") && both.allows("task_update"));
+        assert!(!both.allows("mail_send") && !both.allows("memory_delete"));
+        assert!(!both.human, "사람 있음은 둘 다 있어야");
+        assert!(!both.outward_cards(), "카드 길도 둘 다 있어야");
+
+        // 등급은 낮은 쪽, 어느 하나가 없으면 없음.
+        let read = Policy::new(&[Report, Memory], Read, true);
+        assert!(!task.intersect(&read).allows("memory_write"));
+        assert!(task.intersect(&read).allows("memory_search"));
+        assert!(!task.intersect(&Policy::NONE).allows("report_result"));
+        assert_eq!(task.intersect(&Policy::NONE).tool_names().count(), 0);
+
+        // 스크립트 표시도 둘 다 있어야.
+        assert!(!task.for_script().intersect(&cap).script);
+        assert!(task.for_script().intersect(&cap.for_script()).script);
+
+        // 이름 목록은 한쪽만 있으면 그것.
+        let dream = Policy::new(&[Report, Memory, Dream], LocalWrite, false).only(DREAM_TOOLS);
+        let narrowed = cap.intersect(&dream);
+        assert!(narrowed.narrowed());
+        assert!(!narrowed.allows("memory_write"), "목록 밖");
+        assert!(dream.intersect(&cap).narrowed());
+    }
+
+    /// 읽기만 여는 갈래: 등급이 로컬 쓰기여도 그 갈래의 쓰기 도구는 닫히고, 다른 갈래는 그대로다.
+    #[test]
+    fn read_only_groups_open_only_reads() {
+        let cap = Policy::new(&[Report, TaskRun, Memory], LocalWrite, false).with_read_only(Memory);
+        assert!(cap.allows("memory_search") && !cap.allows("memory_write"));
+        assert!(cap.allows("task_update"), "다른 갈래의 로컬 쓰기는 그대로");
+        assert!(
+            !cap.with_read_only(Google).has_group(Google),
+            "갈래를 열지는 않는다"
+        );
+        // 합치면 읽기만 여는 갈래가 남는다(넓어지지 않는다).
+        let task = Policy::new(&[Report, TaskRun, Memory], ExternalWrite, false);
+        assert!(!task.intersect(&cap).allows("memory_write"));
+        assert!(task.intersect(&cap).allows("task_update"));
+        // 카드에 고정한 범위도 되살아난다. 비어 있으면 예전 모양 그대로.
+        let json = cap.to_json().unwrap();
+        assert_eq!(Policy::from_json(&json), Some(cap));
+        assert!(task.to_json().unwrap().get("read_only").is_none());
     }
 }

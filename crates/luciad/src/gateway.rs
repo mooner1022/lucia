@@ -21,6 +21,7 @@
 //!   한 말은 다른 앱에 `sent`로 간다. "알림 받을 곳"을 앱으로 정하면 브리핑·알림·승인 카드를 앱 모두(`app:*`)에
 //!   둔다([`NotifyTarget`]). 닿는 앱이 하나도 없으면 Discord DM으로 간다.
 
+mod agents;
 mod alerts;
 mod android;
 mod bridge;
@@ -631,6 +632,8 @@ pub struct Gateway {
     profile: OnceLock<Arc<crate::profile::Profile>>,
     /// 화면을 넘겨받을 브라우저(결정 0063). 브라우저를 켠 데몬에만 있다.
     handover: OnceLock<Arc<dyn Handover>>,
+    /// 에이전트 등록부(결정 0077): 앱이 에이전트 목록·그림과 대화방을 읽는다. 없으면 그 기능이 없는 데몬이다.
+    agent_registry: OnceLock<crate::agents::registry::Registry>,
     /// 도구가 기다리다 만 앱 부탁(결정 0066).
     late: Mutex<HashMap<String, LateCall>>,
     /// 알림을 앱 모두에 둘 때 울릴 곳과 넘기기(결정 0066).
@@ -680,6 +683,7 @@ impl Gateway {
             expressions: OnceLock::new(),
             profile: OnceLock::new(),
             handover: OnceLock::new(),
+            agent_registry: OnceLock::new(),
             late: Mutex::new(HashMap::new()),
             alerts: Mutex::new(alerts::Alerts::default()),
             bridges: bridge::Bridges::default(),
@@ -801,6 +805,17 @@ impl Gateway {
     /// 없는 `tasks` 프레임을 보낸다. 데몬이 뜰 때 한 번만 부른다.
     pub fn start_tasks(self: &Arc<Self>, cancel: CancellationToken) {
         tasks::register(self, cancel);
+    }
+
+    /// 멀티 에이전트(결정 0077): `agents.list`·`rooms.list`·`rooms.get` 메서드와 `GET /v1/agents`·에이전트 그림을 열고,
+    /// 등록부나 대화방이 바뀌면(10초마다 본다) 연결된 앱에 번호 없는 `agents`·`rooms` 프레임을 보낸다. 읽기만 한다:
+    /// 다른 에이전트는 사용자와 직접 말하지 않으므로 앱의 대화에는 바뀌는 것이 없다. 데몬이 뜰 때 한 번만 부른다.
+    pub fn start_agents(
+        self: &Arc<Self>,
+        registry: crate::agents::registry::Registry,
+        cancel: CancellationToken,
+    ) {
+        agents::register(self, registry, cancel);
     }
 
     /// 연결된 모든 앱에 번호 없는 프레임을 보낸다(상자에 넣지 않는다). 기기 연결은 이 표에 없다.
@@ -2379,6 +2394,8 @@ fn welcome_frame(
             "seen": true,
             // 앱은 기기가 여럿이어도 한 대화(결정 0067): `sent` 프레임, 모든 앱의 기록.
             "shared_conversation": true,
+            // 멀티 에이전트(결정 0077): 에이전트 목록·그림, 대화방 읽기, `agents`·`rooms` 프레임.
+            "agents": gw.agent_registry.get().is_some(),
         },
     });
     // 이모지·스티커(결정 0045): 이 필드가 없으면 앱은 그 기능이 없는 데몬으로 본다.

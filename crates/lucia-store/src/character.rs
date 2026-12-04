@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension as _, params};
 
-use crate::{Result, Store, parse_ts, ts};
+use crate::{MAIN_AGENT, Result, Store, parse_ts, ts};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CharacterRevision {
@@ -15,26 +15,48 @@ pub struct CharacterRevision {
 }
 
 impl Store {
+    /// 주 에이전트(Lucia)의 캐릭터 개정을 남긴다.
     pub fn add_character_revision(
         &self,
         content: &str,
         note: &str,
         at: DateTime<Utc>,
     ) -> Result<i64> {
+        self.add_character_revision_for(MAIN_AGENT, content, note, at)
+    }
+
+    /// 에이전트의 캐릭터 개정을 남긴다(멀티 에이전트 계획서 4.7).
+    pub fn add_character_revision_for(
+        &self,
+        agent: &str,
+        content: &str,
+        note: &str,
+        at: DateTime<Utc>,
+    ) -> Result<i64> {
         self.conn.execute(
-            "INSERT INTO character_revisions (at, note, content) VALUES (?1, ?2, ?3)",
-            params![ts(at), note, content],
+            "INSERT INTO character_revisions (at, note, content, agent) VALUES (?1, ?2, ?3, ?4)",
+            params![ts(at), note, content, agent],
         )?;
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// 최근 개정(새것부터).
+    /// 주 에이전트(Lucia)의 최근 개정(새것부터).
     pub fn character_revisions(&self, limit: usize) -> Result<Vec<CharacterRevision>> {
+        self.character_revisions_for(MAIN_AGENT, limit)
+    }
+
+    /// 에이전트의 최근 개정(새것부터).
+    pub fn character_revisions_for(
+        &self,
+        agent: &str,
+        limit: usize,
+    ) -> Result<Vec<CharacterRevision>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, at, note, content FROM character_revisions ORDER BY id DESC LIMIT ?1",
+            "SELECT id, at, note, content FROM character_revisions WHERE agent = ?1
+             ORDER BY id DESC LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map([limit as i64], |r| {
+            .query_map(params![agent, limit as i64], |r| {
                 Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<std::result::Result<Vec<(i64, String, String, String)>, _>>()?;
@@ -50,12 +72,22 @@ impl Store {
             .collect()
     }
 
+    /// 주 에이전트(Lucia)의 개정 하나.
     pub fn character_revision(&self, id: i64) -> Result<Option<CharacterRevision>> {
+        self.character_revision_for(MAIN_AGENT, id)
+    }
+
+    /// 에이전트의 개정 하나(다른 에이전트의 개정 번호면 `None`).
+    pub fn character_revision_for(
+        &self,
+        agent: &str,
+        id: i64,
+    ) -> Result<Option<CharacterRevision>> {
         let row = self
             .conn
             .query_row(
-                "SELECT id, at, note, content FROM character_revisions WHERE id = ?1",
-                [id],
+                "SELECT id, at, note, content FROM character_revisions WHERE id = ?1 AND agent = ?2",
+                params![id, agent],
                 |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;

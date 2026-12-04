@@ -62,6 +62,10 @@ cargo run -p luciad -- addon check addons/echo
 # 데몬이 꺼져 있거나 개발 설정이면 addon confirm <id> <판> [--accept-declared] / addon enable|disable <id>.
 cargo run -p luciad -- addon install <디렉터리|zip> --config <설정>
 cargo run -p luciad -- addon list --config <설정>
+# 멀티 에이전트(결정 0077): 등록부 보기와 에이전트 점검(모델 없음. --live면 인사 한 번 = 모델 사용, MCP를 이 명령 안에서 띄우므로
+# 운영 데몬과 다른 [mcp] bind의 개발 설정으로). 둘 다 저장소를 열어 마이그레이션한다.
+cargo run -p luciad -- agent list --config <설정>
+cargo run -p luciad -- agent-check <id> [--live] --config <개발 설정>
 # 애드온 격리 확인(PoC PA1): python3 poc/addons/run_probe.py target/debug/luciad <작업 디렉터리>
 # 토스 애드온 시험(가짜 서버, 실제 API를 부르지 않는다):
 #   PYTHONPATH=addons/sdk:addons/tossinvest python3 -m unittest discover -s addons/tossinvest/tests
@@ -84,7 +88,8 @@ cargo run -p luciad -- browser-check [--config <설정>] [--skip-site]
 # (저장소·자격 증명은 임시 디렉터리에 두고 지운다. 브라우저를 여러 번 죽였다 띄운다)
 # 개발용: 실제 샌드박스로 채팅 한 번·브리핑 한 번(모델 사용). 운영 서비스가 돌고 있어도 되게 개발용 상주
 # 샌드박스(lucia-dev, MCP 포트 47820)와 개발용 설정(~/.config/lucia/lucia-dev.toml: 저장소·포트·샌드박스를
-# 따로, 브라우저 끔)을 쓴다. 채팅이 작업을 맡기면(task_start) 그 작업도 이어 돌린다(결정 0014).
+# 따로, 브라우저 끔)을 쓴다. 채팅이 작업을 맡기면(task_start) 그 작업도 이어 돌린다(결정 0014). 다른 에이전트에게
+# 맡기면(agent_assign·agent_ask) 에이전트 줄과 에이전트의 말로 깨우기도 대화방이 조용해질 때까지 돌린다(결정 0077).
 # 개발 샌드박스 만들기: LUCIA_SANDBOX=lucia-dev LUCIA_WORKSPACE=~/.local/share/lucia-dev/workspace \
 #   LUCIA_MCP_PORT=47820 deploy/create-sandbox.sh
 # 개발용 브라우저 샌드박스(lucia-browser-dev, 프록시 포트 47821, 개발 설정의 [browser]가 가리킨다):
@@ -113,6 +118,7 @@ cargo run -p luciad -- poc --workdir <빈 디렉터리> --model haiku [--record-
 - **호스트를 재부팅하지 않는다.** 이 서버에는 다른 서비스도 돌고 있어, P3(재부팅 복구) 시험은 건너뛰었다. 재부팅이 필요한 작업은 제안하지 말고, 사용자가 유지보수로 재부팅할 때 `poc/p3/after_reboot.sh`를 돌린다.
 - PoC 샌드박스 `lucia-poc`의 세션을 그 스크립트가 쓴다(세션 ID와 단어는 레포에 올리지 않는 `poc/p3/.env`에 있다). 샌드박스를 지우면 그 파일의 값을 새로 만든 것으로 바꾼다.
 - 개발 작업(결정 0020)은 작업마다 임시 샌드박스 `lucia-task-<작업>`을 만들고, 작업이 끝나면 데몬이 지운다. 이 이름의 샌드박스만 데몬이 지운다.
+- 다른 에이전트의 자기 샌드박스는 `lucia-agent-<id>`(결정 0077). 관리 화면에서 그 에이전트를 지울 때만 데몬이 지운다(작업 공간은 먼저 압축해 둔다). 나눠 쓰는 에이전트는 상주 샌드박스에서 `/tmp`를 작업 디렉터리로 돈다.
 - 개발용 샌드박스는 `lucia-dev`(상주, MCP 47820), `lucia-browser-dev`(브라우저, 프록시 47821), `lucia-script-dev`(스크립트)다. 운영 설정·포트와 겹치지 않는다. 다 쓰면 `sbx stop`으로 멈춘다.
 - 스크립트 샌드박스는 `lucia-script`(`deploy/create-script-sandbox.sh`, 결정 0025). 허용 규칙은 데몬 출구 프록시 포트(`localhost:47812`) 하나다(결정 0058: 사람이 대화 중인 `code_run`만 통행증을 받아 나가고, 루틴·스킬 스크립트는 데몬 다리로만 닿는다). Lucia가 `lib_install`로 Python 패키지를 설치하는 동안만 데몬이 `pypi.org`·`files.pythonhosted.org`를 이 샌드박스에 열었다 닫는다(결정 0047). 설치한 패키지 말고는 안에 남길 것이 없어 다시 만들어도 된다(패키지는 Lucia가 다시 설치한다). sbx는 막힌 곳의 TCP 연결도 받아 두고 끊으므로, 막혔는지는 응답으로 본다(`luciad script-check`).
 - 브라우저 샌드박스는 `lucia-browser`(`deploy/create-browser-sandbox.sh`). 로그인된 프로필(쿠키)이 들어 있으므로 함부로 `sbx rm`하지 않는다. 네트워크 규칙은 반드시 `--sandbox lucia-browser`로 건다(빼면 모든 샌드박스에 적용된다).

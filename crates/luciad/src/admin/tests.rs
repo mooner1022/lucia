@@ -361,6 +361,12 @@ const POSTS: &[(&str, &str)] = &[
     ("/addons/x/disable", ""),
     ("/addons/x/tool", "&tool=x.q&grade=read"),
     ("/addons/x/limit", "&money_daily_max=5"),
+    ("/agents/new", "&id=x"),
+    ("/agents/x/profile", "&name=x&rank=subordinate"),
+    ("/agents/x/check", ""),
+    ("/agents/x/delete", "&confirm=x"),
+    ("/agents/x/avatar/remove", ""),
+    ("/agents/x/character/1/restore", ""),
 ];
 
 #[tokio::test]
@@ -6059,7 +6065,11 @@ async fn logins_page_sets_factors_and_takes_the_totp_secret_only_at_home() {
     assert_eq!(factors().await["totp"], false);
 }
 
+/// 에이전트(결정 0077 단계 2).
+mod agents;
 mod recipe;
+/// 에이전트 대화방(결정 0077 단계 3).
+mod rooms;
 /// 로그인 수단(결정 0080 C4).
 mod via;
 

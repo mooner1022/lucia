@@ -128,6 +128,13 @@ fn raw_path(path: &str) -> bool {
         ]
         .iter()
         .any(|p| path.starts_with(p))
+        || agent_avatar_path(path)
+}
+
+/// 에이전트의 프로필 그림(`/agents/<id>/avatar/<그림 id>`, 결정 0077 단계 2). 그림 올리기(`…/avatar`)와 지우기는 POST다.
+pub(super) fn agent_avatar_path(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    matches!(parts.as_slice(), ["", "agents", _, "avatar", aid] if crate::profile::valid_avatar_id(aid))
 }
 
 /// 틀 내주기와 리다이렉트 바꾸기(모듈 설명 참고).

@@ -128,6 +128,11 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     gateway.set_notes(runtime.notes.clone());
     // 맡은 일 목록(결정 0066): 앱이 읽는 메서드를 열고, 목록이 바뀌면(10초마다 본다) 연결된 앱에 알린다.
     gateway.start_tasks(cancel.clone());
+    // 멀티 에이전트(결정 0077): 앱이 에이전트 목록·그림과 대화방을 읽는다(읽기만). 바뀌면 연결된 앱에 알린다.
+    gateway.start_agents(
+        crate::agents::registry::Registry::from_config(&cfg, store.clone()),
+        cancel.clone(),
+    );
     // 뗀 메모(묘비)는 30일 뒤 지운다: 뜰 때 한 번, 그 뒤 6시간마다.
     tokio::spawn({
         let notes = runtime.notes.clone();
@@ -168,6 +173,21 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     // 작업 멈추기(결정 0078 A2-다): 작업 줄이 실행을 기다리는 동안에도 받도록 따로 돈다.
     if let Some(stops) = runtime.task_stops.take() {
         tokio::spawn(crate::engine::run_task_stops(
+            engine.clone(),
+            stops,
+            cancel.clone(),
+        ));
+    }
+    // 에이전트 줄(결정 0077 단계 3): 방의 상대 에이전트 차례. 멈추기는 줄이 차례를 기다리는 동안에도 받도록 따로.
+    if let Some(jobs) = runtime.agent_jobs.take() {
+        tokio::spawn(crate::agents::run_agent_lane(
+            engine.clone(),
+            jobs,
+            cancel.clone(),
+        ));
+    }
+    if let Some(stops) = runtime.agent_stops.take() {
+        tokio::spawn(crate::agents::run_agent_stops(
             engine.clone(),
             stops,
             cancel.clone(),
@@ -227,6 +247,14 @@ pub async fn run(cfg: Config) -> anyhow::Result<()> {
     admin_state.set_profile(runtime.profile_access.clone());
     admin_state.set_repl(runtime.repl.clone());
     admin_state.set_addons(runtime.addons.clone());
+    // 에이전트 "인사 한 번"(결정 0077 단계 2)은 엔진이 쥔 실행기를 쓴다.
+    admin_state.set_agent_runs(Arc::new(crate::agents::check::EngineRuns(
+        runtime.engine.clone(),
+    )));
+    // 관리 화면 "대화"의 멈추기(결정 0077 단계 3)도 엔진에 닿는다(`Engine::stop_agent_room`).
+    admin_state.set_room_stops(Arc::new(crate::agents::check::EngineRuns(
+        runtime.engine.clone(),
+    )));
     // 자율 장부 되돌리기(결정 0078 A2): "하고 알림" 카드와 같은 손잡이(캘린더, 앱에 알리는 책상 메모).
     admin_state.set_undo(crate::undo::Handles {
         calendar: Some(Arc::new(lucia_precheck::google::assist::GoogleAssist::new(

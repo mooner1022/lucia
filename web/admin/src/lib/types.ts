@@ -29,6 +29,8 @@ export type PageKey =
   | 'dreams'
   | 'connections'
   | 'addons'
+  | 'agents'
+  | 'rooms'
   | 'browser'
   | 'logins'
   | 'safety'

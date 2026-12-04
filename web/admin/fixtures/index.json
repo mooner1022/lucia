@@ -43,6 +43,18 @@
       "url": "/character"
     },
     {
+      "name": "/agents",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms"
+    },
+    {
       "name": "/expressions",
       "set": "healthy",
       "status": 200,
@@ -217,6 +229,126 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "healthy",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "healthy",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "healthy",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "healthy",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "healthy",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "healthy",
       "status": 200,
@@ -293,6 +425,18 @@
       "set": "fresh",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "fresh",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "fresh",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -469,6 +613,54 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "fresh",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "fresh",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "fresh",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/missing",
+      "set": "fresh",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "fresh",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "fresh",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "fresh",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "fresh",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "fresh",
       "status": 200,
@@ -545,6 +737,18 @@
       "set": "troubled",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -721,6 +925,132 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/searcher",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "troubled",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "troubled",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "troubled",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "troubled",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "troubled",
       "status": 200,
@@ -797,6 +1127,18 @@
       "set": "full",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "full",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -973,6 +1315,132 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "full",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/searcher",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "full",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "full",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "full",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "full",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "full",
       "status": 200,
@@ -1049,6 +1517,18 @@
       "set": "alt",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -1225,6 +1705,132 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/searcher",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "alt",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "alt",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "alt",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "alt",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "alt",
       "status": 200,
@@ -1301,6 +1907,18 @@
       "set": "open",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "open",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -1477,6 +2095,132 @@
       "url": "/character?fixture=load-error"
     },
     {
+      "name": "agents?full",
+      "set": "open",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/searcher",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "open",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "open",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "open",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "open",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
+    },
+    {
       "name": "thinking/replay",
       "set": "open",
       "status": 200,
@@ -1553,6 +2297,18 @@
       "set": "stress",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/agents",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents"
+    },
+    {
+      "name": "/rooms",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms"
     },
     {
       "name": "/expressions",
@@ -1727,6 +2483,132 @@
       "set": "stress",
       "status": 200,
       "url": "/character?fixture=load-error"
+    },
+    {
+      "name": "agents?full",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents?fixture=full"
+    },
+    {
+      "name": "agents/new",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/new"
+    },
+    {
+      "name": "agents/new-full",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/new?fixture=full"
+    },
+    {
+      "name": "agents/coder",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/coder"
+    },
+    {
+      "name": "agents/advisor",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/advisor"
+    },
+    {
+      "name": "agents/searcher",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/rev-current",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/coder/character/7"
+    },
+    {
+      "name": "agents/rev-old",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/coder/character/5"
+    },
+    {
+      "name": "agents/rev-missing",
+      "set": "stress",
+      "status": 404,
+      "url": "/agents/coder/character/999"
+    },
+    {
+      "name": "agents/missing",
+      "set": "stress",
+      "status": 404,
+      "url": "/agents/no-such-agent"
+    },
+    {
+      "name": "rooms?open",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms?state=open"
+    },
+    {
+      "name": "rooms?agent",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms?agent=coder"
+    },
+    {
+      "name": "rooms?page",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms?page=2"
+    },
+    {
+      "name": "rooms/r1a2b3c4d",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d"
+    },
+    {
+      "name": "rooms/r2b3c4d5e",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r2b3c4d5e"
+    },
+    {
+      "name": "rooms/r3c4d5e6f",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r3c4d5e6f"
+    },
+    {
+      "name": "rooms/r4d5e6f7a",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r4d5e6f7a"
+    },
+    {
+      "name": "rooms/r5e6f7a8b",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r5e6f7a8b"
+    },
+    {
+      "name": "rooms/earlier",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?before=100"
+    },
+    {
+      "name": "rooms/stop-blocked",
+      "set": "stress",
+      "status": 200,
+      "url": "/rooms/r1a2b3c4d?fixture=stop-blocked"
+    },
+    {
+      "name": "rooms/missing",
+      "set": "stress",
+      "status": 404,
+      "url": "/rooms/rnosuchrm"
     },
     {
       "name": "thinking/replay",

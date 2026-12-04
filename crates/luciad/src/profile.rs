@@ -251,6 +251,64 @@ fn valid_id(id: &str) -> bool {
         .is_some_and(|hex| hex.len() == 24 && hex.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// 그림 파일을 `dir`에 남기고 그 값을 만든다(id는 내용 해시, 디렉터리 0700, 파일 0600). 규칙 검사는 부르는 쪽이
+/// 먼저 했다(`shape`). Lucia의 프로필과 다른 에이전트의 그림(결정 0077 단계 2)이 같이 쓴다.
+pub fn write_avatar_file(
+    dir: &std::path::Path,
+    bytes: &[u8],
+    shape: Shape,
+    by: &str,
+    now: DateTime<Utc>,
+) -> Result<Avatar, String> {
+    let (mime, width, height) = shape;
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .take(12)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let avatar = Avatar {
+        id: format!("a_{digest}"),
+        mime: mime.to_owned(),
+        width,
+        height,
+        size: bytes.len() as u64,
+        set_at: now,
+        by: by.to_owned(),
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("프로필 디렉터리: {e}"))?;
+    let path = dir.join(&avatar.id);
+    if !path.exists() {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| format!("그림을 남기지 못했다: {e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("그림을 남기지 못했다: {e}"))?;
+    }
+    Ok(avatar)
+}
+
+/// `dir`에 남은 그림 하나: (MIME, 내용). id 꼴이 맞지 않거나 그림이 아니면 `None`.
+pub fn read_avatar_file(dir: &std::path::Path, id: &str) -> Option<(&'static str, Vec<u8>)> {
+    if !valid_id(id) {
+        return None;
+    }
+    let bytes = std::fs::read(dir.join(id)).ok()?;
+    let (mime, _, _) = inspect(&bytes).ok()?;
+    Some((mime, bytes))
+}
+
+/// 그림 id의 꼴(`a_` + 16진수 24자)인가.
+pub fn valid_avatar_id(id: &str) -> bool {
+    valid_id(id)
+}
+
 pub struct Profile {
     store: Arc<Mutex<Store>>,
     dir: PathBuf,
@@ -325,37 +383,8 @@ impl Profile {
 
     /// 그림을 프로필로 정한다. 규칙에 맞지 않으면 까닭(어긴 것 모두).
     pub fn set(&self, bytes: &[u8], by: &str, now: DateTime<Utc>) -> Result<Avatar, String> {
-        let (mime, width, height) = check(bytes)?;
-        let digest: String = Sha256::digest(bytes)
-            .iter()
-            .take(12)
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        let avatar = Avatar {
-            id: format!("a_{digest}"),
-            mime: mime.to_owned(),
-            width,
-            height,
-            size: bytes.len() as u64,
-            set_at: now,
-            by: by.to_owned(),
-        };
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.dir)
-            .map_err(|e| format!("프로필 디렉터리: {e}"))?;
-        let path = self.dir.join(&avatar.id);
-        if !path.exists() {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&path)
-                .map_err(|e| format!("그림을 남기지 못했다: {e}"))?;
-            file.write_all(bytes)
-                .map_err(|e| format!("그림을 남기지 못했다: {e}"))?;
-        }
+        let shape = check(bytes)?;
+        let avatar = write_avatar_file(&self.dir, bytes, shape, by, now)?;
         let raw = serde_json::to_string(&avatar).map_err(|e| e.to_string())?;
         self.store
             .lock()
@@ -381,12 +410,7 @@ impl Profile {
 
     /// id로 그림을 준다(지금 것과, 아직 남아 있는 예전 것): (MIME, 내용).
     pub fn file(&self, id: &str) -> Option<(&'static str, Vec<u8>)> {
-        if !valid_id(id) {
-            return None;
-        }
-        let bytes = std::fs::read(self.dir.join(id)).ok()?;
-        let (mime, _, _) = inspect(&bytes).ok()?;
-        Some((mime, bytes))
+        read_avatar_file(&self.dir, id)
     }
 
     /// 지금 그림의 내용.

@@ -33,6 +33,8 @@ pub struct Task {
     pub cause: String,
     /// 외부 글을 읽은 실행이 만들었거나, 이 작업의 실행이 외부 글에 닿았다(결정 0011).
     pub tainted: bool,
+    /// 맡은 이(에이전트 id, 멀티 에이전트 계획서 4.8). 기본은 `lucia`.
+    pub agent: String,
 }
 
 #[derive(Debug, Clone)]
@@ -57,7 +59,7 @@ pub struct TaskEvent {
     pub note: String,
 }
 
-const COLUMNS: &str = "id, created_at, updated_at, title, brief, status, initiator, source, conversation, thread, session_id, run_id, result, closed_at, kind, repo, sandbox, base, cause, tainted";
+const COLUMNS: &str = "id, created_at, updated_at, title, brief, status, initiator, source, conversation, thread, session_id, run_id, result, closed_at, kind, repo, sandbox, base, cause, tainted, agent";
 
 /// 끝난 상태(목록 조건에 쓴다).
 const FINAL: &str = "('done', 'failed', 'cancelled', 'expired')";
@@ -83,6 +85,7 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Task>> {
     let base: Option<String> = r.get(17)?;
     let cause: String = r.get(18)?;
     let tainted: i64 = r.get(19)?;
+    let agent: String = r.get(20)?;
     Ok((|| {
         Ok(Task {
             status: TaskStatus::parse(&status)
@@ -106,11 +109,20 @@ fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Task>> {
             base,
             cause,
             tainted: tainted != 0,
+            agent,
         })
     })())
 }
 
 impl Store {
+    /// 작업의 맡은 이를 바꾼다(없는 작업이면 `false`). 에이전트가 있는지는 부르는 쪽이 본다.
+    pub fn set_task_agent(&self, task_id: &str, agent: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE tasks SET agent = ?2 WHERE id = ?1",
+            params![task_id, agent],
+        )? > 0)
+    }
+
     /// 작업을 시작한 실행이 속한 목표·구역을 적는다(결정 0078 A4). 작업의 실행은 이것으로 구역 안이 된다.
     pub fn set_task_goal(&self, id: &str, goal: &str) -> Result<bool> {
         Ok(self.conn.execute(
