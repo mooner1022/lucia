@@ -1242,6 +1242,8 @@ export interface ExtraAgentsDetail {
       value: string;
     }>;
     harnesses: Array<{
+      builtin_note: string;
+      cost_note: string;
       data_boundaries: Array<{
         about: string;
         label: string;
@@ -1251,12 +1253,14 @@ export interface ExtraAgentsDetail {
         label: string;
         value: string;
       }>;
+      isolation_note: string;
       label: string;
       models: Array<{
         about: string;
         label: string;
         value: string;
       }>;
+      own_isolation: boolean;
       provider: string;
       provider_label: string;
       same_provider: boolean;
@@ -1470,6 +1474,8 @@ export interface ExtraAgentsNew {
       value: string;
     }>;
     harnesses: Array<{
+      builtin_note: string;
+      cost_note: string;
       data_boundaries: Array<{
         about: string;
         label: string;
@@ -1479,12 +1485,14 @@ export interface ExtraAgentsNew {
         label: string;
         value: string;
       }>;
+      isolation_note: string;
       label: string;
       models: Array<{
         about: string;
         label: string;
         value: string;
       }>;
+      own_isolation: boolean;
       provider: string;
       provider_label: string;
       same_provider: boolean;

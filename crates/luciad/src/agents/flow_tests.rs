@@ -59,6 +59,7 @@ pub(crate) fn env() -> super::AgentEnv {
     super::AgentEnv {
         data_dir: std::env::temp_dir().join(format!("lucia-rooms-{}", uuid::Uuid::new_v4())),
         resident_sandbox: "lucia-test".into(),
+        antigravity_sandbox: "lucia-agy".into(),
     }
 }
 
@@ -421,6 +422,75 @@ async fn a_question_waits_for_lucia_and_the_answer_runs_the_next_turn() {
     );
     assert_eq!(last(&w, &id).kind, "report");
     assert_eq!(room(&w, &id).status, "waiting_lucia");
+}
+
+/// 하네스가 새 대화의 id를 스스로 정하면(Antigravity CLI) 방의 세션을 그 id로 바꾼다: 보고 재촉과 다음 차례가
+/// 데몬이 처음 정한 id가 아니라 그 id를 잇는다.
+#[tokio::test]
+async fn a_session_the_harness_chose_becomes_the_room_session() {
+    let w = world();
+    let (id, _) = open(&w, "scout", "assign", "human_chat", "resident");
+    let theirs = uuid::Uuid::new_v4();
+    // 첫 차례는 보고 없이 끝난다(재촉이 붙는다). 하네스는 자기가 정한 대화 id를 돌려준다.
+    // 비용은 세션 누적값이다(Antigravity의 어림도 대화 누적 사용량으로 한다): 0.01 → 0.03 → 0.05.
+    let mut silent = said("", ReportStatus::Done);
+    silent.response.reports.clear();
+    silent.session = Some(theirs.to_string());
+    silent.response.usage.cost_usd = 0.01;
+    w.runner.then_agent(silent);
+    let mut asked = said("어느 지역 배송 기준으로 볼까요?", ReportStatus::NeedsInput);
+    asked.session = Some(theirs.to_string());
+    asked.response.usage.cost_usd = 0.03;
+    w.runner.then_agent(asked);
+    w.engine.run_agent_job(&id).await.unwrap();
+    let reqs = w.runner.agent_requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 2);
+    let ours = reqs[0].0.session;
+    assert!(matches!(ours, crate::agent::SessionStart::New(_)));
+    assert_ne!(ours.id(), theirs);
+    assert_eq!(reqs[1].0.run_id, format!("agent-{id}-01-report"));
+    assert_eq!(
+        reqs[1].0.session,
+        crate::agent::SessionStart::Resume(theirs),
+        "재촉은 하네스의 대화를 잇는다"
+    );
+    let theirs_text = theirs.to_string();
+    assert_eq!(
+        room(&w, &id).session_id.as_deref(),
+        Some(theirs_text.as_str())
+    );
+    assert_eq!(last(&w, &id).kind, "question");
+    // 첫 차례도 하네스의 대화 밑에 적혀서, 재촉은 그 차이(0.02)만 센다(데몬이 정한 id 밑에 적으면 0.03을 다시 센다).
+    let cost = |prefix: &str| w.store.lock().unwrap().cost_with_prefix(prefix).unwrap();
+    assert!((cost(&format!("agent-{id}-01")) - 0.03).abs() < 1e-9);
+
+    // Lucia가 답하면 다음 차례도 그 대화를 잇는다. 하네스가 같은 id를 돌려주면 그대로 둔다.
+    {
+        let store = w.store.lock().unwrap();
+        store
+            .set_agent_room_status(&id, "queued", "", w.clock.now())
+            .unwrap();
+    }
+    let mut done = said("서울 기준 가가 가장 싸다", ReportStatus::Done);
+    done.session = Some(theirs.to_string());
+    done.response.usage.cost_usd = 0.05;
+    w.runner.then_agent(done);
+    w.engine.run_agent_job(&id).await.unwrap();
+    let reqs = w.runner.agent_requests.lock().unwrap().clone();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(
+        reqs[2].0.session,
+        crate::agent::SessionStart::Resume(theirs)
+    );
+    assert_eq!(
+        room(&w, &id).session_id.as_deref(),
+        Some(theirs_text.as_str())
+    );
+    assert!((cost(&format!("agent-{id}-02")) - 0.02).abs() < 1e-9);
+    assert!(
+        (room(&w, &id).cost_usd - 0.05).abs() < 1e-9,
+        "방의 비용은 누적값과 같다"
+    );
 }
 
 /// 상위 에이전트의 답은 조언이다. 스스로 연 방은 사용자에게 보내지 않고 Lucia가 닫는다(작업은 바로 끝).

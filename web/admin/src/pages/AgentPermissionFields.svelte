@@ -24,6 +24,10 @@
 {#if h?.tools_note}
   <Callout tone={h.same_provider ? 'info' : 'warn'}>{h.tools_note}</Callout>
 {/if}
+<!-- 내장 도구를 하네스가 다르게 다룬다(Antigravity CLI: 웹 검색을 끌 수 없어 '웹 검색' 켜기에 뜻이 없다). -->
+{#if h && h.builtin_note !== ''}
+  <Text size="sm" tone="muted" block>{h.builtin_note}</Text>
+{/if}
 <FieldSet legend="여는 도구" help={options.tools_always}>
   {#each options.tools as t (t.value)}
     <CheckField name={`tool_${t.value}`} value="on" checked={tools.includes(t.value)} label={t.label} help={t.about} />

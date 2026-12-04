@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use lucia_runner::{ClaudeCommand, RunOutput, SessionMode, sbx_exec_prefix};
+use lucia_runner::{ClaudeCommand, HarnessKind, RunOutput, SessionMode, sbx_exec_prefix};
 use tokio::sync::mpsc;
 
 use crate::agent::{
@@ -143,6 +143,9 @@ pub struct ClaudeAgentRunner {
     /// 도는 실행이 어느 샌드박스에 있는지(실행 ID → 샌드박스). 임시 샌드박스에서 도는 실행(결정 0020)을
     /// 멈출 때 그 샌드박스에서 끝내려고 적어 둔다.
     pub running: RunSandboxes,
+    /// Antigravity CLI 에이전트가 나눠 쓰는 샌드박스(설정 `[agents] antigravity_sandbox`). 다시 뜰 때 남은 실행
+    /// 디렉터리를 정리한다(돌고 있을 때만).
+    pub antigravity_sandbox: String,
 }
 
 /// 도는 실행의 샌드박스 이름.
@@ -347,10 +350,17 @@ impl AgentRunner for ClaudeAgentRunner {
             .get(run_id)
             .cloned()
             .unwrap_or_else(|| self.sandbox.clone());
-        match self.tokens.token_of(run_id) {
-            Some(token) => self.kill_in_vm(&sandbox, &token).await == "끝냄",
-            None => false,
+        let Some(token) = self.tokens.token_of(run_id) else {
+            return false;
+        };
+        if sandbox == self.antigravity_sandbox {
+            // Antigravity CLI는 명령줄에 토큰이 없다. 실행 디렉터리를 cwd로 둔 프로세스를 끝내고 디렉터리를 지운다
+            // (나눠 쓰기만 되므로 실행 디렉터리는 늘 `/tmp/lucia-run-<id>`다). 실행 쪽 정리가 한 번 더 돌아도 괜찮다.
+            let dir =
+                lucia_runner::harness::antigravity::run_dir(crate::agents::SHARED_WORKDIR, run_id);
+            return self.agy_cleanup(&sandbox, &[dir]).await;
         }
+        self.kill_in_vm(&sandbox, &token).await == "끝냄"
     }
 
     async fn run(&self, request: AgentRequest) -> AgentResponse {
@@ -553,9 +563,10 @@ impl AgentRunner for ClaudeAgentRunner {
     /// 범위는 부른 쪽의 범위와 에이전트 상한의 교집합이다(부른 쪽이 넓게 줘도 상한을 넘지 않는다). 토큰은 이 실행과
     /// 에이전트에 묶이고 끝나면 거둔다.
     ///
-    /// VM 안에서 끝내기([`kill_tree_script`])는 명령줄의 `Bearer <토큰>`으로 프로세스를 고른다. Claude Code는
-    /// `--mcp-config` 인자에 토큰이 있어 그대로 된다. 설정 파일로만 MCP를 받는 하네스는 명령줄에 토큰이 없을 수 있어
-    /// 다른 표지가 필요하다(단계 4의 일).
+    /// VM 안에서 끝내기: Claude Code는 [`kill_tree_script`]가 명령줄의 `Bearer <토큰>`으로 프로세스를 고른다
+    /// (`--mcp-config` 인자에 토큰이 있다). Antigravity CLI는 설정 파일로만 MCP를 받아 명령줄에 토큰이 없으므로 실행
+    /// 디렉터리(cwd)로 고른다: 하네스 어댑터가 단 정리를 `run_lines`가 늘 돌리고, 멈추기·다시 뜰 때는
+    /// [`Self::agy_cleanup`]이 같은 정리를 돌린다(결정 0077 단계 4).
     async fn run_agent(&self, request: AgentRequest, agent: Arc<AgentRun>) -> AgentRunOutcome {
         use lucia_runner::harness::{self, Common};
         let run = RunId(request.run_id.clone());
@@ -599,17 +610,39 @@ impl AgentRunner for ClaudeAgentRunner {
         })
         .await;
         // 결과를 낸 뒤에도 닫히지 않았거나 시간을 넘겼으면 VM 안의 하네스를 끝낸다(결정 0076, 2026-11-16 실측).
-        let cleanup = match &result {
-            Ok(out) if out.held_open => {
-                let cleanup = self.kill_in_vm(&agent.sandbox, &token).await;
-                tracing::warn!(run = %request.run_id, agent = %agent.id, %cleanup, "결과를 낸 뒤에도 실행이 닫히지 않아 끝냈다");
-                None
+        //
+        // Antigravity CLI는 MCP 토큰을 실행 디렉터리의 설정 파일로 받아 명령줄에 토큰이 없다. 그래서 토큰으로 찾는
+        // [`Self::kill_in_vm`]은 부르지 않는다. 대신 하네스 어댑터가 명령에 정리(`CommandLine::cleanup`: 실행 디렉터리를
+        // cwd로 둔 프로세스를 끝내고 디렉터리를 지운다)를 달고, `lucia_runner::command::run_lines`가 실행이 어떻게
+        // 끝나든(성공, 실패, 시간 초과, 결과 뒤 닫히지 않음 = held_open, 이 future를 버림) 그것을 돌린다. 토큰이 든
+        // 설정 파일도 그때 같이 지워진다.
+        let by_token = match agent.harness {
+            HarnessKind::ClaudeCode => true,
+            HarnessKind::Antigravity => false,
+        };
+        let cleanup = if by_token {
+            match &result {
+                Ok(out) if out.held_open => {
+                    let cleanup = self.kill_in_vm(&agent.sandbox, &token).await;
+                    tracing::warn!(run = %request.run_id, agent = %agent.id, %cleanup, "결과를 낸 뒤에도 실행이 닫히지 않아 끝냈다");
+                    None
+                }
+                Err(lucia_runner::RunError::Timeout(_)) => {
+                    Some(self.kill_in_vm(&agent.sandbox, &token).await)
+                }
+                Err(_) => Some("정리 안 함".to_owned()),
+                Ok(_) => None,
             }
-            Err(lucia_runner::RunError::Timeout(_)) => {
-                Some(self.kill_in_vm(&agent.sandbox, &token).await)
+        } else {
+            match &result {
+                Ok(out) => {
+                    if out.held_open {
+                        tracing::warn!(run = %request.run_id, agent = %agent.id, "결과를 낸 뒤에도 실행이 닫히지 않아 실행 디렉터리 정리로 끝냈다");
+                    }
+                    None
+                }
+                Err(_) => Some("실행 디렉터리 정리로 끝냄".to_owned()),
             }
-            Err(_) => Some("정리 안 함".to_owned()),
-            Ok(_) => None,
         };
         self.tokens.revoke(&token);
         self.running
@@ -622,7 +655,10 @@ impl AgentRunner for ClaudeAgentRunner {
                 if !out.parse_errors.is_empty() {
                     tracing::warn!(agent = %agent.id, count = out.parse_errors.len(), "하네스 출력 파싱 오류");
                 }
-                agent_outcome(&out, reports)
+                // 비용을 보고하지 않는 하네스는 토큰 수로 어림한다(`agents::price`, 구독이라 실제 청구는 없다).
+                let estimate = (!agent.harness.adapter().capabilities().cost_report)
+                    .then(|| agent.model.as_deref());
+                agent_outcome(&out, reports, estimate)
             }
             Err(err) => {
                 let mut outcome = AgentRunOutcome::error(&format!(
@@ -653,13 +689,30 @@ impl ClaudeAgentRunner {
             Vec::new()
         };
         // 상주 VM을 같이 쓰면 상주의 plugin(훅)이 같이 지킨다. 훅은 `LUCIA_BUILTIN_TOOLS`에 적은 내장 도구만 통과시킨다.
-        let shared_resident = agent.isolation == Isolation::Shared && agent.sandbox == self.sandbox;
+        // 훅·plugin은 Claude Code의 것이다: Antigravity CLI는 훅이 없고, 내장 도구는 어댑터가 설정(deny)으로 막는다.
+        let (env, plugin_dirs) = match agent.harness {
+            HarnessKind::ClaudeCode => {
+                let shared_resident =
+                    agent.isolation == Isolation::Shared && agent.sandbox == self.sandbox;
+                (
+                    vec![("LUCIA_BUILTIN_TOOLS".to_owned(), builtin.join(","))],
+                    if shared_resident {
+                        self.plugin_dir.iter().cloned().collect()
+                    } else {
+                        Vec::new()
+                    },
+                )
+            }
+            HarnessKind::Antigravity => (Vec::new(), Vec::new()),
+        };
         lucia_runner::RunSpec {
+            // Antigravity CLI는 이 id로 VM 안 실행 디렉터리(`<workdir>/lucia-run-<id>`)를 만든다.
+            run_id: request.run_id.clone(),
             sbx: Some(lucia_runner::SbxExec {
                 sbx: self.sbx.clone(),
                 sandbox: agent.sandbox.clone(),
                 workdir: Some(agent.workdir.clone()),
-                env: vec![("LUCIA_BUILTIN_TOOLS".to_owned(), builtin.join(","))],
+                env,
             }),
             host_cwd: PathBuf::from(&self.workdir),
             session: match request.session {
@@ -680,11 +733,7 @@ impl ClaudeAgentRunner {
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),
-            plugin_dirs: if shared_resident {
-                self.plugin_dir.iter().cloned().collect()
-            } else {
-                Vec::new()
-            },
+            plugin_dirs,
             budget_usd: request.budget_usd.or(agent.budget_usd),
             prompt: request.prompt.clone(),
             timeout: agent.run_timeout.unwrap_or(self.task_timeout),
@@ -701,15 +750,20 @@ fn fail_label(kind: lucia_runner::FailKind) -> &'static str {
         Auth => "인증",
         RateLimit => "속도 제한",
         Budget => "예산",
+        SessionMissing => "이어 갈 대화 없음",
         Other => "그 밖",
     }
 }
 
 /// 공통 이벤트 → 다른 에이전트의 실행 결과. 보고는 보고함에서 꺼낸 것이고, 도구 호출 순서로 합친다.
+///
+/// `estimate`가 `Some(모델)`이면(비용을 보고하지 않는 하네스) 하네스가 비용을 주지 않았을 때 토큰 수로 어림한다
+/// ([`crate::agents::price`]). 모델이 `None`이면 하네스가 알린 모델 이름으로 어림한다.
 #[cfg_attr(not(test), allow(dead_code))]
 fn agent_outcome(
     out: &lucia_runner::LinesOutput<lucia_runner::Common>,
     reports: Vec<ReportResult>,
+    estimate: Option<Option<&str>>,
 ) -> AgentRunOutcome {
     use lucia_runner::{Common, Outcome};
     let start = out.events.iter().find_map(|e| match e {
@@ -729,22 +783,41 @@ fn agent_outcome(
             _ => None,
         })
         .collect();
-    let usage = end.map_or_else(RunUsage::default, |end| RunUsage {
-        model: start.and_then(|(_, model, _)| model.clone()),
-        input_tokens: end.usage.input,
-        output_tokens: end.usage.output,
-        cache_read_tokens: end.usage.cache_read,
-        cache_creation_tokens: end.usage.cache_creation,
-        context_tokens: end.usage.context,
-        cost_usd: end.cost_usd.unwrap_or(0.0),
-        duration_ms: end.duration_ms,
-        num_turns: end.turns,
+    let usage = end.map_or_else(RunUsage::default, |end| {
+        let mut usage = RunUsage {
+            model: start.and_then(|(_, model, _)| model.clone()),
+            input_tokens: end.usage.input,
+            output_tokens: end.usage.output,
+            cache_read_tokens: end.usage.cache_read,
+            cache_creation_tokens: end.usage.cache_creation,
+            context_tokens: end.usage.context,
+            cost_usd: end.cost_usd.unwrap_or(0.0),
+            duration_ms: end.duration_ms,
+            num_turns: end.turns,
+        };
+        if let (None, Some(model)) = (end.cost_usd, estimate) {
+            // 원장은 비용을 세션 누적값의 차이로 센다(결정 0004, `session_cost_delta`). 그래서 어림도 끝 이벤트의
+            // 사용량(Antigravity는 대화 누적)으로 해서 누적 비용을 만든다.
+            usage.cost_usd = crate::agents::price::estimate_usd(model, &usage);
+        }
+        // 토큰은 이번 실행 몫으로 적는다. 단계별 사용량을 알리는 하네스(Antigravity)는 끝 이벤트의 값이 대화 누적이라
+        // 단계의 값을 더한다.
+        if let Some(step) = lucia_runner::harness::step_tokens(&out.events) {
+            usage.input_tokens = step.input;
+            usage.output_tokens = step.output;
+            usage.cache_read_tokens = step.cache_read;
+            usage.cache_creation_tokens = step.cache_creation;
+            usage.context_tokens = step.context;
+        }
+        usage
     });
     let fail = end.and_then(|end| match end.outcome {
         Outcome::Failed(kind) => Some(kind),
         Outcome::Success => None,
     });
-    let session_missing = out.stderr.contains("No conversation found with session ID");
+    // Claude Code는 stderr로(끝 이벤트는 그 밖의 실패), 다른 하네스는 어댑터가 정한 실패 갈래로 안다.
+    let session_missing = out.stderr.contains("No conversation found with session ID")
+        || fail == Some(lucia_runner::FailKind::SessionMissing);
     let error = if session_missing {
         Some("재개할 세션이 VM에 없다(No conversation found)".to_owned())
     } else {
@@ -809,6 +882,56 @@ impl ClaudeAgentRunner {
             let json = String::from_utf8_lossy(&o.stdout);
             for name in crate::agents::sandbox::running_agent_sandboxes(&json) {
                 self.kill_leftovers_in(&name).await;
+            }
+            // Antigravity CLI의 샌드박스(결정 0077 단계 4): 도는 것만 본다(멈춘 것을 깨우지 않는다). 명령줄에 토큰이
+            // 없으므로 남은 실행 디렉터리(`/tmp/lucia-run-*`)로 찾아 끝내고 지운다(토큰이 든 설정 파일도 함께).
+            if crate::agents::sandbox::parse_ls_json(&json)
+                .iter()
+                .any(|s| s.running && s.name == self.antigravity_sandbox)
+            {
+                let pattern = format!(
+                    "{}/{}*",
+                    crate::agents::SHARED_WORKDIR,
+                    lucia_runner::harness::antigravity::RUN_DIR_PREFIX
+                );
+                if self
+                    .agy_cleanup(&self.antigravity_sandbox, &[pattern])
+                    .await
+                {
+                    tracing::info!(sandbox = %self.antigravity_sandbox, "앞선 데몬이 남긴 Antigravity 실행 디렉터리를 정리했다");
+                }
+            }
+        }
+    }
+
+    /// Antigravity CLI의 실행 디렉터리 정리(`lucia_runner::harness::antigravity::cleanup_script`)를 VM에서 돌린다.
+    /// 정리 스크립트가 끝까지 돌았으면 `true`.
+    async fn agy_cleanup(&self, sandbox: &str, dirs: &[String]) -> bool {
+        let script = lucia_runner::harness::antigravity::cleanup_script(dirs);
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            tokio::process::Command::new(&self.sbx)
+                .args(["exec", sandbox, "sh", "-c", &script])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await;
+        match output {
+            Ok(Ok(o)) if o.status.success() => true,
+            Ok(Ok(o)) => {
+                tracing::warn!(sandbox, status = %o.status, "Antigravity 실행 디렉터리 정리가 실패했다");
+                false
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(%err, sandbox, "Antigravity 실행 디렉터리 정리를 띄우지 못했다");
+                false
+            }
+            Err(_) => {
+                tracing::warn!(
+                    sandbox,
+                    "Antigravity 실행 디렉터리 정리가 시간 안에 끝나지 않았다"
+                );
+                false
             }
         }
     }
@@ -994,6 +1117,7 @@ mod tests {
             native: None,
             repl: None,
             running: RunSandboxes::default(),
+            antigravity_sandbox: "lucia-agy".into(),
         }
     }
 
@@ -1030,6 +1154,7 @@ mod tests {
             native: None,
             repl: None,
             running: RunSandboxes::default(),
+            antigravity_sandbox: "lucia-agy".into(),
         };
         // 임시 샌드박스에서 도는 실행과 상주 샌드박스에서 도는 실행.
         runner.tokens.issue(RunId("dev-run".into()));
@@ -1173,6 +1298,7 @@ mod tests {
             }),
             repl: None,
             running: RunSandboxes::default(),
+            antigravity_sandbox: "lucia-agy".into(),
         };
         let request = AgentRequest {
             run_id: "r".into(),
@@ -1446,6 +1572,7 @@ mod tests {
             }),
             repl: None,
             running: RunSandboxes::default(),
+            antigravity_sandbox: "lucia-agy".into(),
         };
         let request = AgentRequest {
             run_id: "ponder-r".into(),
@@ -1567,6 +1694,7 @@ mod tests {
             native: None,
             repl: None,
             running: RunSandboxes::default(),
+            antigravity_sandbox: "lucia-agy".into(),
         }
     }
 
@@ -1868,7 +1996,7 @@ mod tests {
             stderr: "하나\n둘\n셋\n넷\n".into(),
             held_open: false,
         };
-        let outcome = agent_outcome(&out, Vec::new());
+        let outcome = agent_outcome(&out, Vec::new(), None);
         assert_eq!(
             outcome.response.error.as_deref(),
             Some("끝 이벤트 없이 끝났다(종료 코드 Some(1)): 하나 | 둘 | 셋")
@@ -1881,7 +2009,274 @@ mod tests {
             stderr: "No conversation found with session ID: x\n".into(),
             ..out
         };
-        let outcome = agent_outcome(&missing, Vec::new());
+        let outcome = agent_outcome(&missing, Vec::new(), None);
         assert!(outcome.response.session_missing);
+    }
+
+    // ---------- Antigravity CLI(결정 0077 단계 4) ----------
+
+    /// Antigravity CLI: 훅 환경 변수·plugin 없이, run_id로 VM 안 실행 디렉터리를 만들고 끝나면 그 디렉터리를 정리한다
+    /// (명령줄에 토큰이 없어 토큰으로 찾아 끝내지 않는다). 비용은 토큰 수로 어림하고, 세션은 agy가 정한 대화 id다.
+    #[tokio::test]
+    async fn run_agent_on_antigravity_cleans_its_run_dir_and_estimates_the_cost() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucia-agy-run-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = format!(
+            "{}/../lucia-runner/tests/fixtures/vm-agy-1.5.23-success.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let d = dir.display();
+        // 파일 넣기(`exec -i <샌드박스> sh -c … sh <경로>`), 실행(`exec -i -w …`), 그 밖(정리)을 가른다.
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$2\" = \"-i\" ] && [ \"$4\" = \"sh\" ]; then echo \"put $8\" >> '{d}/puts'; cat > /dev/null; exit 0; fi\n\
+             if [ \"$2\" = \"-i\" ]; then printf '%s\\0' \"$@\" > '{d}/args'; cat > '{d}/stdin'; cat '{fixture}'; exit 0; fi\n\
+             printf '%s\\n---\\n' \"$*\" >> '{d}/after'\n\
+             exit 0\n"
+        );
+        let sbx = dir.join("sbx");
+        std::fs::write(&sbx, script).unwrap();
+        std::fs::set_permissions(&sbx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runner = agent_runner(&dir, sbx);
+        let mut agent = crate::agents::AgentRun::for_test("scout");
+        agent.harness = HarnessKind::Antigravity;
+        agent.sandbox = "lucia-agy".into();
+        agent.model = Some("gemini-4-hydrogen-low".into());
+        agent.cap.web_search = true;
+        let outcome = runner
+            .run_agent(agent_request("agent-run-9"), Arc::new(agent.clone()))
+            .await;
+
+        let args = read_args(&dir);
+        let joined = args.join(" ");
+        assert!(
+            joined.starts_with("exec -i -w /tmp/lucia-run-agent-run-9 "),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(
+                " -e AGY_CLI_DISABLE_AUTO_UPDATE=true lucia-agy /home/agent/.local/bin/agy "
+            ),
+            "{joined}"
+        );
+        assert!(
+            !joined.contains("LUCIA_BUILTIN_TOOLS"),
+            "훅이 없는 하네스: {joined}"
+        );
+        assert!(!args.iter().any(|a| a == "--plugin-dir"), "{joined}");
+        assert_eq!(
+            pair(&args, "--model").as_deref(),
+            Some("gemini-4-hydrogen-low")
+        );
+        assert!(!joined.contains("Bearer"), "토큰은 명령줄에 없다");
+        let puts = std::fs::read_to_string(dir.join("puts")).unwrap();
+        assert_eq!(
+            puts.lines().collect::<Vec<_>>(),
+            [
+                "put /tmp/lucia-run-agent-run-9/.agents/AGENTS.md",
+                "put /tmp/lucia-run-agent-run-9/.agents/mcp_config.json",
+            ]
+        );
+        // 끝난 뒤에는 실행 디렉터리 정리 한 번뿐이다(토큰으로 찾는 끝내기는 하지 않는다).
+        let after = std::fs::read_to_string(dir.join("after")).unwrap();
+        assert_eq!(after.matches("\n---\n").count(), 1, "{after}");
+        assert!(after.starts_with("exec lucia-agy sh -c "), "{after}");
+        assert!(after.contains("/tmp/lucia-run-agent-run-9"), "{after}");
+        assert!(!after.contains("Bearer"), "{after}");
+
+        let r = &outcome.response;
+        assert_eq!(r.error, None);
+        assert_eq!(outcome.fail, None);
+        assert!(!r.session_missing);
+        assert_eq!(
+            outcome.session.as_deref(),
+            Some("0f1e2d3c-4b5a-4968-8776-655443322110"),
+            "agy가 정한 대화 id"
+        );
+        assert_eq!(r.usage.model.as_deref(), Some("gemini-4-hydrogen-low"));
+        assert!(r.usage.input_tokens > 0);
+        let estimated = crate::agents::price::estimate_usd(agent.model.as_deref(), &r.usage);
+        assert!(estimated > 0.0);
+        assert!((r.usage.cost_usd - estimated).abs() < 1e-12, "비용은 어림");
+        assert!(runner.tokens.token_of("agent-run-9").is_none());
+        assert!(runner.running.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// agy가 이어 갈 대화를 모르면 세션 없음으로 본다(방이 새 세션으로 한 번 다시 한다).
+    #[test]
+    fn agent_outcome_reads_session_missing_from_the_fail_kind() {
+        let line = std::fs::read_to_string(format!(
+            "{}/../lucia-runner/tests/fixtures/vm-agy-1.5.23-missing-conversation.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let harness = HarnessKind::Antigravity.adapter();
+        let events: Vec<lucia_runner::Common> = line
+            .lines()
+            .flat_map(|l| harness.common_events(l).unwrap())
+            .collect();
+        let out = lucia_runner::LinesOutput {
+            events,
+            parse_errors: Vec::new(),
+            exit_code: Some(1),
+            stderr: String::new(),
+            held_open: false,
+        };
+        let outcome = agent_outcome(&out, Vec::new(), Some(None));
+        assert_eq!(outcome.fail, Some(lucia_runner::FailKind::SessionMissing));
+        assert!(outcome.response.session_missing);
+        assert!(
+            outcome
+                .response
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("재개할 세션")),
+            "{:?}",
+            outcome.response.error
+        );
+        assert_eq!(outcome.response.usage.cost_usd, 0.0, "토큰이 없으면 0");
+    }
+
+    /// 이어 간 agy 실행: 결과 줄의 사용량은 대화 누적이다. 원장의 토큰은 이번 실행 몫(단계의 합)으로 적고, 어림 비용은
+    /// 누적 사용량으로 내서 원장이 세션 누적값의 차이로 세게 한다(결정 0004).
+    #[test]
+    fn agent_outcome_counts_this_runs_tokens_and_a_cumulative_estimate() {
+        let line = std::fs::read_to_string(format!(
+            "{}/../lucia-runner/tests/fixtures/vm-agy-1.5.23-resume.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let harness = HarnessKind::Antigravity.adapter();
+        let events: Vec<lucia_runner::Common> = line
+            .lines()
+            .flat_map(|l| harness.common_events(l).unwrap())
+            .collect();
+        let end = lucia_runner::harness::end_of(&events).unwrap().clone();
+        let out = lucia_runner::LinesOutput {
+            events,
+            parse_errors: Vec::new(),
+            exit_code: Some(0),
+            stderr: String::new(),
+            held_open: false,
+        };
+        let outcome = agent_outcome(&out, Vec::new(), Some(Some("gemini-4-hydrogen-low")));
+        let u = &outcome.response.usage;
+        assert_eq!(u.input_tokens, 2304, "이번 단계의 입력만");
+        assert!(u.input_tokens < end.usage.input);
+        let cumulative = crate::agent::RunUsage {
+            input_tokens: end.usage.input,
+            output_tokens: end.usage.output,
+            cache_read_tokens: end.usage.cache_read,
+            ..crate::agent::RunUsage::default()
+        };
+        let expected =
+            crate::agents::price::estimate_usd(Some("gemini-4-hydrogen-low"), &cumulative);
+        assert!(
+            (u.cost_usd - expected).abs() < 1e-12,
+            "비용은 누적 사용량의 어림"
+        );
+    }
+
+    /// 멈추기와 다시 뜰 때: Antigravity 샌드박스에서는 실행 디렉터리로 정리한다. 다시 뜰 때는 그 샌드박스가 돌고
+    /// 있을 때만 남은 디렉터리(`/tmp/lucia-run-*`)를 본다(멈춘 것은 깨우지 않는다).
+    #[tokio::test]
+    async fn antigravity_stop_and_leftovers_use_the_run_dirs() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucia-agy-left-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.display();
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$1\" in\n\
+               ls) cat '{d}/ls' ;;\n\
+               exec) echo \"$2 $3\" >> '{d}/execs'; if [ \"$4\" = \"-c\" ]; then printf '%s\\n' \"$5\" >> '{d}/scripts'; fi ;;\n\
+             esac\n\
+             exit 0\n"
+        );
+        let sbx = dir.join("sbx");
+        std::fs::write(&sbx, script).unwrap();
+        std::fs::set_permissions(&sbx, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let runner = agent_runner(&dir, sbx);
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+        let reset = || {
+            let _ = std::fs::remove_file(dir.join("execs"));
+            let _ = std::fs::remove_file(dir.join("scripts"));
+        };
+
+        // 멈춘 Antigravity 샌드박스는 건드리지 않는다.
+        std::fs::write(
+            dir.join("ls"),
+            r#"[{"name":"lucia","status":"running"},{"name":"lucia-agy","status":"stopped"}]"#,
+        )
+        .unwrap();
+        runner.kill_orphans().await;
+        assert_eq!(read("execs").trim(), "lucia pkill", "{}", read("execs"));
+
+        // 돌고 있으면 남은 실행 디렉터리를 정리한다.
+        reset();
+        std::fs::write(
+            dir.join("ls"),
+            r#"[{"name":"lucia","status":"running"},{"name":"lucia-agy","status":"running"}]"#,
+        )
+        .unwrap();
+        runner.kill_orphans().await;
+        assert_eq!(
+            read("execs").lines().collect::<Vec<_>>(),
+            ["lucia pkill", "lucia-agy sh"]
+        );
+        assert!(
+            read("scripts").contains("set -- /tmp/lucia-run-*"),
+            "{}",
+            read("scripts")
+        );
+
+        // 멈추기: 그 실행의 디렉터리를 정리한다.
+        reset();
+        runner.tokens.issue(RunId("agent-r1-01".into()));
+        runner
+            .running
+            .lock()
+            .unwrap()
+            .insert("agent-r1-01".into(), "lucia-agy".into());
+        assert!(runner.stop("agent-r1-01").await);
+        assert_eq!(read("execs").trim(), "lucia-agy sh");
+        assert!(
+            read("scripts").contains("/tmp/lucia-run-agent-r1-01"),
+            "{}",
+            read("scripts")
+        );
+        assert!(!read("scripts").contains("Bearer"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Antigravity CLI의 실행 요청: run_id가 실리고, 훅 환경·plugin이 없다.
+    #[test]
+    fn agent_spec_for_antigravity_has_the_run_id_and_no_hook_env() {
+        let dir = std::env::temp_dir();
+        let runner = agent_runner(&dir, PathBuf::from("/bin/false"));
+        let mut agent = crate::agents::AgentRun::for_test("scout");
+        agent.harness = HarnessKind::Antigravity;
+        agent.sandbox = "lucia-agy".into();
+        agent.cap.web_search = true;
+        let request = agent_request("agent-r2-03");
+        let grants = request.grants().intersect(&agent.cap.policy);
+        let spec = runner.agent_spec(&request, &agent, &grants, "tok");
+        assert_eq!(spec.run_id, "agent-r2-03");
+        let sbx = spec.sbx.unwrap();
+        assert_eq!(sbx.sandbox, "lucia-agy");
+        assert_eq!(sbx.workdir.as_deref(), Some("/tmp"));
+        assert!(sbx.env.is_empty(), "{:?}", sbx.env);
+        assert!(spec.plugin_dirs.is_empty());
+        // 같은 요청이 Claude Code(상주 VM 나눠 쓰기)면 훅 환경과 plugin이 붙는다.
+        agent.harness = HarnessKind::ClaudeCode;
+        agent.sandbox = "lucia".into();
+        let spec = runner.agent_spec(&request, &agent, &grants, "tok");
+        assert_eq!(
+            spec.sbx.unwrap().env,
+            [("LUCIA_BUILTIN_TOOLS".to_owned(), "WebSearch".to_owned())]
+        );
+        assert_eq!(spec.plugin_dirs, ["/opt/lucia/plugin"]);
     }
 }

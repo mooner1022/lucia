@@ -28,6 +28,13 @@ fn fixtures(kind: HarnessKind) -> Fixtures {
             auth_failed: "host-2.1.325-not-logged-in.jsonl",
             builtin_off: &["--tools", ""],
         },
+        HarnessKind::Antigravity => Fixtures {
+            // agy 1.5.23 실측(2026-12-04, lucia-agy-dev). eager로 적은 report_result를 부른 실행.
+            success: "vm-agy-1.5.23-success.jsonl",
+            auth_failed: "vm-agy-1.5.23-not-logged-in.jsonl",
+            // 허용 목록이 없다(builtin_allowlist false라 이 항목은 보지 않는다).
+            builtin_off: &[],
+        },
     }
 }
 
@@ -36,6 +43,7 @@ const SESSION: Uuid = Uuid::from_u128(0x1234_5678_9abc_4def_8123_4567_89ab_cdef)
 
 fn spec(session: SessionMode) -> RunSpec {
     RunSpec {
+        run_id: "run-1".into(),
         sbx: Some(SbxExec {
             sbx: PathBuf::from("sbx"),
             sandbox: "lucia".into(),
@@ -126,7 +134,7 @@ fn a_recorded_run_has_exactly_one_end() {
         );
         assert!(
             events.iter().any(
-                |e| matches!(e, Common::ToolCall { name, .. } if name.ends_with("report_result"))
+                |e| matches!(e, Common::ToolCall { name, .. } if name == "mcp__lucia__report_result")
             ),
             "{kind:?}: report_result 호출"
         );
@@ -194,6 +202,10 @@ async fn running_through_the_executor_gives_the_same_events() {
         ];
         line.cwd = std::env::temp_dir();
         line.env.clear();
+        // VM에 둘 파일과 정리는 실행기 시험(command.rs)이 따로 본다. 여기서는 가짜 실행 파일만 돌린다.
+        line.files.clear();
+        line.vm = None;
+        line.cleanup.clear();
         let mut seen = 0;
         let out = harness::run_command(adapter, &line, None, |_| seen += 1)
             .await

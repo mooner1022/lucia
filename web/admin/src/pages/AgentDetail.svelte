@@ -53,6 +53,14 @@
       .map((c) => `${c.label}: ${c.about}`)
       .join(' ');
 
+  // 하네스 구역에서 고른 하네스(처음은 지금 하네스). 모델·노력 목록이 이것을 따른다.
+  let pickedHarness = $state<string | null>(null);
+  const formHarness = $derived.by(() => {
+    if (!x) return undefined;
+    const value = pickedHarness ?? x.agent.harness;
+    return x.options.harnesses.find((e) => e.value === value) ?? x.options.harnesses[0];
+  });
+
   const jumps = [
     { id: 'agent-status', label: '상태' },
     { id: 'agent-profile', label: '프로필' },
@@ -260,11 +268,24 @@
           {#if a.harness_version}<KVRow label="하네스 버전">{a.harness_version}</KVRow>{/if}
         </KV>
         <Text size="sm" tone="muted" block>격리와 메모리는 만든 뒤에 바꾸지 않습니다.</Text>
+        {#if h && !h.own_isolation}<Callout tone="info">{h.isolation_note}</Callout>{/if}
+        {#if h && h.builtin_note !== ''}<Callout tone="warn">{h.builtin_note}</Callout>{/if}
+        {#if h && h.cost_note !== ''}<Text size="sm" tone="muted" block>{h.cost_note}</Text>{/if}
         <ActionForm action={x.urls.harness}>
-          <SelectField label="하네스" name="harness" options={pick(x.options.harnesses)} value={a.harness} help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 지금 하네스의 목록입니다.' : undefined} />
-          {#if h}
-            <SelectField label="모델" name="model" options={pick(h.models)} value={a.model} help={aboutOf(h.models)} />
-            <SelectField label="노력 수준" name="effort" options={pick(h.efforts)} value={a.effort} />
+          <SelectField
+            label="하네스"
+            name="harness"
+            options={pick(x.options.harnesses)}
+            value={a.harness}
+            help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 고른 하네스의 목록입니다.' : undefined}
+            onpick={(v) => (pickedHarness = v)}
+          />
+          {#if formHarness}
+            <SelectField label="모델" name="model" options={pick(formHarness.models)} value={a.model} help={aboutOf(formHarness.models)} />
+            <SelectField label="노력 수준" name="effort" options={pick(formHarness.efforts)} value={a.effort} />
+            {#if a.isolation === 'own' && !formHarness.own_isolation}
+              <Text size="sm" tone="muted" block>{formHarness.isolation_note}</Text>
+            {/if}
           {/if}
           <Button type="submit">저장</Button>
         </ActionForm>

@@ -126,6 +126,13 @@ routine_timeout_secs = 120
 # 대화 실행이 애드온 동작의 승인 카드를 기다리는 시간(초, 40까지). 그 안에 승인되면 같은 대화 실행이 결과를 받는다.
 # approval_wait_secs = 35
 
+[agents]
+# 다른 에이전트(결정 0077). Claude Code 에이전트는 위 [sandbox]의 상주 샌드박스를 나눠 쓴다.
+# Antigravity CLI 에이전트가 나눠 쓰는 샌드박스(deploy/create-agy-sandbox.sh로 만들고, 그 안에서 Google 계정으로 한 번
+# 로그인한다. 로그인 토큰이 그 VM 안에 있다). 상주·브라우저·스크립트 샌드박스와 다른 이름이어야 한다.
+# 개발 설정은 "lucia-agy-dev"(LUCIA_AGY_SANDBOX=lucia-agy-dev LUCIA_MCP_PORT=47820 deploy/create-agy-sandbox.sh).
+# antigravity_sandbox = "lucia-agy"
+
 [embedding]
 # 생각 틱(결정 0071)이 기억과 보류한 생각을 꺼낼 때 쓰는 임베딩 서버. OpenAI 호환 /v1/embeddings(llama.cpp의
 # llama-server --embeddings 등). 비우거나 서버가 응답하지 않으면 낱말 겹침으로 찾는다. 집 안 주소만 받는다.

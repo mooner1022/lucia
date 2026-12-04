@@ -2,7 +2,25 @@
 
 두 계정의 세션이 번갈아 이어받기 위한 문서다. 커밋할 문서가 아니다. **맨 위 "지금 상태"가 가장 최근이고**, 그 아래에 세션별 기록이 시간순으로 있다. 이어받는 세션은 "지금 상태"와 가장 아래 세션 기록을 읽으면 된다.
 
-## 지금 상태: 멀티 에이전트(PLAN 47, 결정 0077). 마지막 갱신: 2026-12-04 09:27 KST
+## 지금 상태: 멀티 에이전트(PLAN 47, 결정 0077). 마지막 갱신: 2026-12-04 14:55 KST
+
+- **Antigravity CLI(agy) 하네스 구현, 14:51 배포됨, 커밋함, 푸시 안 함**(사용자 지시 "antigravity(agy)를 사용할 수 있도록 설정해", "확인하고 커밋, 배포까지 진행해"). 커밋 "결정 0077 단계 4: 두 번째 하네스 Antigravity CLI(agy)"(`character/character.md`의 사용자 변경은 넣지 않았다). 인증은 사용자가 "Google 계정 로그인"을 골랐다. 로그인 토큰은 agy 전용 VM 안 파일에 남는다(결정 0077 단계 0의 사용자 결정).
+  - PoC는 `poc/RESULTS.md`의 PM1~PM5, 구현은 결정 0077 "단계 4", sbx 규칙은 CLAUDE.md에 있다.
+  - 개발 샌드박스 `lucia-agy-dev`는 만들었고 사용자가 로그인해 두었다(MCP 47820, 지금 멈춤). 개발 설정 `~/.config/lucia/lucia-dev.toml`에 `[agents] antigravity_sandbox = "lucia-agy-dev"`를 더했다.
+  - **운영 `lucia-agy`는 만들었다**(2026-12-04 14:43 KST, `deploy/create-agy-sandbox.sh`, agy 1.5.23, 규칙 확인 통과). 사용자가 로그인했다(14:45 KST. `agy models` 20개, 토큰 파일 600, VM에서 운영 MCP 포트로 401). 운영 설정은 기본값(`lucia-agy`)이라 고칠 것이 없다. 마이그레이션은 없다.
+  - **배포**: 14:51 KST, 마이그레이션 없음(`user_version` 55 그대로). `luciad` active, `check` 전부 통과, 재시작 뒤 일지에 오류 없음. 배포 전 백업 `~/.local/share/lucia/backup/lucia.sqlite.2026-12-04-145115`. 직전 바이너리 `luciad.prev`는 09:25 배포본이라 저장소를 되돌리지 않고 바꿔도 된다. 운영 등록부에는 아직 Lucia뿐이다. Antigravity 에이전트는 관리 화면 "에이전트"에서 만든다.
+  - **확인**:
+    - `cargo test --workspace`(luciad 1300, lucia-runner 43+7+7), clippy `-D warnings`, fmt
+    - `npm run check`, vitest 1047
+    - e2e `--sets stress,full,alt --shots`(594건 실패 0, 경고 3은 예전 것), `--flows`(74/74)
+    - 실제 agy(개발, 빈 저장소 사본 `<세션 임시 디렉터리>/live/lucia-live-agy.toml`, Lucia Sonnet, "탐색" `gemini-4-hydrogen-low`): `agent-check` 다섯 줄, `--live` 인사, 맡기기→보고→전함, 질문→답→같은 대화로 이어 보고. 실행 디렉터리는 매번 남지 않았다.
+  - **찾아 고친 것**:
+    - agy 결과 줄의 사용량이 대화 누적이라 둘째 차례가 첫 차례 비용·토큰을 다시 셌다. 원장을 하네스의 대화 id 밑에 적고, 토큰은 단계 합으로 바꿨다.
+    - 가짜 sbx 시험의 ETXTBSY 흔들림을 고쳤다.
+  - **남은 것**:
+    - 자료 경계 "묻기" 카드(지금은 막기와 같다)
+    - `dev_start`의 실행자 고르기
+    - 실행 한 번 안의 예산(agy에 예산 인자가 없다)
 
 - 사용자 지시: "`docs/proposals/multi-agent.md`의 계획안을 확인하고 구현에 착수해" → 단계 1~3(Claude Code만)을 구현했다. 단계 0(Antigravity PoC)·4(두 번째 하네스)·5(끼어들기)는 아직. 추가 지시: "작업 모두 끝나면 앱 클라이언트 수정을 위한 갱신된 api 문서" → `docs/app-api.md` 본문과 `docs/app-api-changes.md`의 2026-12-04 항목.
 - **09:25 배포됨, 커밋·푸시함**(사용자 지시 "커밋하고 배포 진행해. 푸시도 하고"). 커밋 "결정 0077: 멀티 에이전트(다른 에이전트에게 맡기기) 단계 1~3"(`character/character.md`의 사용자 변경은 넣지 않았다). 운영 `user_version` 55(새 표 `agents`·`agent_rooms`·`agent_messages`), `luciad` active·재시작 0번, 시작 일지에 경고·오류 없음. 배포 전 백업 `~/.local/share/lucia/backup/lucia.sqlite.2026-12-04-092506`, 직전 바이너리 `luciad.prev`(2026-12-03 23:08 배포본, 0055를 모른다: 되돌리면 저장소도 그 백업으로). 운영에는 아직 다른 에이전트가 없어 Agents 갈래가 닫혀 있다(Lucia의 글·도구 목록은 전과 같다).

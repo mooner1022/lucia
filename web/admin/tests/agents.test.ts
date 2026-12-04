@@ -208,7 +208,7 @@ describe('에이전트 화면: 만들기', () => {
     const form = formTo(draw('agents/new').body, '/agents/new');
     const opts = (name: string) => [...form.querySelectorAll<HTMLOptionElement>(`select[name="${name}"] option`)].map((o) => o.value);
     expect(opts('rank')).toEqual(['subordinate', 'superior']);
-    expect(opts('harness')).toEqual(['claude-code']);
+    expect(opts('harness')).toEqual(['claude-code', 'antigravity']);
     expect(opts('model')).toEqual(['', 'fable', 'opus', 'sonnet', 'haiku']);
     expect(opts('effort')).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']);
     expect(opts('isolation')).toEqual(['shared', 'own']);
@@ -474,6 +474,63 @@ describe('에이전트 화면: 세부(확인이 필요한 에이전트)', () => 
     const extra = { ...CODER, character: { ...CODER.character, safety_missing: true } };
     expect(main(drawWith('agents/coder', extra))).toContain('‘캐릭터보다 우선하는 것’ 절이 없습니다.');
     expect(main(draw('agents/coder').body)).not.toContain('절이 없습니다');
+  });
+});
+
+/** Antigravity CLI 에이전트(결정 0077 단계 4: 나눠 쓰기, 로그인 전이라 확인 필요). */
+const SCOUT = extraOf<ExtraAgentsDetail>('agents/scout');
+const AGY = NEW.options.harnesses.find((h) => h.value === 'antigravity')!;
+
+describe('에이전트 화면: Antigravity CLI', () => {
+  it('하네스 선택지는 모델 slug와 "기본"뿐인 노력, 자기 샌드박스를 받지 않는다는 안내를 준다', () => {
+    expect(AGY.label).toBe('Antigravity CLI');
+    expect(AGY.provider_label).toBe('Google');
+    expect(AGY.same_provider).toBe(false);
+    expect(AGY.models[0]).toEqual({ value: '', label: '기본', about: 'Antigravity CLI가 정한 기본 모델을 씁니다. 어느 모델인지 실행 기록에 나오지 않아 비용은 중간 단가로 어림합니다.' });
+    expect(AGY.models.map((m) => m.value)).toContain('gemini-4-hydrogen-high');
+    expect(AGY.efforts.map((e) => e.value)).toEqual(['']);
+    expect(AGY.own_isolation).toBe(false);
+    expect(AGY.isolation_note).toContain('나눠 쓰는 샌드박스만');
+    expect(AGY.builtin_note).toContain('search_web');
+    expect(AGY.cost_note).toContain('어림');
+    expect(AGY.data_boundaries.map((b) => b.value)).toEqual(['ask', 'allow', 'block']);
+    const cc = NEW.options.harnesses.find((h) => h.value === 'claude-code')!;
+    expect([cc.own_isolation, cc.isolation_note, cc.builtin_note, cc.cost_note]).toEqual([true, '', '', '']);
+  });
+
+  it('만들기: 처음 하네스(Claude Code)에서는 자기 샌드박스를 고를 수 있다', () => {
+    const form = formTo(draw('agents/new').body, '/agents/new');
+    const own = form.querySelector<HTMLOptionElement>('select[name="isolation"] option[value="own"]')!;
+    expect(own.disabled).toBe(false);
+    expect(main(draw('agents/new').body)).not.toContain(AGY.isolation_note);
+  });
+
+  it('만들기: 처음 하네스가 Antigravity면 모델 목록이 slug이고 자기 샌드박스를 막고 안내를 보인다', () => {
+    const body = drawWith('agents/new', { ...NEW, form: { ...NEW.form, harness: 'antigravity', data_boundary: 'ask' } });
+    const form = formTo(body, '/agents/new');
+    const opts = (name: string) => [...form.querySelectorAll<HTMLOptionElement>(`select[name="${name}"] option`)];
+    expect(opts('model').map((o) => o.value)).toEqual(AGY.models.map((m) => m.value));
+    expect(opts('effort').map((o) => o.value)).toEqual(['']);
+    expect(opts('isolation').find((o) => o.value === 'own')!.disabled).toBe(true);
+    expect(opts('data_boundary').map((o) => o.value)).toEqual(['ask', 'allow', 'block']);
+    const text = main(body);
+    for (const note of [AGY.isolation_note, AGY.builtin_note, AGY.cost_note, AGY.tools_note]) expect(text).toContain(note);
+  });
+
+  it('세부: 하네스·모델 이름, 내장 도구·비용·격리 안내, 점검의 로그인 명령을 보인다', () => {
+    const body = draw('agents/scout').body;
+    const text = main(body);
+    expect(SCOUT.agent.harness_label).toBe('Antigravity CLI');
+    expect(SCOUT.agent.model_label).toBe('Gemini 4 Hydrogen (High)');
+    expect(SCOUT.agent.isolation).toBe('shared');
+    for (const note of [AGY.isolation_note, AGY.builtin_note, AGY.cost_note]) expect(text).toContain(note);
+    const login = SCOUT.check.lines.find((l) => l.name === '로그인')!;
+    expect(login.ok).toBe(false);
+    expect(login.detail).toContain("sbx exec -it -e SSH_CLIENT='127.0.0.1 0 0'");
+    expect(text).toContain(login.detail);
+    // 하네스 구역의 모델·노력 목록은 지금 하네스(Antigravity)의 것이다.
+    const form = formTo(body, SCOUT.urls.harness);
+    expect(sent(form)).toEqual({ harness: 'antigravity', model: 'gemini-4-hydrogen-high', effort: '' });
   });
 });
 

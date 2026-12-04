@@ -98,12 +98,65 @@ fn status_label(status: &str) -> String {
 }
 
 fn model_label(model: Option<&str>) -> String {
+    use lucia_runner::harness::antigravity::MODELS;
     match model.filter(|m| !m.is_empty()) {
         None => "기본".into(),
         Some(m) => crate::models::CHOICES
             .iter()
             .find(|c| c.key == m)
-            .map_or_else(|| m.to_owned(), |c| c.label.to_owned()),
+            .map(|c| c.label.to_owned())
+            // Antigravity CLI의 slug는 표시 이름으로(`gemini-4-neon-high` → "Gemini 4 Neon (High)").
+            .or_else(|| {
+                MODELS
+                    .iter()
+                    .find(|(slug, _)| *slug == m)
+                    .map(|(_, label)| (*label).to_owned())
+            })
+            .unwrap_or_else(|| m.to_owned()),
+    }
+}
+
+/// 하네스의 모델 선택지(맨 앞은 "기본").
+fn harness_models(h: HarnessKind) -> Vec<Value> {
+    match h {
+        // Lucia의 모델 목록과 같다(`agents::validate_model`).
+        HarnessKind::ClaudeCode => {
+            let mut models = vec![json!({
+                "value": "", "label": "기본", "about": "하네스의 기본 모델을 씁니다."
+            })];
+            models.extend(
+                crate::models::CHOICES
+                    .iter()
+                    .map(|c| json!({ "value": c.key, "label": c.label, "about": c.about })),
+            );
+            models
+        }
+        // 계정의 `agy models` 목록(노력 수준이 slug에 들어 있다). 계정에 실제로 있는지는 점검이 본다.
+        HarnessKind::Antigravity => {
+            let mut models = vec![json!({
+                "value": "", "label": "기본",
+                "about": "Antigravity CLI가 정한 기본 모델을 씁니다. 어느 모델인지 실행 기록에 나오지 않아 비용은 중간 단가로 어림합니다.",
+            })];
+            models.extend(
+                lucia_runner::harness::antigravity::MODELS
+                    .iter()
+                    .map(|(slug, label)| json!({ "value": slug, "label": label, "about": "" })),
+            );
+            models
+        }
+    }
+}
+
+/// 하네스마다 다른 안내: (자기 샌드박스를 고를 수 있나, 그 까닭, 내장 도구, 비용).
+fn harness_notes(h: HarnessKind) -> (bool, &'static str, &'static str, &'static str) {
+    match h {
+        HarnessKind::ClaudeCode => (true, "", "", ""),
+        HarnessKind::Antigravity => (
+            registry::own_isolation(h),
+            "Antigravity CLI는 로그인 토큰이 VM마다 따로 있어 지금은 나눠 쓰는 샌드박스만 됩니다.",
+            "쉘·파일 쓰기·파일 읽기·웹 읽기는 늘 막습니다. Antigravity의 내장 웹 검색(search_web)과 그림 만들기는 끌 수 없습니다(그 요청은 Google로 갑니다).",
+            "구독이라 청구는 없지만, 예산은 토큰 수로 어림한 금액으로 셉니다.",
+        ),
     }
 }
 
@@ -128,15 +181,8 @@ pub fn options() -> Value {
         .iter()
         .map(|&h| {
             let provider = h.provider();
-            let mut models = vec![json!({
-                "value": "", "label": "기본", "about": "하네스의 기본 모델을 씁니다."
-            })];
-            // 지금 하네스는 Claude Code 하나라 Lucia의 모델 목록과 같다(`agents::validate_model`).
-            models.extend(
-                crate::models::CHOICES
-                    .iter()
-                    .map(|c| json!({ "value": c.key, "label": c.label, "about": c.about })),
-            );
+            let models = harness_models(h);
+            let (own_isolation, isolation_note, builtin_note, cost_note) = harness_notes(h);
             let mut efforts = vec![json!({ "value": "", "label": "기본" })];
             efforts.extend(h.efforts().iter().map(|e| json!({ "value": e, "label": e })));
             json!({
@@ -156,6 +202,10 @@ pub fn options() -> Value {
                     }))
                     .collect::<Vec<_>>(),
                 "tools_note": format!("켠 도구가 읽은 자료는 {}의 모델로 갑니다.", provider.label()),
+                "own_isolation": own_isolation,
+                "isolation_note": isolation_note,
+                "builtin_note": builtin_note,
+                "cost_note": cost_note,
             })
         })
         .collect();
@@ -1260,7 +1310,78 @@ pub(super) mod samples {
                 check: failed(now, &a.reason),
             });
         }
+        // Antigravity CLI(결정 0077 단계 4): 나눠 쓰는 agy 샌드박스, 로그인 전이라 확인 필요.
+        if !s.agents_attention.is_empty() {
+            out.push(scout(now, marked));
+        }
         out
+    }
+
+    /// Antigravity CLI 에이전트 하나(나눠 쓰기, 모델 gemini-4-hydrogen-high, 점검의 로그인 줄이 실패).
+    fn scout(now: DateTime<Utc>, marked: bool) -> Entry {
+        let mut r = row(
+            "scout",
+            text(marked, "정찰", "agent-scout-name"),
+            Rank::Subordinate,
+            Isolation::Shared,
+            AgentStatus::Attention,
+            now,
+        );
+        r.harness = HarnessKind::Antigravity.id().into();
+        r.model = Some("gemini-4-hydrogen-high".into());
+        r.intro.one_line = text(
+            marked,
+            "가벼운 웹 조사를 빠르게 한다.",
+            "agent-scout-one-line",
+        );
+        r.data_boundary = DataBoundary::Ask.id().into();
+        r.tools = vec!["memory".into()];
+        r.harness_version = Some("1.5.23".into());
+        let login = format!(
+            "Antigravity CLI에 로그인하지 않았다. 호스트에서 {}를 열어 Google 계정으로 로그인한다",
+            crate::agents::check::agy_login_command("lucia-agy")
+        );
+        r.status_reason = format!("로그인: {login}");
+        let l = |ok: bool, name: &str, detail: String| CheckLine {
+            ok,
+            name: name.into(),
+            detail,
+        };
+        let check = CheckRecord {
+            check: Some(CheckReport {
+                at: now - chrono::Duration::minutes(15),
+                ok: false,
+                lines: vec![
+                    l(true, "등록부 값", "검증을 통과했다".into()),
+                    l(true, "하네스", "Antigravity CLI (Google)".into()),
+                    l(true, "샌드박스", "lucia-agy 있음(도는 중)".into()),
+                    l(true, "하네스 버전", "1.5.23".into()),
+                    l(false, "로그인", login),
+                    l(
+                        true,
+                        "데몬 MCP",
+                        "http://host.docker.internal:47810/mcp에 닿는다(토큰 없이 401)".into(),
+                    ),
+                    l(
+                        true,
+                        "캐릭터 파일",
+                        text(
+                            marked,
+                            "/home/me/.local/share/lucia/agents/scout/character.md (540바이트)",
+                            "agent-check-character-scout",
+                        ),
+                    ),
+                ],
+                version: Some("1.5.23".into()),
+            }),
+            live: None,
+        };
+        Entry {
+            row: r,
+            spend_today_usd: 0.0,
+            record: AgentRecord::default(),
+            check,
+        }
     }
 
     /// 목록 화면.

@@ -50,9 +50,34 @@ pub struct Config {
     /// 임베딩 서버(결정 0071): 생각 틱의 기억 꺼내기. 비우면 낱말 겹침으로 찾는다.
     #[serde(default)]
     pub embedding: EmbeddingConfig,
+    /// 다른 에이전트(결정 0077): 하네스마다 나눠 쓰는 샌드박스.
+    #[serde(default)]
+    pub agents: AgentsConfig,
     /// 읽어 온 설정 파일의 경로(`load`가 채운다. 관리 화면의 초기 설정이 보여 준다). 파일에 적는 값이 아니다.
     #[serde(skip)]
     pub source: Option<PathBuf>,
+}
+
+/// 다른 에이전트(결정 0077 단계 4). Claude Code 에이전트는 상주 샌드박스(`[sandbox] name`)를 나눠 쓴다.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsConfig {
+    /// Antigravity CLI 에이전트가 나눠 쓰는 샌드박스(`deploy/create-agy-sandbox.sh`). Google 로그인 토큰이 이 VM 안
+    /// 파일에 있으므로 다른 용도의 샌드박스와 섞지 않는다. 개발 설정은 `lucia-agy-dev`.
+    #[serde(default = "default_antigravity_sandbox")]
+    pub antigravity_sandbox: String,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self {
+            antigravity_sandbox: default_antigravity_sandbox(),
+        }
+    }
+}
+
+fn default_antigravity_sandbox() -> String {
+    "lucia-agy".into()
 }
 
 /// Code mode(결정 0070): 여러 도구 호출을 엮는 JavaScript 프로그램을 돌리는 실행 도구. 기본은 꺼짐이다.
@@ -775,6 +800,33 @@ impl Config {
                 );
             }
         }
+        {
+            // Antigravity CLI 샌드박스(결정 0077 단계 4): 로그인 토큰이 든 VM이라 다른 용도의 샌드박스와 섞지 않는다.
+            // 데몬이 만들고 지우는 이름꼴(`lucia-agent-`·`lucia-task-`)도 쓰지 않는다(지워질 수 있다).
+            let name = &self.agents.antigravity_sandbox;
+            anyhow::ensure!(
+                !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.'),
+                "agents.antigravity_sandbox 이름이 이상하다: {name:?}"
+            );
+            anyhow::ensure!(
+                *name != self.sandbox.name
+                    && *name != self.browser.sandbox
+                    && *name != self.scripts.sandbox,
+                "agents.antigravity_sandbox는 상주({})·브라우저({})·스크립트({}) 샌드박스와 달라야 한다",
+                self.sandbox.name,
+                self.browser.sandbox,
+                self.scripts.sandbox
+            );
+            anyhow::ensure!(
+                !name.starts_with(crate::agents::sandbox::PREFIX)
+                    && !name.starts_with("lucia-task-"),
+                "agents.antigravity_sandbox에 데몬이 만들고 지우는 이름꼴({}…, lucia-task-…)을 쓰지 않는다: {name}",
+                crate::agents::sandbox::PREFIX
+            );
+        }
         anyhow::ensure!(!self.admin.bind.is_empty(), "admin.bind가 비어 있다");
         for addr in &self.admin.bind {
             anyhow::ensure!(
@@ -1011,6 +1063,36 @@ action = "morning_briefing"
         ))
         .unwrap();
         assert_eq!(with_admin.login_form_base(), "http://192.168.0.10:8780");
+    }
+
+    /// Antigravity CLI 샌드박스(결정 0077 단계 4): 기본 lucia-agy, 다른 용도의 샌드박스·데몬이 지우는 이름꼴은 거부.
+    #[test]
+    fn agents_section_defaults_and_rejects_other_sandboxes() {
+        let cfg = Config::parse(SAMPLE).unwrap();
+        assert_eq!(cfg.agents.antigravity_sandbox, "lucia-agy");
+        let agents = |body: &str| Config::parse(&format!("{SAMPLE}\n[agents]\n{body}\n"));
+        assert_eq!(
+            agents("antigravity_sandbox = \"lucia-agy-dev\"")
+                .unwrap()
+                .agents
+                .antigravity_sandbox,
+            "lucia-agy-dev"
+        );
+        for bad in [
+            "",
+            "lucia",
+            "lucia-browser",
+            "lucia-script",
+            "lucia-agent-x",
+            "lucia-task-1",
+            "x; rm",
+        ] {
+            assert!(
+                agents(&format!("antigravity_sandbox = \"{bad}\"")).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(agents("unknown = 1").is_err(), "오타를 잡는다");
     }
 
     /// 외부 노출(결정 0043): 비면 아무것도 바뀌지 않고, 쓰면 https와 믿는 프록시가 있어야 한다.

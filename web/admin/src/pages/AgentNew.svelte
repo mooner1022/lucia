@@ -14,7 +14,14 @@
   // 생성된 꼴은 도구 목록과 하루 예산(비면 null)을 unknown으로 준다. 데몬이 주는 값은 글 목록과 수·null이다.
   const tools = $derived(f.tools as string[]);
   const dailyBudget = $derived(f.daily_budget_usd as number | null);
-  const harness = $derived(x.options.harnesses.find((h) => h.value === f.harness) ?? x.options.harnesses[0]);
+  // 고른 하네스(처음은 폼의 값). 모델·노력 목록, 격리 선택지, 권한 안내가 이것을 따른다.
+  let picked = $state<string | null>(null);
+  const chosen = $derived(picked ?? f.harness);
+  const harness = $derived(x.options.harnesses.find((h) => h.value === chosen) ?? x.options.harnesses[0]);
+  // 자기 샌드박스를 받지 않는 하네스(Antigravity CLI)면 그 선택지를 막는다(데몬도 거절한다).
+  const isolations = $derived(
+    x.options.isolations.map((i) => ({ value: i.value, label: i.label, disabled: i.value === 'own' && harness?.own_isolation === false })),
+  );
   const pick = (list: { value: string; label: string }[]) => list.map((c) => ({ value: c.value, label: c.label }));
   const aboutOf = (list: { label: string; about?: string }[]) =>
     list
@@ -50,13 +57,23 @@
         </Section>
 
         <Section id="agent-harness" title="하네스와 격리" icon="server">
-          <SelectField label="하네스" name="harness" options={pick(x.options.harnesses)} value={f.harness} help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 처음 고른 하네스의 목록입니다.' : undefined} />
+          <SelectField
+            label="하네스"
+            name="harness"
+            options={pick(x.options.harnesses)}
+            value={f.harness}
+            help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 고른 하네스의 목록입니다.' : undefined}
+            onpick={(v) => (picked = v)}
+          />
           {#if harness}
             <KV><KVRow label="제공자">{harness.provider_label}</KVRow></KV>
             <SelectField label="모델" name="model" options={pick(harness.models)} value={f.model} help={aboutOf(harness.models)} />
             <SelectField label="노력 수준" name="effort" options={pick(harness.efforts)} value={f.effort} />
+            {#if harness.builtin_note !== ''}<Callout tone="warn">{harness.builtin_note}</Callout>{/if}
+            {#if harness.cost_note !== ''}<Text size="sm" tone="muted" block>{harness.cost_note}</Text>{/if}
           {/if}
-          <SelectField label="격리" name="isolation" options={pick(x.options.isolations)} value={f.isolation} help={aboutOf(x.options.isolations)} />
+          <SelectField label="격리" name="isolation" options={isolations} value={f.isolation} help={aboutOf(x.options.isolations)} />
+          {#if harness && !harness.own_isolation}<Callout tone="info">{harness.isolation_note}</Callout>{/if}
           <TextField
             label="메모리 상한(MiB)"
             help={`자기 샌드박스일 때 씁니다. ${x.options.memory_mib.min}~${x.options.memory_mib.max}. 만든 뒤에는 바꾸지 않습니다.`}
@@ -84,7 +101,7 @@
 
       <Columns>
         <Section id="agent-permissions" title="권한과 자료 경계" icon="shield">
-          <AgentPermissionFields options={x.options} harness={f.harness} {tools} max_grade={f.max_grade} data_boundary={f.data_boundary} />
+          <AgentPermissionFields options={x.options} harness={chosen} {tools} max_grade={f.max_grade} data_boundary={f.data_boundary} />
         </Section>
         <Section id="agent-limits" title="한도" icon="clock">
           <AgentLimitFields

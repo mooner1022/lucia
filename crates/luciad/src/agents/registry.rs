@@ -40,6 +40,23 @@ pub fn same_provider(harness: HarnessKind) -> bool {
     harness.provider() == HarnessKind::ClaudeCode.provider()
 }
 
+/// 이 하네스가 자기 샌드박스(`isolation = own`)로 돌 수 있는가. Antigravity CLI는 아직 아니다: 로그인 토큰이 VM마다
+/// 따로 있어 샌드박스를 만들 때마다 사용자가 로그인해야 한다(사용자 결정 2026-12-04).
+pub fn own_isolation(harness: HarnessKind) -> bool {
+    match harness {
+        HarnessKind::ClaudeCode => true,
+        HarnessKind::Antigravity => false,
+    }
+}
+
+/// 자기 샌드박스를 고를 수 없는 하네스에 대한 글(사용자가 읽는다). `shared`는 그 하네스의 나눠 쓰는 샌드박스 이름.
+pub fn own_refused(harness: HarnessKind, shared: &str) -> String {
+    format!(
+        "{}는 로그인 토큰이 VM마다 따로 있어 지금은 나눠 쓰기({shared})만 됩니다.",
+        harness.label()
+    )
+}
+
 /// 저장할 수 있는 자료 경계. 같은 제공자에는 묻기가 없다(묻기 카드는 다른 제공자가 들어오는 단계 4의 일이라, 쓰지
 /// 못하는 설정을 고를 수 있게 두지 않는다).
 pub fn boundaries_for(harness: HarnessKind) -> &'static [DataBoundary] {
@@ -245,6 +262,12 @@ pub fn validate_new(
     let (harness, model, effort) = validate_harness(&input.harness)?;
     let isolation = Isolation::parse(input.isolation.trim())
         .ok_or("격리는 나눠 쓰는 샌드박스나 자기 샌드박스 가운데 고릅니다.")?;
+    if isolation == Isolation::Own && !own_isolation(harness) {
+        return Err(format!(
+            "{}는 로그인 토큰이 VM마다 따로 있어 지금은 나눠 쓰는 샌드박스만 됩니다.",
+            harness.label()
+        ));
+    }
     let memory_mib = match isolation {
         Isolation::Own => Some(
             parse_i64(
@@ -377,6 +400,13 @@ impl Registry {
     /// 만든다: 검증 → 줄(꺼짐) → 캐릭터 파일 → 개정 → (자기 샌드박스면) 샌드박스 → 점검(통과면 켠다).
     pub async fn create(&self, input: &NewAgent, now: DateTime<Utc>) -> Result<Created, String> {
         let lucia_name = crate::profile::display_name(&self.store());
+        // 자기 샌드박스를 고를 수 없는 하네스면 그 하네스의 샌드박스 이름을 넣어 거절한다(검증도 같은 것을 본다).
+        if let Some(h) = HarnessKind::parse(input.harness.harness.trim())
+            && Isolation::parse(input.isolation.trim()) == Some(Isolation::Own)
+            && !own_isolation(h)
+        {
+            return Err(own_refused(h, &self.env.shared_sandbox(h)));
+        }
         let row = validate_new(input, &lucia_name, now)?;
         let (content, mut warnings) = if input.character.trim().is_empty() {
             (super::NEUTRAL_CHARACTER.to_owned(), Vec::new())
@@ -513,6 +543,13 @@ impl Registry {
     ) -> Result<String, String> {
         let mut row = self.live(id)?;
         let (harness, model, effort) = validate_harness(input)?;
+        // 격리는 만든 뒤 바꾸지 않으므로, 자기 샌드박스가 있는 에이전트는 그 격리를 받는 하네스로만 바꾼다.
+        if row.isolation == Isolation::Own.id() && !own_isolation(harness) {
+            return Err(format!(
+                "{} 자기 샌드박스가 있는 에이전트는 바꿀 수 없습니다(격리는 만든 뒤 바꾸지 않습니다).",
+                own_refused(harness, &self.env.shared_sandbox(harness))
+            ));
+        }
         let mut note = String::new();
         let boundary_ok = DataBoundary::parse(&row.data_boundary)
             .is_some_and(|b| boundaries_for(harness).contains(&b));
@@ -970,6 +1007,7 @@ pub(crate) mod tests {
             env: crate::agents::AgentEnv {
                 data_dir: data.clone(),
                 resident_sandbox: "lucia".into(),
+                antigravity_sandbox: "lucia-agy".into(),
             },
             sandboxes: fake.sandboxes(&data),
             mcp_url: "http://host.docker.internal:47820/mcp".into(),
@@ -1018,6 +1056,147 @@ pub(crate) mod tests {
             .into_iter()
             .map(|a| format!("{}: {}", a.kind, a.summary))
             .collect()
+    }
+
+    /// Antigravity CLI(결정 0077 단계 4)의 만들기 입력: 나눠 쓰기, 모델 slug, 자료 경계 묻기.
+    pub(crate) fn agy_input(id: &str) -> NewAgent {
+        let mut n = input(id, "shared");
+        n.harness = HarnessInput {
+            harness: "antigravity".into(),
+            model: "gemini-4-hydrogen-high".into(),
+            effort: String::new(),
+        };
+        n.permissions.data_boundary = "ask".into();
+        n
+    }
+
+    /// 도는 상주 샌드박스와 agy 샌드박스가 있는 목록.
+    pub(crate) const LS_WITH_AGY: &str =
+        r#"[{"name":"lucia","status":"running"},{"name":"lucia-agy","status":"running"}]"#;
+
+    #[tokio::test]
+    async fn antigravity_agents_take_model_slugs_refuse_efforts_and_their_own_sandbox() {
+        let s = setup();
+        let now = Utc::now();
+        let mut n = agy_input("scout");
+        n.harness.effort = "high".into();
+        let err = s.reg.create(&n, now).await.unwrap_err();
+        assert!(err.contains("노력 수준을 고를 수 없습니다"), "{err}");
+        let mut n = agy_input("scout");
+        n.harness.model = "sonnet".into();
+        let err = s.reg.create(&n, now).await.unwrap_err();
+        assert!(err.contains("모르는 Antigravity 모델"), "{err}");
+        // 자기 샌드박스는 거절한다(VM을 만들지도 않는다). 사용자가 읽는 글에 나눠 쓰는 샌드박스 이름이 있다.
+        let mut n = agy_input("scout");
+        n.isolation = "own".into();
+        let err = s.reg.create(&n, now).await.unwrap_err();
+        assert_eq!(
+            err,
+            "Antigravity CLI는 로그인 토큰이 VM마다 따로 있어 지금은 나눠 쓰기(lucia-agy)만 됩니다."
+        );
+        assert!(
+            validate_new(&n, "Lucia", now)
+                .unwrap_err()
+                .contains("나눠 쓰는 샌드박스만")
+        );
+        assert!(
+            s.fake.calls().iter().all(|c| !c.starts_with("create")),
+            "{:?}",
+            s.fake.calls()
+        );
+        assert!(
+            s.reg
+                .store
+                .lock()
+                .unwrap()
+                .agent("scout")
+                .unwrap()
+                .is_none()
+        );
+
+        // 나눠 쓰기는 만들고, 점검이 agy 샌드박스에서 버전·로그인·모델·MCP를 본다.
+        s.fake.set_ls(LS_WITH_AGY);
+        let created = s.reg.create(&agy_input("scout"), now).await.unwrap();
+        let report = created.check.unwrap();
+        assert!(report.ok, "{:?}", report.lines);
+        let r = row(&s.reg, "scout");
+        assert_eq!(
+            (r.harness.as_str(), r.model.as_deref(), r.effort.as_deref()),
+            ("antigravity", Some("gemini-4-hydrogen-high"), None)
+        );
+        assert_eq!(r.isolation, "shared");
+        assert_eq!(r.data_boundary, "ask");
+        assert_eq!(r.sandbox, None);
+        assert_eq!(r.status, "on");
+        assert_eq!(r.harness_version.as_deref(), Some("1.5.23"));
+        let calls = s.fake.calls();
+        for want in [
+            "exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true lucia-agy /home/agent/.local/bin/agy --version",
+            "exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true lucia-agy /home/agent/.local/bin/agy models",
+        ] {
+            assert!(calls.contains(&want.to_owned()), "{want}: {calls:?}");
+        }
+        assert!(
+            calls.iter().any(|c| c.starts_with("exec lucia-agy curl ")),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().all(|c| !c.contains("claude --version")),
+            "{calls:?}"
+        );
+
+        // 하네스 바꾸기: 자기 샌드박스가 있는 에이전트는 Antigravity로 바꾸지 못한다. 나눠 쓰는 것은 된다.
+        s.reg.create(&input("coder", "own"), now).await.unwrap();
+        let err = s
+            .reg
+            .update_harness(
+                "coder",
+                &HarnessInput {
+                    harness: "antigravity".into(),
+                    model: String::new(),
+                    effort: String::new(),
+                },
+                now,
+            )
+            .unwrap_err();
+        assert!(
+            err.contains("자기 샌드박스가 있는 에이전트는 바꿀 수 없습니다"),
+            "{err}"
+        );
+        assert_eq!(row(&s.reg, "coder").harness, "claude-code");
+        s.reg.create(&input("helper", "shared"), now).await.unwrap();
+        let ok = s
+            .reg
+            .update_harness(
+                "helper",
+                &HarnessInput {
+                    harness: "antigravity".into(),
+                    model: "gemini-4-neon-low".into(),
+                    effort: String::new(),
+                },
+                now,
+            )
+            .unwrap();
+        assert!(ok.contains("하네스를 저장했습니다"), "{ok}");
+        let r = row(&s.reg, "helper");
+        assert_eq!(
+            (r.harness.as_str(), r.harness_version),
+            ("antigravity", None)
+        );
+        // 노력 수준을 둔 채로 Antigravity로 바꾸면 거절한다(노력은 slug에 든다).
+        let err = s
+            .reg
+            .update_harness(
+                "helper",
+                &HarnessInput {
+                    harness: "antigravity".into(),
+                    model: String::new(),
+                    effort: "high".into(),
+                },
+                now,
+            )
+            .unwrap_err();
+        assert!(err.contains("노력 수준"), "{err}");
     }
 
     #[tokio::test]

@@ -661,6 +661,7 @@ pub async fn build<C: ChannelAdapter>(
             }),
         repl: Some(repl.clone()),
         running: Default::default(),
+        antigravity_sandbox: cfg.agents.antigravity_sandbox.clone(),
     };
     // 상주 샌드박스가 출구 프록시 포트에 닿게 한다(내장 도구를 열고 프록시가 떠 있을 때만. 아니면 치운다).
     // 프록시는 통행증이 있어야 지나가므로, 통행증을 받지 못한 실행은 닿아도 나가지 못한다.

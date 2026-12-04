@@ -20,6 +20,119 @@
 | PR5 | 갈무리한 쿠키를 되살렸을 때 세션이 사는가(구조 재개발 C3) | **시험 페이지로 통과**(브라우저를 죽인 뒤 다시 뜰 때 쿠키 4개를 되살려 로그인이 이어짐, 속성 그대로. 실제 위임 사이트는 재지 않음: 사용자의 계정이 필요) |
 | PR6 | 넘겨받기의 끌기·오른쪽·길게 누르기, 화면 밀어 주기, 가상 인증기(구조 재개발 C4) | **시험 페이지로 통과·측정함**(끌기·오른쪽·길게 누르기 모두 페이지가 알아봄. 화면 밀어 주기는 프레임이 오고 누른 뒤 20~180ms, 가만히 있으면 0장. 가상 인증기는 localhost에서만 패스키 만들기·쓰기가 됨, 127.0.0.1은 "invalid domain") |
 | PR8 | 숙고 한 턴의 비용과 시간(구조 재개발 A2-라, 계획서 autonomy-remodel.md 단계 0) | **측정함, 값을 다시 정함**(opus 한 턴: 캐시가 식으면 0.37달러, 한 시간 안에 이어지면 0.14~0.17달러, 4~21초. 먼저 말 걸기가 끝까지 돎) |
+| PM1 | Antigravity CLI(agy)의 샌드박스와 인증(멀티 에이전트 단계 0) | **조건부 통과**(sbx `shell` 킷 VM에서 돈다. 구독 로그인을 호스트가 대신할 길이 없어 **로그인 토큰이 VM 안 파일에 남는다**. 사용자가 이를 알고 Google 계정 로그인을 골랐다(2026-12-04). 그 VM은 agy 전용이고, 출구는 Google 주소 넷, 경로 둘, 데몬 MCP 포트뿐이다) |
+| PM2 | agy가 데몬 MCP에 실행별 토큰으로 붙기 | **통과**(작업 디렉터리의 `.agents/mcp_config.json` `headers`. 실행 디렉터리를 지우면 VM에 토큰이 남지 않는다. 실제 데몬 MCP와의 왕복은 개발 데몬 시험에서 본다) |
+| PM3 | 캐릭터 넣기와 대화 잇기 | **통과**(`.agents/AGENTS.md`. `--conversation`은 첫 실행 디렉터리를 지운 뒤 다른 디렉터리에서도 잇는다) |
+| PM4 | 사용량·끝 이벤트, 내장 도구 끄기, 멈추기 | **통과, 둘은 못 끔**(쉘·파일·웹 읽기는 막힌다. 내장 웹 검색·그림 만들기는 끌 수 없다. 호스트에서 끊으면 VM 안 agy도 끝난다) |
+| PM5 | 샌드박스 여럿의 자원 | **측정함**(agy VM: 쉴 때 150 MB, 실행 중 최대 280 MB / 2 GiB. 멈춘 VM을 `exec`가 1.3초쯤에 깨운다) |
+
+## PM1~PM5 — Antigravity CLI(agy) 하네스 (2026-12-04, 멀티 에이전트 단계 0)
+
+- 환경: sbx v0.51.0, agy 1.5.23, 개발 샌드박스 `lucia-agy-dev`(`shell` 킷, 2 GiB, 작업 공간·마운트 없음, `deploy/create-agy-sandbox.sh`로 만듦), 모델 `gemini-4-hydrogen-low`. MCP는 호스트에 띄운 가짜 서버(`127.0.0.1:47820`, 고정 토큰)로 봤다.
+- 원본 기록은 가린 뒤 `crates/lucia-runner/tests/fixtures/vm-agy-1.5.23-*.jsonl`(어댑터 계약 시험)에 넣었다.
+- 계정 이메일·토큰은 기록에 넣지 않았다.
+
+### 결론
+
+- agy는 sbx VM 안에서 헤드리스로 돈다. 데몬 MCP에는 실행마다 다른 토큰으로 붙는다. 캐릭터는 지침 파일로 넣고, 대화는 실행 디렉터리가 달라도 이어진다. 쉘·파일 도구는 설정으로 막는다.
+- 계획서 PM1의 통과 기준 하나("VM 안에 실제 자격 증명이 없다")는 구독 로그인으로는 지킬 수 없다. 키 방식(sbx 서비스 시크릿)은 Google 구독이 아니라 유료 API 키다. 사용자는 토큰이 VM에 남는다는 것을 알고 Google 계정 로그인을 골랐다(결정 0077 단계 4). 그래서 토큰을 이렇게 받친다.
+  - agy 전용 VM에만 둔다. 상주·브라우저·스크립트 VM에는 들어가지 않는다.
+  - 출구를 Google 주소와 데몬 MCP 포트로 좁힌다.
+  - 에이전트 실행에서 쉘과 파일 읽기를 막아, 모델이 토큰 파일을 읽지 못하게 한다.
+  - 다른 에이전트는 이 VM을 나눠 쓰기만 한다. 자기 샌드박스는 열지 않는다(VM마다 로그인이 따로 필요하다).
+
+### 설치와 네트워크(PM1)
+
+- **설치**: sbx의 `gemini` 킷은 예전 Gemini CLI라 쓰지 않는다. VM은 기본이 모두 거절이라 공식 `install.sh`도 받지 못한다(403). 그래서 호스트가 받는다. 공식 설치 스크립트와 같은 매니페스트(`antigravity-cli-auto-updater-….run.app/manifests/linux_amd64.json`)에서 판·주소·sha512를 읽고, 체크섬을 맞춘 바이너리를 `sbx cp`로 `/home/agent/.local/bin/agy`에 넣는다. 바이너리는 Go 단일 파일이고 `agy --version`은 `1.5.23`을 낸다. VM 안 자동 업데이트는 `AGY_CLI_DISABLE_AUTO_UPDATE=true`로 끈다(`sbx create -e`, 실행마다 `-e`).
+- **열어야 하는 곳**(하나씩 막아 보며 찾았다):
+
+  | 주소 | 쓰임 | 막으면 |
+  |---|---|---|
+  | `oauth2.googleapis.com:443` | 로그인 코드 교환과 토큰 갱신 | 로그인·인증 실패 |
+  | `daily-cloudcode-pa.googleapis.com:443` | 모델 요청 | `agy models`가 "Approval required for daily-cloudcode-pa.googleapis.com" |
+  | `cloudcode-pa.googleapis.com:443` | 시작할 때 부른다(용도는 문서에 없다) | "Approval required for cloudcode-pa.googleapis.com" |
+  | `aicode.googleapis.com:443` | 시작할 때 부른다(용도는 문서에 없다) | "Approval required for aicode.googleapis.com" |
+  | `www.googleapis.com:443`의 `GET /oauth2/v2/userinfo`, `GET /oauth2/v3/tokeninfo`만(HTTP 규칙) | 헤드리스 실행이 계정 정보를 확인 | `-p`가 "failed to fetch user info" |
+
+  - 호스트 전체를 열지 않은 것은 로그인 토큰에 다른 범위(Drive 등)가 있을 수 있어서다.
+  - 막혀도 되는 곳: `play.googleapis.com`(원격 측정), `lh3.googleusercontent.com`(프로필 그림).
+  - 막힌 곳은 결과 줄에 "Eligibility check failed: … Approval required for <호스트>"로 나온다.
+- 확인 명령: `sbx policy check network <대상> --sandbox <이름>`. HTTP 규칙만 있는 호스트는 "HTTP authorization required"로 나온다. 같은 규칙을 다시 걸면 sbx가 "Already covered"로 넘어간다(겹치지 않는다).
+
+### 로그인(PM1)
+
+- VM에 D-Bus가 없어 agy는 토큰을 파일 `/home/agent/.gemini/antigravity-cli/antigravity-oauth-token`(0600, 갱신 토큰과 계정 이메일)에 둔다.
+- 로그인 명령: `sbx exec -it -e SSH_CLIENT='127.0.0.1 0 0' -e AGY_CLI_DISABLE_AUTO_UPDATE=true <샌드박스> /home/agent/.local/bin/agy`. 'Google OAuth'를 고르고, 찍힌 주소를 브라우저로 열어 받은 코드를 붙여 넣은 뒤 `/quit`. `SSH_CLIENT`가 있으면 agy가 로컬 콜백 대신 주소와 코드를 붙여 넣는 흐름을 쓴다.
+- **로그인 전**:
+  - 실행은 결과 줄 `status: ERROR`, `error: "authentication failed or timed out"`을 내고 **종료 코드 0**으로 끝난다. stderr에는 "Error: authentication required. Run 'agy' to log in, then retry."가 찍힌다.
+  - `agy models`는 "Please sign in to view available models"를 낸다.
+- `~/.gemini/antigravity-cli/settings.json`의 `trustedWorkspaces`는 `/home/agent/workspace` 하나뿐이다. 그 밖의 실행 디렉터리에서도 지침·MCP 설정을 읽는다(실행마다 목록이 늘지 않는다).
+
+### 헤드리스 실행
+
+- 쓰는 꼴: `agy --input-format stream-json --output-format stream-json [--model <slug>] [--conversation <id>] --settings '<JSON>' -p=`. 표준 입력에 `{"event":"user","message":{"content":"…"}}` 한 줄을 넣고 닫으면 한 턴을 돌고 끝난다. 요청 글이 명령줄에 실리지 않는다.
+- `-p`의 함정:
+  - `-p` 바로 뒤에 다른 플래그를 두면 그것을 프롬프트로 먹는다.
+  - 맨 뒤에 `-p`만 두면 "flag needs an argument"로 끝난다(둘 다 종료 코드 2).
+  - 그래서 `-p=`를 맨 뒤에 둔다.
+- 출력(NDJSON, 키 `event`):
+  - `init`: 대화 id, 모델, cwd, 도구 목록, 권한 모드.
+  - `step_update`: 단계별 상태(ACTIVE·DONE·ERROR)와 종류(user_input·agent_response·tool·system_message·checkpoint), 글 조각, 도구 이름·인자·결과·오류, 단계별 사용량.
+  - `result`: 상태, 답, 오류, 걸린 초, 누적 턴, 사용량. 사용량은 `input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`다. **비용 금액은 없다.**
+- 실패의 모습:
+
+  | 경우 | 종료 코드 | 결과 줄의 error |
+  |---|---|---|
+  | 로그인 없음 | 0 | "authentication failed or timed out" |
+  | 없는 모델 | 1 | "invalid model selection" |
+  | 없는 대화 | 1 | `conversation "<id>" not found` |
+
+  속도 제한은 만나지 못했다(어댑터는 429·quota·resource exhausted 글로 가린다).
+- 모델 slug(`agy models`, 이 계정):
+  - `gemini-4-{neon,carbon,hydrogen}-<노력>`, `gemini-pro-orchestrator{,-neon,-argon}`, `claude-opus-5-5-<노력>`, `claude-sonnet-5-5-<노력>`. 모두 20개다.
+  - 노력은 slug에 들어 있다.
+  - `--model`을 빼면 agy가 정한 기본 모델로 돈다. 어느 모델인지는 `init`에도 `agy models`에도 나오지 않는다.
+
+### MCP(PM2)
+
+- 작업 디렉터리의 `.agents/mcp_config.json`에 `{"mcpServers":{"lucia":{"serverUrl":"http://host.docker.internal:<포트>/mcp","headers":{"Authorization":"Bearer <토큰>"},"tools":{"<도구>":{"eager":true}}}}}`. 가짜 서버가 실행마다 바꾼 토큰을 그대로 받았다.
+- 클라이언트의 말 순서는 다섯 실행 모두 같았다:
+  1. `server/discover`(프로토콜 2026-07-28)
+  2. 모르는 메서드 오류를 받으면 `initialize`(2025-11-25)
+  3. `notifications/initialized`
+  4. `tools/list`
+  5. `tools/call`
+
+  `tools/call`의 `_meta`에는 `antigravity.google/conversation_id` 등이 실린다.
+- **eager와 lazy**:
+  - eager로 적은 도구는 `mcp_lucia_<도구>`라는 이름의 도구로 바로 불린다(r7).
+  - 적지 않으면 모델이 먼저 `read_file`로 `~/.gemini/antigravity-cli/mcp/lucia/<도구>.json`을 읽고 `call_mcp_tool`로 부른다(r2). 그래서 `read_file`을 막으려면 허용한 데몬 도구를 모두 eager로 적어야 한다.
+- **토큰이 남는 곳**: 실행이 끝난 뒤 VM 전체를 찾으면 토큰은 그 실행 디렉터리의 `mcp_config.json`에만 있다. 로그 17개에도 `Bearer`가 없다. 실행 디렉터리를 지우면 남지 않는다. 데몬은 실행마다 `/tmp/lucia-run-<실행>`을 만들고, 어떻게 끝나든 지운다.
+
+### 캐릭터와 대화 잇기(PM3)
+
+- 작업 디렉터리의 `.agents/AGENTS.md`를 지침으로 늘 읽는다. 정체성 줄("정찰(scout)")이 답에 그대로 나왔다(r1). 시스템 프롬프트 인자는 없다.
+- `--conversation <id>`로 잇는다.
+  - 첫 실행 디렉터리를 지운 뒤 다른 디렉터리에서 이어도 앞 턴에 준 암호 단어를 기억했고, 정체성도 남았다(r9, 누적 턴 2).
+  - 새 대화의 id는 agy가 정한다(우리가 정한 id를 쓰게 하는 인자가 없다). 그래서 데몬은 결과 줄의 id를 방의 세션으로 적는다.
+- 대화 기록은 VM 안 `~/.gemini/antigravity-cli/`(`conversations`, `brain`, `conversation_summaries.db`)에 쌓인다. 실행 열두 번쯤에 5.7 MB였다. VM을 지우면 대화가 없어져 방은 새 대화로 다시 시작한다(없는 대화 → 지난 이야기를 붙여 새로).
+
+### 도구 끄기와 멈추기(PM4)
+
+- **막는 법**: `--settings '{"toolPermission":"request-review","permissions":{"allow":["mcp(lucia/*)"],"deny":["command(*)","write_file(*)","read_file(*)","read_url(*)","execute_url(*)","download_url(*)"]}}'`.
+  - 막힌 도구는 실행을 멈추지 않는다. 그 단계가 `state: ERROR`, `tool_info.error`("permission check failed … Matches user-configured deny rule")로 끝나고 실행은 `SUCCESS`다(r3: `run_command`·`write_file`).
+- **끌 수 없는 것**:
+  - `search_web`·`generate_image`·`invoke_subagent` 같은 도구는 권한 이름공간이 없어 끌 수 없다(문서와 실측). 웹 검색 요청은 Google로 간다.
+  - 브라우저 도구(`open_browser_url` 등)도 목록에 있다. VM에 브라우저가 없고 출구도 막혀 있지만, 돌려 보지는 않았다.
+- **사용량**: 단계마다, 그리고 결과 줄에 누적으로 온다. 생각 토큰은 따로 온다. 어댑터는 출력에 합친다.
+- **멈추기**: 긴 답을 내는 중에 호스트의 `sbx exec`를 끝내자 agy가 "context canceled"로 끝났다. cwd가 `/tmp/lucia-run-*`인 프로세스는 남지 않았다. 2026-11-16의 Claude Code와 다르다(그쪽은 끝까지 돌았다). 그래도 데몬은 실행이 끝날 때마다 실행 디렉터리를 cwd로 둔 프로세스를 찾아 끝내고 디렉터리를 지운다. agy는 명령줄에 토큰이 없어 토큰으로 프로세스를 찾을 수 없다.
+
+### 자원(PM5)
+
+- agy VM(2 GiB 상한): 쉴 때 150 MB를 쓰고, 실행 중 최대 277 MB였다(`free -m`, 0.7초 간격 10번).
+- 멈춘 VM은 `exec`가 1.3초쯤에 깨운다.
+- 잰 때의 호스트: 22.6 GB 가운데 가용 8.7 GB, 스왑 14 GB 사용. 다른 샌드박스는 모두 멈춰 있었다.
+- agy VM은 상주 VM(약 1.2 GB)보다 훨씬 가볍다. 메모리 상한 2 GiB는 그대로 두고, 동시 실행 한도(에이전트 실행 전체 2개)도 바꾸지 않는다.
 
 ## PR2·PR3 — 꿈 한 밤의 비용과 기억 통합의 질 (2026-12-03)
 

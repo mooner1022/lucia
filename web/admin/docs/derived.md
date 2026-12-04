@@ -1064,7 +1064,18 @@ Options = {
      models:  [{value:"", label:"기본", about}, {value:"fable", label:"Fable", about}, …],   // crate::models::CHOICES + 기본
      efforts: [{value:"", label:"기본"}, {value:"low", label:"low"}, …],
      data_boundaries: [{value:"allow", label:"허용", about}, {value:"block", label:"막기", about}],  // 같은 제공자면 ask 없음
-     tools_note: "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다."
+     tools_note: "켠 도구가 읽은 자료는 Anthropic의 모델로 갑니다.",
+     own_isolation: true,        // 자기 샌드박스를 고를 수 있나(결정 0077 단계 4: Antigravity CLI는 false)
+     isolation_note: "",         // own_isolation이 false인 까닭(사용자가 읽는 글). Claude Code는 빈 글
+     builtin_note: "",           // 하네스의 내장 도구 안내(Antigravity: 쉘·파일·웹 읽기는 늘 막고, 웹 검색·그림 만들기는 끌 수 없다). Claude Code는 빈 글
+     cost_note: ""               // 비용 안내(Antigravity: 구독이라 청구는 없고 예산은 토큰 수로 어림한 금액). Claude Code는 빈 글
+  }, {
+     value:"antigravity", label:"Antigravity CLI", provider:"google", provider_label:"Google", same_provider: false,
+     models:  [{value:"", label:"기본", about:"Antigravity CLI가 정한 기본 모델을 씁니다. 어느 모델인지 실행 기록에 나오지 않아 비용은 중간 단가로 어림합니다."},
+               {value:"gemini-4-neon-high", label:"Gemini 4 Neon (High)", about:""}, …],   // lucia_runner::harness::antigravity::MODELS(노력 수준이 slug에 든다)
+     efforts: [{value:"", label:"기본"}],                       // 노력은 고를 수 없다
+     data_boundaries: [ask, allow, block],                      // 다른 제공자라 묻기가 있다(기본 묻기)
+     tools_note, own_isolation: false, isolation_note, builtin_note, cost_note
   }],
   isolations: [{value:"shared", label:"나눠 쓰는 샌드박스", about}, {value:"own", label:"자기 샌드박스", about}],
   tools:      [{value, label, about}],   // AGENT_TOOLS: memory, google, browser, skills, code, web_search
@@ -1080,6 +1091,8 @@ Options = {
   name_rule: "1~24자. 다른 에이전트·Lucia와 겹치지 않게."
 }
 ```
+
+화면이 하는 일(Antigravity CLI, 결정 0077 단계 4): 하네스를 고르면(`SelectField onpick`) 모델·노력 목록과 권한 안내가 그 하네스의 것으로 바뀌고, `own_isolation`이 false면 격리의 "자기 샌드박스" 선택지를 막고 `isolation_note`를 보인다. `builtin_note`·`cost_note`가 비지 않으면 하네스 구역(세부도)과 권한 칸에 보인다. 데몬도 같은 것을 거절한다(만들기, 자기 샌드박스가 있는 에이전트의 하네스 바꾸기).
 
 폼 `POST /agents/new` 칸: `csrf, id, name, rank, one_line, specialty, strengths, weaknesses, brief_hints, harness, model, effort, isolation, memory_mib, tool_<value>=on(켠 도구마다), max_grade, data_boundary, room_budget_usd, run_timeout_secs, daily_budget_usd(비우면 끔), character(비우면 중립 틀)`.
 - 성공 → `/agents/<id>`로(안내: 만들었음 + 점검 결과). 검증 실패·상한 → `/agents/new`로(안내 Bad, 입력은 남지 않는다).
@@ -1098,7 +1111,9 @@ extra = {
     rank, rank_label,
     intro: {one_line, specialty, strengths, weaknesses, brief_hints},
     harness, harness_label, provider_label,
-    model: string ("" = 기본), model_label, effort: string ("" = 기본), effort_label,
+    model: string ("" = 기본), model_label,          // model_label: Claude Code key는 모델 이름, Antigravity slug는 표시 이름("Gemini 4 Hydrogen (High)")
+    effort: string ("" = 기본), effort_label,
+    // 하네스의 안내(isolation_note·builtin_note·cost_note)는 options.harnesses에서 지금 하네스의 것을 읽는다.
     isolation, isolation_label, memory_mib: number|null, sandbox: string|null,   // 격리·메모리는 만든 뒤 바꾸지 않는다(보기만)
     tools: [{value, label, about, on: bool}],
     max_grade, max_grade_label, data_boundary, data_boundary_label,
@@ -1157,7 +1172,7 @@ extra = { view:"revision", agent:{id, name, href:"/agents/<id>"},
 
 활동 기록 종류(아이콘 `users`): `agent_create` "에이전트 만듦", `agent_edit` "에이전트 고침", `agent_enable` "에이전트 켜기", `agent_disable` "에이전트 끔", `agent_delete` "에이전트 지움", `agent_check` "에이전트 점검", `agent_greet` "에이전트 인사". 캐릭터를 고치면 Lucia와 같은 `character_edit`("에이전트 <id>의 캐릭터를 고쳤다…").
 
-시험 데이터: 목록(`/agents`)은 묶음마다 다르다(`fresh` 비어 있음, `healthy` 켜짐·자기 샌드박스·그림 있는 `coder`와 꺼짐·나눠 씀·실적 없는 `advisor`, `troubled`·`full`·`alt`·`open`·`stress`는 확인 필요 `searcher`가 더해진다). 하위 화면: `agents?full`(상한까지 찬 목록), `agents/new`, `agents/new-full`, `agents/<id>`(에이전트마다: `advisor`는 캐릭터 읽기 오류·실행기 없음, `searcher`는 맡은 일이 남아 지우기 막힘), `agents/rev-current`, `agents/rev-old`, `agents/rev-missing`, `agents/missing`. 그림 주소는 시험 데이터 서버가 PNG로 답한다.
+시험 데이터: 목록(`/agents`)은 묶음마다 다르다(`fresh` 비어 있음, `healthy` 켜짐·자기 샌드박스·그림 있는 `coder`와 꺼짐·나눠 씀·실적 없는 `advisor`, `troubled`·`full`·`alt`·`open`·`stress`는 확인 필요 `searcher`와 Antigravity CLI `scout`(나눠 씀, 모델 gemini-4-hydrogen-high, 점검의 "로그인" 줄이 실패하고 사용자가 할 명령이 그 줄에 있다)가 더해진다). 하위 화면: `agents?full`(상한까지 찬 목록), `agents/new`, `agents/new-full`, `agents/<id>`(에이전트마다: `advisor`는 캐릭터 읽기 오류·실행기 없음, `searcher`는 맡은 일이 남아 지우기 막힘), `agents/rev-current`, `agents/rev-old`, `agents/rev-missing`, `agents/missing`. 그림 주소는 시험 데이터 서버가 PNG로 답한다.
 
 | 주소 | 칸 | 성공 뒤 |
 |---|---|---|

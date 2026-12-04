@@ -931,7 +931,7 @@ fn agent_pages(s: &Snapshot, add: &mut impl FnMut(&str, &str, u16, Page, Option<
     let (content, history) = agent_samples::character(s.now);
     for (i, e) in entries.iter().enumerate() {
         // 첫째는 켜진 자기 샌드박스(실행기 있음), 둘째는 꺼진 것(실행기 없음·지우기 막힘 없음), 셋째부터 확인 필요
-        // (맡은 일이 남아 지우기가 막힘).
+        // (맡은 일이 남아 지우기가 막힘). 마지막은 로그인 전인 Antigravity CLI 에이전트(scout)다.
         let (rooms, rooms_open) = super::rooms::samples::for_agent(s, &e.row.id);
         let ctx = DetailContext {
             rooms,

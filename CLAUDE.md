@@ -76,6 +76,10 @@ deploy/create-sandbox.sh
 # 브라우저 샌드박스 만들기(없을 때만, 결정 0006·0008). 만든 뒤 설정 [browser] enabled = true.
 # 네트워크는 데몬 프록시 포트(기본 47811) 하나만 허용한다. 규칙만 다시 걸 때: --policy-only
 deploy/create-browser-sandbox.sh
+# Antigravity CLI 샌드박스 만들기(없을 때만, 결정 0077 단계 0·4): 하네스가 Antigravity CLI인 다른 에이전트가 나눠 쓰는 VM.
+# 호스트가 agy를 받아(체크섬 확인) 넣고, Google 주소·데몬 MCP 포트만 연다. 만든 뒤 사용자가 한 번 로그인한다(끝에 명령이 찍힌다).
+# 규칙만 다시: --policy-only, agy 새 판: --update. 개발: LUCIA_AGY_SANDBOX=lucia-agy-dev LUCIA_MCP_PORT=47820 (개발 설정 [agents] antigravity_sandbox)
+deploy/create-agy-sandbox.sh
 # 개발용: 브라우저 점검(프록시를 띄우고 내장 사이트 첫 페이지 한 번 + VM 안 시험 페이지로 로그인·조작·차단).
 # 실제 계정으로는 로그인하지 않는다. 프록시 포트를 쓰므로 데몬과 같은 설정으로 동시에 돌리지 않는다.
 # 개발 샌드박스: LUCIA_BROWSER_SANDBOX=<이름> LUCIA_BROWSER_PROXY_PORT=<포트> deploy/create-browser-sandbox.sh 로
@@ -94,7 +98,7 @@ cargo run -p luciad -- browser-check [--config <설정>] [--skip-site]
 #   LUCIA_MCP_PORT=47820 deploy/create-sandbox.sh
 # 개발용 브라우저 샌드박스(lucia-browser-dev, 프록시 포트 47821, 개발 설정의 [browser]가 가리킨다):
 #   LUCIA_BROWSER_SANDBOX=lucia-browser-dev LUCIA_BROWSER_PROXY_PORT=47821 deploy/create-browser-sandbox.sh
-# 개발 샌드박스는 다 쓰면 멈춘다(호스트 메모리를 다른 서비스와 나눈다): sbx stop lucia-dev lucia-browser-dev lucia-script-dev
+# 개발 샌드박스는 다 쓰면 멈춘다(호스트 메모리를 다른 서비스와 나눈다): sbx stop lucia-dev lucia-browser-dev lucia-script-dev lucia-agy-dev
 cargo run -p luciad -- ask --config <개발용 설정> [--file <파일>]... "말"
 # stdout 원본을 픽스처용으로 남기려면 LUCIA_RECORD_DIR=<디렉터리>(개발용만, 홈 경로·포트는 가린 뒤 넣는다)
 cargo run -p luciad -- briefing --config <개발용 설정>
@@ -119,10 +123,16 @@ cargo run -p luciad -- poc --workdir <빈 디렉터리> --model haiku [--record-
 - PoC 샌드박스 `lucia-poc`의 세션을 그 스크립트가 쓴다(세션 ID와 단어는 레포에 올리지 않는 `poc/p3/.env`에 있다). 샌드박스를 지우면 그 파일의 값을 새로 만든 것으로 바꾼다.
 - 개발 작업(결정 0020)은 작업마다 임시 샌드박스 `lucia-task-<작업>`을 만들고, 작업이 끝나면 데몬이 지운다. 이 이름의 샌드박스만 데몬이 지운다.
 - 다른 에이전트의 자기 샌드박스는 `lucia-agent-<id>`(결정 0077). 관리 화면에서 그 에이전트를 지울 때만 데몬이 지운다(작업 공간은 먼저 압축해 둔다). 나눠 쓰는 에이전트는 상주 샌드박스에서 `/tmp`를 작업 디렉터리로 돈다.
-- 개발용 샌드박스는 `lucia-dev`(상주, MCP 47820), `lucia-browser-dev`(브라우저, 프록시 47821), `lucia-script-dev`(스크립트)다. 운영 설정·포트와 겹치지 않는다. 다 쓰면 `sbx stop`으로 멈춘다.
+- 개발용 샌드박스는 `lucia-dev`(상주, MCP 47820), `lucia-browser-dev`(브라우저, 프록시 47821), `lucia-script-dev`(스크립트), `lucia-agy-dev`(Antigravity CLI, MCP 47820)다. 운영 설정·포트와 겹치지 않는다. 다 쓰면 `sbx stop`으로 멈춘다.
 - 스크립트 샌드박스는 `lucia-script`(`deploy/create-script-sandbox.sh`, 결정 0025). 허용 규칙은 데몬 출구 프록시 포트(`localhost:47812`) 하나다(결정 0058: 사람이 대화 중인 `code_run`만 통행증을 받아 나가고, 루틴·스킬 스크립트는 데몬 다리로만 닿는다). Lucia가 `lib_install`로 Python 패키지를 설치하는 동안만 데몬이 `pypi.org`·`files.pythonhosted.org`를 이 샌드박스에 열었다 닫는다(결정 0047). 설치한 패키지 말고는 안에 남길 것이 없어 다시 만들어도 된다(패키지는 Lucia가 다시 설치한다). sbx는 막힌 곳의 TCP 연결도 받아 두고 끊으므로, 막혔는지는 응답으로 본다(`luciad script-check`).
 - 브라우저 샌드박스는 `lucia-browser`(`deploy/create-browser-sandbox.sh`). 로그인된 프로필(쿠키)이 들어 있으므로 함부로 `sbx rm`하지 않는다. 네트워크 규칙은 반드시 `--sandbox lucia-browser`로 건다(빼면 모든 샌드박스에 적용된다).
 - 브라우저 출구는 데몬 SOCKS5 프록시 하나다(결정 0008). **sbx 정책에 `**`나 사이트 허용을 더하지 않는다**: sbx는 이름으로 풀린 사설 IP를 막지 못한다(PoC P8b). 갈 곳은 관리 페이지의 차단 목록으로 정한다. 상주 샌드박스 `lucia`에 브라우저 프록시 포트(47811)를 허용하지 않는다(로그인된 브라우저 출구가 된다). 출구 프록시 포트(47812)는 허용한다(결정 0059: 사람이 대화 중인 실행의 쉘이 통행증으로 나간다).
+- Antigravity CLI 샌드박스는 `lucia-agy`(`deploy/create-agy-sandbox.sh`, 결정 0077 단계 0·4). **Google 로그인 토큰이 그 안 파일(`~/.gemini/antigravity-cli/antigravity-oauth-token`)에 있다**(사용자 결정 2026-12-04, "인증 정보는 호스트만"의 유일한 예외). 그래서 지킬 것:
+  - 함부로 `sbx rm`하지 않는다. 다시 만들면 사용자가 다시 로그인해야 한다.
+  - 토큰 파일 내용을 찍지 않는다.
+  - 네트워크 허용은 스크립트의 Google 주소 넷, `www.googleapis.com`의 GET 경로 둘, 데몬 MCP 포트뿐이다. 다른 허용(`www.googleapis.com` 전체, `**`, 브라우저·출구 프록시 포트)을 더하지 않는다.
+  - Antigravity 에이전트는 이 VM을 나눠 쓰기만 한다(자기 샌드박스 없음).
+  - 데몬은 실행마다 `/tmp/lucia-run-<실행>`(지침 파일·MCP 설정, 실행별 토큰)을 만들고, 어떻게 끝나든 그 디렉터리를 cwd로 둔 프로세스를 끝낸 뒤 지운다.
 - 상주 샌드박스는 `lucia`(`deploy/create-sandbox.sh`). 상주 세션 기록이 그 안에 있으므로 함부로 `sbx rm`하지 않는다. 사람이 대화 중인 실행은 이 VM에서 Bash 등 내장 도구를 쓴다(결정 0059). VM 안 통제(훅)는 그 실행에만 보장되므로(PoC P2) 지켜야 할 경계는 호스트(데몬 도구의 권한 검사, 출구 프록시, 승인 카드)에 둔다. 개발 시험은 운영 VM이 아니라 `lucia-dev`에서 한다.
 - 실험 결과와 sbx 동작은 `poc/RESULTS.md`에 있다.
 

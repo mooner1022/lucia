@@ -244,6 +244,7 @@ fn resolve_refuses() {
     let env = AgentEnv {
         data_dir: dir.clone(),
         resident_sandbox: "lucia".into(),
+        antigravity_sandbox: "lucia-agy".into(),
     };
     let store = Store::open_in_memory().unwrap();
     let err = |id: &str, purpose: Purpose| resolve(&store, &env, id, purpose).unwrap_err();
@@ -292,6 +293,7 @@ fn resolve_places_shared_and_own_agents() {
     let env = AgentEnv {
         data_dir: dir.clone(),
         resident_sandbox: "lucia".into(),
+        antigravity_sandbox: "lucia-agy".into(),
     };
     let store = Store::open_in_memory().unwrap();
     let mut shared = row("scout", "조사원");
@@ -343,6 +345,72 @@ fn env_comes_from_the_config() {
     let env = AgentEnv::from_config(&cfg);
     assert_eq!(env.data_dir, cfg.data_dir);
     assert_eq!(env.resident_sandbox, cfg.sandbox.name);
+    assert_eq!(env.antigravity_sandbox, "lucia-agy", "기본값");
+    assert_eq!(
+        env.shared_sandbox(HarnessKind::ClaudeCode),
+        cfg.sandbox.name
+    );
+    assert_eq!(env.shared_sandbox(HarnessKind::Antigravity), "lucia-agy");
+}
+
+/// Antigravity CLI(결정 0077 단계 4): 나눠 쓰면 설정의 agy 샌드박스에서 `/tmp`로 돌고, 자기 샌드박스는 거절한다.
+#[test]
+fn resolve_places_antigravity_agents_in_the_agy_sandbox_only() {
+    let dir = temp_dir();
+    let env = AgentEnv {
+        data_dir: dir.clone(),
+        resident_sandbox: "lucia".into(),
+        antigravity_sandbox: "lucia-agy-dev".into(),
+    };
+    let store = Store::open_in_memory().unwrap();
+    let mut scout = row("scout", "정찰");
+    scout.harness = "antigravity".into();
+    scout.model = Some("gemini-4-hydrogen-high".into());
+    store.insert_agent(&scout).unwrap();
+    let run = resolve(&store, &env, "scout", Purpose::Run).unwrap();
+    assert_eq!(run.harness, HarnessKind::Antigravity);
+    assert_eq!(
+        (run.sandbox.as_str(), run.workdir.as_str()),
+        ("lucia-agy-dev", "/tmp")
+    );
+    assert_eq!(run.model.as_deref(), Some("gemini-4-hydrogen-high"));
+
+    let mut own = row("own-agy", "자기");
+    own.harness = "antigravity".into();
+    own.isolation = "own".into();
+    own.sandbox = Some("lucia-agent-own-agy".into());
+    store.insert_agent(&own).unwrap();
+    let err = resolve(&store, &env, "own-agy", Purpose::Check).unwrap_err();
+    assert!(
+        err.contains("나눠 쓰는 샌드박스(lucia-agy-dev)에서만"),
+        "{err}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 모델·노력: Antigravity CLI는 모델 slug만 받고(노력은 slug에 든다), Claude Code의 key는 받지 않는다.
+#[test]
+fn antigravity_models_are_slugs_and_efforts_are_refused() {
+    let agy = HarnessKind::Antigravity;
+    assert_eq!(validate_model(agy, None), Ok(None));
+    assert_eq!(validate_model(agy, Some("  ")), Ok(None), "기본 모델");
+    assert_eq!(
+        validate_model(agy, Some(" gemini-4-neon-high ")),
+        Ok(Some("gemini-4-neon-high".into()))
+    );
+    assert_eq!(
+        validate_model(agy, Some("claude-opus-5-5-low")),
+        Ok(Some("claude-opus-5-5-low".into()))
+    );
+    let err = validate_model(agy, Some("sonnet")).unwrap_err();
+    assert!(err.contains("gemini-4-hydrogen-high"), "{err}");
+    assert!(validate_model(HarnessKind::ClaudeCode, Some("gemini-4-neon-high")).is_err());
+    assert_eq!(validate_effort(agy, Some("")), Ok(None));
+    assert!(
+        validate_effort(agy, Some("high"))
+            .unwrap_err()
+            .contains("노력 수준을 고를 수 없습니다")
+    );
 }
 
 #[test]
@@ -353,12 +421,17 @@ fn list_shows_the_registry() {
     scout.status = "attention".into();
     scout.status_reason = "로그인이 풀렸다".into();
     store.insert_agent(&scout).unwrap();
+    let mut agy = row("vega", "베가");
+    agy.harness = "antigravity".into();
+    agy.model = Some("gemini-4-hydrogen-high".into());
+    store.insert_agent(&agy).unwrap();
     let lines = list_lines(&store).unwrap();
     assert_eq!(
         lines,
         [
             "lucia · Lucia · 주 · Claude Code/기본 · 나눠 쓰는 샌드박스 · 켜짐",
             "scout · 조사원 · 하위 · Claude Code/sonnet · 나눠 쓰는 샌드박스 · 확인 필요(로그인이 풀렸다)",
+            "vega · 베가 · 하위 · Antigravity CLI/gemini-4-hydrogen-high · 나눠 쓰는 샌드박스 · 켜짐",
         ]
     );
     crate::profile::save_name(&store, "루시아", chrono::Utc::now()).unwrap();

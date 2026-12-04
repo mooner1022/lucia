@@ -224,8 +224,9 @@ pub fn validate_intro(intro: &AgentIntro) -> Result<(), String> {
     Ok(())
 }
 
-/// 모델: Claude Code면 고를 수 있는 목록(`crate::models::CHOICES`)의 key이거나 비움(하네스 기본).
-/// 다듬은 값을 돌려준다(빈 글은 `None`). 다른 하네스의 목록은 그 하네스를 더할 때 정한다(단계 4).
+/// 모델: 비움(하네스 기본)이거나 그 하네스의 목록 안. Claude Code는 고를 수 있는 목록(`crate::models::CHOICES`)의
+/// key, Antigravity CLI는 모델 slug(`lucia_runner::harness::antigravity::MODELS`, 노력 수준이 slug에 들어 있다).
+/// 다듬은 값을 돌려준다(빈 글은 `None`). 계정에 그 모델이 실제로 있는지는 점검이 본다(`agy models`).
 pub fn validate_model(harness: HarnessKind, model: Option<&str>) -> Result<Option<String>, String> {
     let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) else {
         return Ok(None);
@@ -239,6 +240,20 @@ pub fn validate_model(harness: HarnessKind, model: Option<&str>) -> Result<Optio
                 let keys: Vec<&str> = crate::models::CHOICES.iter().map(|c| c.key).collect();
                 format!("모르는 모델입니다. {} 중에서 고릅니다.", keys.join(", "))
             }),
+        HarnessKind::Antigravity => {
+            let models = lucia_runner::harness::antigravity::MODELS;
+            models
+                .iter()
+                .find(|(slug, _)| *slug == model)
+                .map(|(slug, _)| Some((*slug).to_owned()))
+                .ok_or_else(|| {
+                    let slugs: Vec<&str> = models.iter().map(|(slug, _)| *slug).collect();
+                    format!(
+                        "모르는 Antigravity 모델입니다. {} 중에서 고릅니다.",
+                        slugs.join(", ")
+                    )
+                })
+        }
     }
 }
 
@@ -481,6 +496,8 @@ pub struct AgentEnv {
     pub data_dir: PathBuf,
     /// 상주 샌드박스 이름(Claude Code 에이전트가 나눠 쓴다).
     pub resident_sandbox: String,
+    /// Antigravity CLI 에이전트가 나눠 쓰는 샌드박스(설정 `[agents] antigravity_sandbox`).
+    pub antigravity_sandbox: String,
 }
 
 impl AgentEnv {
@@ -488,6 +505,16 @@ impl AgentEnv {
         Self {
             data_dir: cfg.data_dir.clone(),
             resident_sandbox: cfg.sandbox.name.clone(),
+            antigravity_sandbox: cfg.agents.antigravity_sandbox.clone(),
+        }
+    }
+
+    /// 그 하네스의 에이전트가 나눠 쓰는 샌드박스(계획서 4.6).
+    pub fn shared_sandbox(&self, harness: HarnessKind) -> String {
+        match harness {
+            HarnessKind::ClaudeCode => self.resident_sandbox.clone(),
+            // 로그인 토큰이 든 agy 전용 VM(사용자 결정 2026-12-04).
+            HarnessKind::Antigravity => self.antigravity_sandbox.clone(),
         }
     }
 }
@@ -534,14 +561,15 @@ pub fn resolve(
     let isolation = Isolation::parse(&row.isolation)
         .ok_or_else(|| format!("모르는 격리다: {}", row.isolation))?;
     let (sandbox, workdir) = match isolation {
-        Isolation::Shared if harness == HarnessKind::ClaudeCode => {
-            (env.resident_sandbox.clone(), SHARED_WORKDIR.to_owned())
+        // 같은 하네스끼리 그 하네스의 VM 하나를 같이 쓴다(계획서 4.6).
+        Isolation::Shared => (env.shared_sandbox(harness), SHARED_WORKDIR.to_owned()),
+        Isolation::Own if !registry::own_isolation(harness) => {
+            return Err(format!(
+                "{}는 로그인 토큰이 VM마다 따로 있어 아직 나눠 쓰는 샌드박스({})에서만 돈다",
+                harness.label(),
+                env.shared_sandbox(harness)
+            ));
         }
-        // 다른 하네스는 그 하네스의 VM 하나를 같이 쓴다(계획서 4.6, 단계 4).
-        Isolation::Shared => (
-            format!("lucia-agents-{}", harness.id()),
-            SHARED_WORKDIR.to_owned(),
-        ),
         Isolation::Own => {
             let sandbox = row
                 .sandbox
@@ -631,6 +659,7 @@ pub fn list_cmd(cfg: &crate::config::Config) -> anyhow::Result<()> {
 
 // 관리 화면 "에이전트"(결정 0077 단계 2).
 pub mod check;
+pub mod price;
 pub mod registry;
 pub mod sandbox;
 // 대화방·줄·글(결정 0077 단계 3).

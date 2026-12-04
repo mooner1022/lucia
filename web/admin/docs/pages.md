@@ -95,6 +95,7 @@
 - **`Confirm action label question confirmLabel? danger fields? stay?`**: 되돌리기 어려운 동작. 첫 단추는 묻는 창을 열고, 창 안의 단추가 보낸다. 창 안에 입력이 더 필요하면 children에 둔다.
   - `PostButton`과 `Confirm`의 `stay`는 `ActionForm`의 것을 그대로 이어 준다.
 - 입력: `TextField`(`type="password|number|file|url|search"`도), `TextArea`, `SelectField options value`, `CheckField`(`type="radio"`도), 여럿을 묶을 때 `FieldSet legend`.
+  - 같은 폼의 다른 칸이 고른 값을 따를 때(하네스에 따라 모델 목록이 바뀌는 것 등)는 `SelectField onpick={(v) => …}`로 화면의 상태만 바꾼다(`onchange`는 쓰지 않는다. 보내기는 ActionForm). 선택지 하나를 막을 때는 `options`의 `disabled`.
   - `label`은 꼭 준다. 눈에 안 보여야 하면 `hideLabel`.
   - `name`, `required`, `min`, `max`, `maxlength`, `inputmode`, `autocomplete`, `accept`, `rows`, `placeholder`는 **예전 화면과 똑같이** 준다. 기능 보존 시험이 이 속성까지 본다(8장).
   - 입력 옆의 단추는 `action` 스니펫(`TextField`, `SelectField`). 좁으면 아래로 내려간다.

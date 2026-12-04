@@ -230,6 +230,8 @@ impl ClaudeCommand {
             env: self.env.clone(),
             stdin,
             files: Vec::new(),
+            vm: None,
+            cleanup: Vec::new(),
             timeout: self.timeout,
             after_result: self.after_result,
         }

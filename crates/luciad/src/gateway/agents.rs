@@ -646,6 +646,7 @@ mod tests {
                 env: crate::agents::AgentEnv {
                     data_dir: data.clone(),
                     resident_sandbox: "lucia".into(),
+                    antigravity_sandbox: "lucia-agy".into(),
                 },
                 sandboxes: crate::agents::sandbox::AgentSandboxes {
                     sbx: "/nonexistent/sbx".into(),

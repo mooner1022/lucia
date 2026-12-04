@@ -961,6 +961,12 @@
       "url": "/agents/searcher"
     },
     {
+      "name": "agents/scout",
+      "set": "troubled",
+      "status": 200,
+      "url": "/agents/scout"
+    },
+    {
       "name": "agents/rev-current",
       "set": "troubled",
       "status": 200,
@@ -1351,6 +1357,12 @@
       "url": "/agents/searcher"
     },
     {
+      "name": "agents/scout",
+      "set": "full",
+      "status": 200,
+      "url": "/agents/scout"
+    },
+    {
       "name": "agents/rev-current",
       "set": "full",
       "status": 200,
@@ -1741,6 +1753,12 @@
       "url": "/agents/searcher"
     },
     {
+      "name": "agents/scout",
+      "set": "alt",
+      "status": 200,
+      "url": "/agents/scout"
+    },
+    {
       "name": "agents/rev-current",
       "set": "alt",
       "status": 200,
@@ -2131,6 +2149,12 @@
       "url": "/agents/searcher"
     },
     {
+      "name": "agents/scout",
+      "set": "open",
+      "status": 200,
+      "url": "/agents/scout"
+    },
+    {
       "name": "agents/rev-current",
       "set": "open",
       "status": 200,
@@ -2519,6 +2543,12 @@
       "set": "stress",
       "status": 200,
       "url": "/agents/searcher"
+    },
+    {
+      "name": "agents/scout",
+      "set": "stress",
+      "status": 200,
+      "url": "/agents/scout"
     },
     {
       "name": "agents/rev-current",

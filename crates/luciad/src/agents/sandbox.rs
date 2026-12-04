@@ -8,6 +8,9 @@
 //! - 실패하면 만든 것을 지운다. 이미 있으면 다시 만들지 않는다.
 //! - 지우기 전에 작업 공간을 `<data_dir>/agents/<id>/workspace-<때>.tar.gz`로 압축해 둔다.
 //!
+//! - 점검이 쓰는 VM 안 확인(하네스 버전, 데몬 MCP, Antigravity CLI의 `agy models` = 로그인 확인)도 여기서 부른다.
+//!   Antigravity CLI는 나눠 쓰는 agy 샌드박스(`[agents] antigravity_sandbox`)에서 자동 업데이트를 끈 환경으로 부른다.
+//!
 //! sbx는 비동기 프로세스로 부른다(관리 화면 처리기 안에서 돈다). 시험은 가짜 sbx(sh)로 인자와 순서를 본다.
 
 use std::os::unix::fs::DirBuilderExt as _;
@@ -15,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lucia_runner::HarnessKind;
+use lucia_runner::harness::antigravity::{self, ModelsError};
 
 /// 데몬이 만들고 지우는 에이전트 샌드박스의 이름 앞머리.
 pub const PREFIX: &str = "lucia-agent-";
@@ -25,6 +30,10 @@ pub const MEMORY_MAX_MIB: i64 = 4096;
 /// sbx 명령 하나의 시간 한도. 만들기는 킷 이미지를 받을 수 있어 길게 둔다.
 const CREATE_TIMEOUT: Duration = Duration::from_secs(600);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+/// `agy models`의 시간 한도(계정 정보를 묻느라 몇 초 걸린다).
+const MODELS_TIMEOUT: Duration = Duration::from_secs(60);
+/// Antigravity CLI를 부를 때 늘 주는 환경(VM 안 자동 업데이트 끄기).
+pub const AGY_ENV: &str = "AGY_CLI_DISABLE_AUTO_UPDATE=true";
 
 /// 에이전트의 자기 샌드박스 이름.
 pub fn sandbox_name(id: &str) -> String {
@@ -257,11 +266,35 @@ impl AgentSandboxes {
         Ok(Some(out))
     }
 
-    /// VM 안 하네스 버전(`sbx exec <샌드박스> claude --version`). 멈춘 샌드박스는 `exec`가 깨운다.
-    pub async fn harness_version(&self, sandbox: &str) -> Result<String, String> {
-        let out = self
-            .run(&["exec", sandbox, "claude", "--version"], COMMAND_TIMEOUT)
-            .await?;
+    /// VM 안 하네스 버전. 멈춘 샌드박스는 `exec`가 깨운다.
+    ///
+    /// - Claude Code: `sbx exec <샌드박스> claude --version` → `2.1.325 (Claude Code)`.
+    /// - Antigravity CLI: `sbx exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true <샌드박스> <agy> --version` → `1.5.23`.
+    pub async fn harness_version(
+        &self,
+        sandbox: &str,
+        harness: HarnessKind,
+    ) -> Result<String, String> {
+        let out = match harness {
+            HarnessKind::ClaudeCode => {
+                self.run(&["exec", sandbox, "claude", "--version"], COMMAND_TIMEOUT)
+                    .await?
+            }
+            HarnessKind::Antigravity => {
+                self.run(
+                    &[
+                        "exec",
+                        "-e",
+                        AGY_ENV,
+                        sandbox,
+                        antigravity::AGY_BIN,
+                        "--version",
+                    ],
+                    COMMAND_TIMEOUT,
+                )
+                .await?
+            }
+        };
         // `2.1.325 (Claude Code)` → `2.1.325`: 실행의 시작 이벤트가 주는 버전과 같은 꼴로 적어야 "바뀌었다"를 바로 가린다.
         let version = out
             .lines()
@@ -273,6 +306,37 @@ impl AgentSandboxes {
             return Err("버전 글이 비어 있다".into());
         }
         Ok(version)
+    }
+
+    /// Antigravity CLI의 모델 목록(`sbx exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true <샌드박스> <agy> models`). 로그인이
+    /// 안 됐으면 `ModelsError::SignIn`이다(로그인 전에는 종료 코드 0으로 안내 글만 낼 수 있어 글을 본다). 로그인이
+    /// 됐는지 보는 길이 이것뿐이라 점검의 "로그인" 줄이 쓴다(모델을 부르지 않는다).
+    pub async fn agy_models(&self, sandbox: &str) -> Result<Vec<(String, String)>, ModelsError> {
+        let (ok, out, err) = call(
+            &self.sbx,
+            &[
+                "exec",
+                "-e",
+                AGY_ENV,
+                sandbox,
+                antigravity::AGY_BIN,
+                "models",
+            ],
+            MODELS_TIMEOUT,
+        )
+        .await
+        .map_err(ModelsError::Other)?;
+        let text = format!("{out}\n{err}");
+        match antigravity::parse_models(&text) {
+            Err(e) => Err(e),
+            Ok(list) if ok && !list.is_empty() => Ok(list),
+            Ok(_) if ok => Err(ModelsError::Other("모델 목록이 비어 있다".into())),
+            Ok(_) => Err(ModelsError::Other(short(if err.is_empty() {
+                &out
+            } else {
+                &err
+            }))),
+        }
     }
 
     /// VM에서 데몬 MCP에 닿는가: 토큰 없이 부르면 401이어야 한다(PoC P4의 확인과 같다). HTTP 상태 글을 돌려준다.
@@ -324,7 +388,6 @@ pub(crate) mod tests {
 
     impl FakeSbx {
         pub(crate) fn new() -> Self {
-            use std::os::unix::fs::PermissionsExt as _;
             let dir = std::env::temp_dir()
                 .join(format!("lucia-fake-sbx-{}", uuid::Uuid::new_v4().simple()));
             std::fs::create_dir_all(&dir).unwrap();
@@ -341,16 +404,31 @@ pub(crate) mod tests {
                 format!("  ls) if [ -f {d}/ls ]; then cat {d}/ls; else printf '[{{\"name\":\"lucia\",\"status\":\"running\"}}'; \
                    [ -f {d}/made ] && while read n; do printf ',{{\"name\":\"%s\",\"status\":\"stopped\"}}' \"$n\"; done < {d}/made; \
                    printf ']\\n'; fi ;;"),
-                "  exec) shift 2; case \"$1\" in".to_owned(),
+                // exec: `-e K=V`를 건너뛰고 샌드박스 이름을 지난 뒤 명령으로 가른다.
+                "  exec) shift; while [ \"$1\" = -e ]; do shift 2; done; shift; case \"$1\" in".to_owned(),
                 format!("    claude) cat {d}/version 2>/dev/null || echo '2.1.334 (Claude Code)' ;;"),
                 format!("    curl) cat {d}/curl 2>/dev/null || echo 401 ;;"),
+                format!("    */agy) case \"$2\" in --version) cat {d}/agy-version 2>/dev/null || echo 1.5.23 ;; \
+                   models) if [ -f {d}/agy-models ]; then cat {d}/agy-models; else \
+                   printf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\ngemini-4-hydrogen-high\\tGemini 4 Hydrogen (High)\\n'; fi; \
+                   [ -f {d}/agy-models-exit ] && exit \"$(cat {d}/agy-models-exit)\" ;; esac ;;"),
                 "  esac ;;".to_owned(),
                 "esac".to_owned(),
                 "exit 0".to_owned(),
             ]
             .join("\n");
-            std::fs::write(&sbx, script + "\n").unwrap();
-            std::fs::set_permissions(&sbx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // 실행할 스크립트를 이 프로세스에서 쓰지 않는다: 쓰는 동안 다른 시험 스레드가 fork하면 쓰기 fd가 그 자식에
+            // 물려 가, 이 스크립트를 실행할 때 ETXTBSY(Text file busy)가 난다(전체 시험에서 가끔 실패했다). 원본은 실행하지
+            // 않는 파일로 쓰고, 실행 파일은 자식(cp)이 만들고 닫는다.
+            let src = dir.join("sbx.src");
+            std::fs::write(&src, script + "\n").unwrap();
+            let made = std::process::Command::new("sh")
+                .args(["-c", "cp \"$1\" \"$2\" && chmod 755 \"$2\"", "sh"])
+                .arg(&src)
+                .arg(&sbx)
+                .status()
+                .unwrap();
+            assert!(made.success(), "가짜 sbx를 만들지 못했다");
             Self { dir, sbx }
         }
 
@@ -541,13 +619,69 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(data);
     }
 
+    /// Antigravity CLI: 버전과 모델 목록은 자동 업데이트를 끈 환경으로 VM 안 agy를 부른다. 로그인 안내 글은 SignIn.
+    #[tokio::test]
+    async fn antigravity_version_and_models_go_through_exec_with_auto_update_off() {
+        let fake = FakeSbx::new();
+        let data = temp_data();
+        let boxes = fake.sandboxes(&data);
+        assert_eq!(
+            boxes
+                .harness_version("lucia-agy", HarnessKind::Antigravity)
+                .await
+                .unwrap(),
+            "1.5.23"
+        );
+        let models = boxes.agy_models("lucia-agy").await.unwrap();
+        assert_eq!(
+            models,
+            [
+                (
+                    "gemini-4-neon-high".to_owned(),
+                    "Gemini 4 Neon (High)".to_owned()
+                ),
+                (
+                    "gemini-4-hydrogen-high".to_owned(),
+                    "Gemini 4 Hydrogen (High)".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            fake.calls(),
+            [
+                "exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true lucia-agy /home/agent/.local/bin/agy --version",
+                "exec -e AGY_CLI_DISABLE_AUTO_UPDATE=true lucia-agy /home/agent/.local/bin/agy models",
+            ]
+        );
+        // 로그인 전: 종료 코드 0으로 안내 글만 낸다.
+        fake.set(
+            "agy-models",
+            "Error: Please sign in to view available models. Launch the CLI without arguments to sign in.\n",
+        );
+        assert!(matches!(
+            boxes.agy_models("lucia-agy").await,
+            Err(ModelsError::SignIn)
+        ));
+        // 그 밖의 실패는 글과 함께.
+        fake.set("agy-models", "something broke\n");
+        fake.set("agy-models-exit", "3");
+        assert!(matches!(
+            boxes.agy_models("lucia-agy").await,
+            Err(ModelsError::Other(_))
+        ));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
     #[tokio::test]
     async fn version_and_mcp_status_go_through_exec() {
         let fake = FakeSbx::new();
         let data = temp_data();
         let boxes = fake.sandboxes(&data);
         assert_eq!(
-            boxes.harness_version("lucia").await.unwrap(),
+            boxes
+                .harness_version("lucia", HarnessKind::ClaudeCode)
+                .await
+                .unwrap(),
             "2.1.334",
             "실행의 시작 이벤트와 같은 꼴(버전 번호만)"
         );

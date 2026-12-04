@@ -284,6 +284,7 @@ mod tests {
 
     fn spec() -> RunSpec {
         RunSpec {
+            run_id: "run-1".into(),
             sbx: Some(super::super::SbxExec {
                 sbx: "/usr/bin/sbx".into(),
                 sandbox: "lucia".into(),
