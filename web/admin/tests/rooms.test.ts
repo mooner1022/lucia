@@ -30,28 +30,25 @@ const DONE = 'r5e6f7a8b';
 const detail = (id: string) => extraOf<ExtraRoomsDetail>(`rooms/${id}`);
 
 describe('대화 화면: 메뉴와 틀', () => {
-  it('메뉴의 "에이전트" 바로 뒤에 "대화"가 있고 /rooms로 간다', () => {
+  it('에이전트 카테고리의 "대화방" 탭이고 /rooms로 간다(결정 0083)', () => {
     const { body } = draw('/rooms');
-    const links = [...body.querySelectorAll<HTMLAnchorElement>('nav[aria-label="주 메뉴"] a')].map((a) => [a.getAttribute('href'), squash(a.textContent)]);
-    const at = links.findIndex(([href]) => href === '/agents');
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(links[at + 1][0]).toBe('/rooms');
-    expect(links[at + 1][1]).toContain('대화');
-    expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/rooms"]')?.getAttribute('aria-current')).toBe('page');
-    expect(body.querySelector('h1')?.textContent).toBe('대화');
+    expect(body.querySelector('nav[aria-label="주 메뉴"] a[aria-current="true"]')?.getAttribute('href')).toBe('/agents');
+    const tab = body.querySelector('nav[aria-label="에이전트의 화면"] a[aria-current="page"]');
+    expect(tab?.getAttribute('href')).toBe('/rooms');
+    expect(squash(tab?.textContent)).toBe('대화방');
+    expect(body.querySelector('h1')?.textContent).toBe('대화방');
   });
 
-  it('하위 화면(세부·앞의 말·없는 방·거른 목록)에서도 메뉴의 "대화"가 켜져 있다', () => {
+  it('하위 화면(세부·앞의 말·없는 방·거른 목록)에서도 메뉴의 "에이전트"가 켜져 있다', () => {
     for (const name of [`rooms/${RUN}`, 'rooms/earlier', 'rooms/missing', 'rooms?open', 'rooms?agent', 'rooms?page']) {
       const { body } = draw(name);
-      expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/rooms"]')?.getAttribute('aria-current'), name).toBe('page');
+      expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/agents"]')?.getAttribute('aria-current'), name).toBe('true');
     }
   });
 
-  it('목록과 세부는 지금은 들여다보기와 멈추기만 한다고 알리고, 끼어드는 폼(한마디·참여)은 없다', () => {
+  it('목록과 세부에는 끼어드는 폼(한마디·참여)이 없다', () => {
     for (const name of ['/rooms', `rooms/${RUN}`]) {
       const { body } = draw(name);
-      expect(main(body), name).toContain('지금은 들여다보기와 멈추기만 할 수 있습니다');
       expect(body.querySelectorAll('main textarea, main input[type="text"]'), name).toHaveLength(0);
     }
   });

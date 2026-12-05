@@ -19,12 +19,14 @@ const formsTo = (el: HTMLElement, action: string) => [...el.querySelectorAll<HTM
 
 describe('로그인 화면', () => {
   it('메뉴의 연결 묶음에 있고 지금 화면으로 표시된다', () => {
+    // 결정 0083: 연결 카테고리의 "로그인" 탭.
     const p = page('healthy', '/logins');
     const body = render(p.data, p.url);
-    const link = [...body.querySelectorAll<HTMLAnchorElement>('nav a[href="/logins"]')].find((a) => a.textContent?.includes('로그인'));
-    expect(link).toBeDefined();
-    expect(link!.getAttribute('aria-current')).toBe('page');
-    expect(body.querySelector('h1')?.textContent).toContain('로그인');
+    expect(body.querySelector('nav[aria-label="주 메뉴"] a[aria-current="true"]')?.getAttribute('href')).toBe('/connections');
+    const link = body.querySelector('nav[aria-label="연결의 화면"] a[aria-current="page"]');
+    expect(link?.getAttribute('href')).toBe('/logins');
+    expect(link?.textContent).toContain('로그인');
+    expect(body.querySelector('h1')?.textContent).toBe('로그인');
   });
 
   it('계정마다 이름·상태·저장·마지막 로그인·영역을 보인다', () => {
@@ -77,7 +79,7 @@ describe('로그인 화면', () => {
     const p = page('healthy', '/logins');
     const how = section(render(p.data, p.url), 'login-how');
     expect(how.textContent).toContain('비밀번호를 넣지 않고 멈추고');
-    expect(how.textContent).toContain('통합 로그인');
+    expect(how.textContent).toContain('사람 없이 다시 로그인');
     expect(how.querySelector('a[href="/browser#grants"]')).not.toBeNull();
   });
 
@@ -90,10 +92,14 @@ describe('로그인 화면', () => {
     expect(body.querySelector('form[action^="/logins/"]')).toBeNull();
   });
 
-  it('브라우저 화면의 저장된 로그인에서 이 화면으로 올 수 있다', () => {
-    const p = page('healthy', '/browser');
-    const logins = section(render(p.data, p.url), 'logins');
-    expect(logins.querySelector('a[href="/logins"]')).not.toBeNull();
+  it('브라우저의 저장된 로그인은 이 탭에 함께 있고 브라우저 탭에는 없다(결정 0083)', () => {
+    const b = page('healthy', '/browser');
+    expect(render(b.data, b.url).querySelector('section#logins')).toBeNull();
+    clear();
+    const p = page('healthy', '/logins');
+    const body = render(p.data, p.url);
+    expect(section(body, 'logins').querySelector('a[href="/logins"]')).not.toBeNull();
+    expect(body.querySelector('section#login-accounts')).not.toBeNull();
   });
 });
 

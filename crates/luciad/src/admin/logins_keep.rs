@@ -120,7 +120,7 @@ pub fn attach(x: &mut Value, sessions: &[SiteSession], keeping: Keeping, tz: Tz)
         "stash": keeping.stash,
         "night": keeping.night,
         "night_help": format!(
-            "밤 {}시에서 {}시 사이에 하루 한 번, 사이트 위임이 덮는 계정의 로그인 페이지를 열어 봅니다. 풀렸으면 위임이 로그인을 허용한 계정만 저장된 로그인으로 다시 로그인합니다. 밤에는 카드나 알림을 보내지 않고, 사람이 풀 것은 계정 상태에 남깁니다. 꿈이 켜져 있으면 꿈의 '내일 준비' 단계에서 봅니다(시간은 꿈을 따릅니다).",
+            "밤 {}시에서 {}시 사이에 하루 한 번, 풀린 로그인을 위임이 허용한 계정만 저장된 로그인으로 다시 로그인합니다. 밤에는 카드나 알림을 보내지 않고, 사람이 풀 것은 계정 상태에 남깁니다(꿈이 켜져 있으면 꿈의 시간을 따릅니다).",
             session_check::NIGHT_FROM_HOUR,
             session_check::NIGHT_UNTIL_HOUR
         ),

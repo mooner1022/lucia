@@ -2,7 +2,7 @@
   import { usd } from '../lib/format';
   import type { PageData, Tone } from '../lib/types';
   import type { ExtraAgentsList } from '../lib/types.gen';
-  import { Badge, Button, Callout, Cluster, Disclosure, Empty, Item, Items, Page, Picture, Section, Text } from '../ui';
+  import { Badge, Button, Callout, Cluster, Empty, Item, Items, Page, Picture, Section, Text } from '../ui';
 
   // 에이전트 목록: 맨 앞은 주 에이전트(Lucia, 고치기 없이 길만), 그 뒤는 사용자가 만든 에이전트(만든 순서).
   // 이름·서열·상태·모델 이름은 모두 데몬이 준 글이다.
@@ -18,7 +18,7 @@
 
 <Page title="에이전트">
   {#snippet lead()}
-    Lucia가 일을 맡기는 다른 에이전트입니다. 사용자와 직접 말하지 않고, 일의 결과는 Lucia가 받아 전합니다.
+    Lucia가 일을 맡기는 다른 에이전트입니다. 사용자와 직접 말하지 않습니다. 에이전트에게 연 도구가 읽은 자료는 그 에이전트 제공자의 모델로 갑니다.
   {/snippet}
   {#snippet actions()}
     {#if x.can_create}<Button href={x.create_href} variant="primary" icon="plus">새 에이전트 만들기</Button>{/if}
@@ -46,7 +46,7 @@
 
   <Section id="agent-list" title="에이전트" icon="users" hint={`${x.count} / ${x.max}`}>
     {#if x.agents.length === 0}
-      <Empty>아직 만든 에이전트가 없습니다. 만들면 Lucia가 소개서를 읽고 알맞은 일을 맡깁니다.</Empty>
+      <Empty>아직 만든 에이전트가 없습니다.</Empty>
     {:else}
       <Items>
         {#each x.agents as a (a.id)}
@@ -70,14 +70,6 @@
     {/if}
   </Section>
 
-  <Disclosure summary="에이전트는 이렇게 일합니다">
-    <p>에이전트는 사용자와 직접 말하지 않습니다. 일은 Lucia가 맡기고, 에이전트의 보고는 Lucia가 읽고 판단해 사용자에게 전합니다. 에이전트의 말은 사용자의 말이 아닙니다.</p>
-    <p>
-      에이전트에게 연 도구가 읽은 자료는 그 에이전트 제공자의 모델로 갑니다. 새 에이전트는 보고와 작업 진행만 열려 있고, 나머지는 만들 때나 세부 화면에서 하나씩 켭니다.
-    </p>
-    <p>에이전트의 캐릭터·소개서·권한·한도는 사용자만 고칩니다. 에이전트나 Lucia는 고칠 수 없습니다.</p>
-    <p>세부 화면의 ‘인사 한 번’은 모델을 한 번 불러 확인하므로 구독 사용량이 듭니다. ‘지금 점검’은 모델을 부르지 않습니다.</p>
-  </Disclosure>
 </Page>
 
 {#snippet lucia()}

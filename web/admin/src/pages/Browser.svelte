@@ -46,7 +46,7 @@
 
 {#snippet grants()}
   <Section id="grants" title="사이트 위임" icon="link" hint={`${live.length}곳`}>
-    {#snippet lead()}사람 없이 도는 일(후속 조치·반복 루틴·브리핑·작업)은 여기 있는 사이트만 브라우저로 엽니다. 한 번 위임한 사이트는 다시 묻지 않습니다.{/snippet}
+    {#snippet lead()}사람 없이 도는 일은 여기 있는 사이트만 브라우저로 엽니다. 결제·탈퇴·비밀번호 바꾸기는 위임해도 하지 않습니다.{/snippet}
     {#if live.length === 0}
       <Empty>위임한 사이트가 없습니다.</Empty>
     {:else}
@@ -61,7 +61,7 @@
             <Confirm
               action={`/grants/${g.id}/revoke`}
               label="거두기"
-              question="이 사이트 위임을 거둡니다. 다음 실행부터 사람 없이 열지 않고 다시 묻습니다."
+              question="이 사이트 위임을 거둡니다. 다음 실행부터 다시 묻습니다."
               confirmLabel="거두기"
               danger
             />
@@ -82,7 +82,7 @@
     <ActionForm action="/grants/add">
       <TextField
         label="사이트 호스트"
-        help="하위 도메인도 함께 덮습니다. 로그인이 다른 호스트(통합 인증)에서 이뤄지면 둘을 덮는 상위 호스트를 넣습니다."
+        help="하위 도메인도 덮습니다. 로그인이 다른 호스트에서 이뤄지면 둘을 덮는 상위 호스트를 넣습니다."
         name="host"
         required
         width="md"
@@ -95,16 +95,10 @@
       </FieldSet>
       <Button type="submit" variant="primary">위임하기</Button>
     </ActionForm>
-    <Disclosure summary="위임은 어떻게 동작하나">
-      <p>
-        다른 사이트를 열려 하면 Discord 카드로 묻고, [이 사이트 계속 허용]을 누르면 여기에 더해집니다. 결제·탈퇴·비밀번호 바꾸기 같은
-        동작은 위임해도 하지 않습니다.
-      </p>
-    </Disclosure>
   </Section>
 {/snippet}
 
-<Page title="브라우저" desc="Lucia가 쓰는 브라우저의 상태와 저장된 로그인, 사람 없이 갈 수 있는 사이트, 막는 곳을 관리합니다.">
+<Page title="브라우저" desc="Lucia가 쓰는 브라우저를 관리합니다.">
   {#snippet actions()}
     {#if b !== null}<Button href="/browser/handover" icon="globe">화면 넘겨받기</Button>{/if}
   {/snippet}
@@ -112,7 +106,7 @@
   {#if b === null}
     <Callout tone="muted">
       <strong>브라우저가 꺼져 있습니다.</strong>
-      브라우저 샌드박스(<code>deploy/create-browser-sandbox.sh</code>)를 만들고 설정 <code>[browser]</code>의 <code>enabled</code>를 켜면 씁니다.
+      브라우저 샌드박스를 만들고 설정 <code>[browser]</code>의 <code>enabled</code>를 켜면 씁니다.
     </Callout>
     <!-- 브라우저가 꺼져도 사이트 위임은 쓴다. 구역이 하나뿐이라 Columns 밖에 둔다(반쪽 너비로 남지 않게). -->
     {@render grants()}
@@ -137,13 +131,10 @@
             {/if}
           </KVRow>
         </KV>
-        <Text size="sm" tone="muted" block>
-          캡차·본인인증처럼 Lucia가 못 하는 단계는 <a href="/browser/handover">화면 넘겨받기</a>로 직접 합니다.
-        </Text>
       </Section>
 
       <Section id="logins" title="저장된 로그인" icon="lock">
-        {#snippet lead()}계정마다의 로그인 영역과 지금 로그인돼 있는지는 <a href="/logins">로그인</a> 화면에서 봅니다.{/snippet}
+        {#snippet lead()}영역과 상태는 <a href="/logins">로그인</a> 화면에서 봅니다.{/snippet}
         {#if b.sites.length === 0}
           <Empty>로그인이 필요한 사이트가 아직 없습니다.</Empty>
         {:else}
@@ -158,7 +149,7 @@
                   <Confirm
                     action={`/browser/forget?site=${encodeURIComponent(site.id)}`}
                     label="지우기"
-                    question="저장된 비밀번호와 아이디를 지웁니다. 다음 로그인 때 다시 입력해야 합니다. 브라우저의 로그인 상태(쿠키)는 그대로입니다."
+                    question="저장된 비밀번호와 아이디를 지웁니다. 다음 로그인 때 다시 입력해야 합니다."
                     confirmLabel="지우기"
                     danger
                   />
@@ -168,7 +159,7 @@
                 {#if site.saved}
                   저장된 로그인: {username(site) ?? '?'} · 다시 쓸 때마다 Discord 승인
                 {:else}
-                  저장된 로그인 없음 · 로그인이 필요하면 입력 링크를 보냅니다
+                  저장된 로그인 없음
                 {/if}
               </Item>
             {/each}
@@ -177,7 +168,7 @@
       </Section>
 
       <Section id="blocked" title="막는 곳" icon="shield">
-        {#snippet lead()}공개 인터넷은 열고, 아래만 막습니다(차단 목록 방식).{/snippet}
+        {#snippet lead()}공개 인터넷은 열고, 아래만 막습니다.{/snippet}
         <ActionForm action="/browser/blocked">
           <TextArea
             label="더 막을 도메인(한 줄에 하나, 하위 도메인 포함)"
@@ -200,8 +191,7 @@
         {/if}
         <Disclosure summary="늘 막는 곳">
           <p>
-            사설·루프백·링크 로컬 같은 내부 주소, localhost·.local·.internal 같은 내부 이름과 점 없는 이름, Claude 계정 도메인, 80·443 밖의
-            포트. 모든 연결은 데몬 프록시를 지나며, 이름을 한 번 풀어 그 주소로 연결합니다.
+            사설·루프백·링크 로컬 같은 내부 주소, localhost·.local·.internal 같은 내부 이름, Claude 계정 도메인, 80·443 밖의 포트.
           </p>
         </Disclosure>
       </Section>

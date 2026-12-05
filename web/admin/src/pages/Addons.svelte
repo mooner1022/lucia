@@ -113,11 +113,10 @@
   <h3>{`검토를 기다리는 판 ${r.version}`}</h3>
   <Callout tone="warn">
     {#if a.active === null}
-      처음 설치한 판입니다. 설치 확인을 하기 전에는 켤 수 없고, 도구도 부를 수 없습니다.
+      처음 설치한 판입니다. 설치 확인 전에는 켤 수 없습니다.
     {:else}
-      업데이트입니다. 쓰는 판({a.active.version})은 설치 확인을 할 때까지 그대로 쓰입니다.
+      업데이트입니다. 쓰는 판({a.active.version})은 설치 확인 전까지 그대로 쓰입니다.
     {/if}
-    아래 내용을 확인한 뒤 받거나 받지 않습니다.
   </Callout>
   <KV>
     <KVRow label="판">{r.version}</KVRow>
@@ -166,13 +165,13 @@
     </Table>
   {/if}
   <Text size="sm" tone="muted" block>
-    쓰기·돈 도구는 기본적으로 쓸 때마다 승인 카드를 거칩니다. 애드온이 스스로 한도를 지킨다고 선언한 도구만, 확인한 뒤 자율(카드 없이 한도 안에서 실행)로 둘 수 있습니다. 비공개 도구는 여러 사람이 보는 대화에서 부르지 않습니다.
+    쓰기·돈 도구는 기본적으로 쓸 때마다 승인 카드를 거칩니다. 한도를 선언한 도구만 자율로 둘 수 있습니다.
   </Text>
   {#if addons.disabled_by_config}
-    <Text size="sm" tone="muted" block>설정 파일이 애드온을 꺼 두어 지금은 설치 확인을 할 수 없습니다. 받지 않기는 할 수 있습니다.</Text>
+    <Text size="sm" tone="muted" block>설정 파일이 애드온을 꺼 두어 설치 확인을 할 수 없습니다.</Text>
   {:else}
     <Text size="sm" tone="muted" block>
-      선언대로 확정하면 확인 전인 도구가 선언한 효과(읽기·쓰기·돈) 그대로 등급이 됩니다. 하나씩을 고르면 확인 전인 도구는 아래 도구 목록에서 등급을 정할 때까지 부를 수 없습니다.
+      선언대로 확정하면 확인 전인 도구가 선언한 효과(읽기·쓰기·돈) 그대로 등급이 됩니다. 하나씩 고르면 등급을 정할 때까지 부를 수 없습니다.
     </Text>
   {/if}
   <Cluster>
@@ -183,7 +182,7 @@
     <Confirm
       action={post(a, 'reject')}
       label="받지 않기"
-      question={`${r.version} 판을 받지 않습니다. 호스트에서 다시 설치하면 다시 검토할 수 있습니다.`}
+      question={`${r.version} 판을 받지 않습니다.`}
       confirmLabel="받지 않기"
       danger
       fields={{ version: r.version }}
@@ -239,7 +238,7 @@
                   value="on"
                   checked={t.autonomous}
                   label="자율: 카드 없이 실행(애드온이 지키는 한도 안에서)"
-                  help="한도를 벗어나는 동작은 그대로 카드로 오고, 자율로 실행한 결과는 기록 카드로 알립니다."
+                  help="한도를 벗어나는 동작은 카드로 옵니다."
                 />
               {/if}
               {#if t.effect === 'read' || t.grade === 'read' || t.can_autonomous}
@@ -259,7 +258,7 @@
   <ActionForm action={post(a, 'limit')}>
     <TextField
       label="돈 동작 하루 상한(카드·자율 합)"
-      help="승인 카드로 한 것과 자율로 실행한 것을 함께 센 하루 상한입니다. 1~500번."
+      help="1~500번."
       type="number"
       name="money_daily_max"
       min={1}
@@ -279,7 +278,7 @@
   {#if a.secrets.length === 0}
     <Text size="sm" tone="muted" block>이 애드온은 비밀 값을 쓰지 않습니다.</Text>
   {:else}
-    <Text size="sm" tone="muted" block>저장한 값은 다시 보이지 않습니다. 바꾸려면 새 값을 넣고 저장합니다.</Text>
+    <Text size="sm" tone="muted" block>저장한 값은 다시 보이지 않습니다.</Text>
     <!-- 비밀마다 타일 하나: 들어 있는지만 보이고, 누르면 새 값 넣기·지우기가 창으로 열린다. -->
     <Board min="md">
       {#each a.secrets as sec (sec.name)}
@@ -328,12 +327,12 @@
         <Confirm
           action={post(a, 'remove')}
           label="지우기"
-          question={`애드온 ${a.id}을(를) 지웁니다. 설치한 판이 모두 지워지고 되돌릴 수 없습니다. 아래 칸에 아이디를 그대로 적어야 지워집니다.`}
+          question={`애드온 ${a.id}을(를) 지웁니다. 설치한 판이 모두 지워지고 되돌릴 수 없습니다.`}
           confirmLabel="지우기"
           danger
         >
           <TextField label="확인: 아이디를 그대로 적습니다" name="confirm" autocomplete="off" required placeholder={a.id} />
-          <CheckField name="wipe" value="on" label="데이터와 비밀도 지운다" help="끄면 설치한 판만 지우고 데이터 디렉터리와 비밀은 남깁니다." />
+          <CheckField name="wipe" value="on" label="데이터와 비밀도 지운다" help="끄면 데이터와 비밀은 남깁니다." />
         </Confirm>
       </Cluster>
     {/snippet}
@@ -393,9 +392,7 @@
       {@render reviewPanel(a, a.review)}
     {/if}
 
-    {#if a.active === null}
-      <Text size="sm" tone="muted" block>설치 확인을 마치면 도구, 설정, 비밀을 여기서 다룹니다.</Text>
-    {:else}
+    {#if a.active !== null}
       {@render toolList(a)}
       {@render limitForm(a)}
       <h3>설정</h3>
@@ -427,8 +424,7 @@
 
 <Page title="애드온">
   {#snippet lead()}
-    애드온은 데몬이 격리해 띄우는 바깥 서비스 기능입니다.
-    {#if addons.install_hint !== ''}설치는 호스트에서 <code>{addons.install_hint}</code> 명령으로 하고, 이 화면에서는 검토·설정·켜기를 합니다.{:else}설치는 호스트의 명령으로 하고, 이 화면에서는 검토·설정·켜기를 합니다.{/if}
+    {#if addons.install_hint !== ''}설치는 호스트에서 <code>{addons.install_hint}</code> 명령으로 합니다.{:else}설치는 호스트의 명령으로 합니다.{/if}
   {/snippet}
   {#snippet tabs()}
     {#if addons.items.length > 1}<Jump items={jumps} />{/if}
@@ -436,33 +432,17 @@
 
   {#if addons.disabled_by_config}
     <Callout tone="warn" title="설정 파일이 애드온을 껐습니다">
-      설정 파일에 <code>[addons] enabled = false</code>가 있어 애드온을 켤 수 없습니다. 켜려면 설정 파일에서 바꿔야 하고, 이 화면에서는 바꿀 수 없습니다.
+      설정 파일에 <code>[addons] enabled = false</code>가 있어 애드온을 켤 수 없습니다. 설정 파일에서 바꾸세요.
     </Callout>
   {/if}
 
   {#if addons.items.length === 0}
     <Section id="installed" title="설치한 애드온" icon="archive" hint="0개">
-      <Empty>설치한 애드온이 없습니다. 호스트에서 설치하면 이곳에 검토를 기다리는 애드온으로 나타납니다.</Empty>
+      <Empty>설치한 애드온이 없습니다.</Empty>
     </Section>
   {:else}
     {#each addons.items as a (a.id)}
       {@render addonSection(a)}
     {/each}
   {/if}
-
-  <Disclosure summary="도구 등급과 승인 카드는 어떻게 쓰이나">
-    <p>
-      도구마다 애드온이 선언한 효과(읽기·쓰기·돈)와 사용자가 확정한 등급이 따로 있고, 데몬은 확정한 등급만 믿습니다. 확인 전과 끔 등급의 도구는 부를 수 없습니다.
-    </p>
-    <p>읽기 등급은 카드 없이 부릅니다. 쓰기와 돈 등급은 기본적으로 부를 때마다 승인 카드를 거칩니다.</p>
-    <p>
-      자율은 애드온이 스스로 한도를 지킨다고 선언한 쓰기·돈 도구에만 둘 수 있습니다. 자율 도구는 카드 없이, 애드온이 지키는 한도 안에서 실행하고 결과를 기록 카드로 알립니다.
-      한도를 벗어나는 동작은 그대로 카드로 옵니다. 엄격 모드에서는 자율을 켜 두어도 카드로 돕니다. 돈 동작에는 카드와 자율을 합친 하루 상한이 따로 있습니다.
-      자율 멈춤(관리 페이지 "자율")을 걸어도 카드로 돕니다.
-    </p>
-    <p>
-      사람 없이 도는 브리핑·루틴에서는 "사람 없이도"를 켠 도구만 부릅니다. 읽기 도구와 자율로 둔 쓰기·돈 도구에 켤 수 있습니다.
-    </p>
-    <p>선언이 바뀐 업데이트의 도구는 다시 확인 전으로 돌아가므로 등급을 다시 정해야 합니다.</p>
-  </Disclosure>
 </Page>

@@ -368,7 +368,7 @@ async fn sections_character_and_state_are_changed_from_the_detail_page() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|n| n["page"] == "/agents")
+        .find(|n| n["page"] == "/agents/helper")
         .cloned()
         .unwrap();
     assert!(

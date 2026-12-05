@@ -109,7 +109,7 @@
           {/if}
         </Cluster>
         {#if i.discardable}
-          <Text size="sm" tone="muted" block>대화에서 주운 항목입니다. 버리면 같은 글은 90일 동안 다시 줍지 않습니다.</Text>
+          <Text size="sm" tone="muted" block>버리면 같은 글은 90일 동안 다시 줍지 않습니다.</Text>
         {/if}
       {/if}
     {/snippet}
@@ -172,7 +172,7 @@
 
 <Page
   title="생각"
-  desc="Lucia가 신호 사이에도 상황판을 보며 스스로 떠올린 생각과 그 결정입니다. 라벨을 달아 두면 값을 고를 때 씁니다."
+  desc="스스로 떠올린 생각과 그 결정입니다."
 >
   <Jump
     items={[
@@ -186,7 +186,7 @@
 
   {#if x.mode === 'shadow'}
     <Callout tone="info" title="그림자 모드">
-      생각 틱이 모두 돌지만 말하기·하기는 실제로 보내지 않고 기록만 합니다. 보류는 상황판에 남깁니다.
+      생각 틱이 모두 돌지만 말하기·하기는 실제로 보내지 않고 기록만 합니다.
     </Callout>
   {:else if x.mode === 'live'}
     <Callout tone="info" title="live: 실제로 말을 걸고 미리 해 둡니다">{x.live_note}</Callout>
@@ -212,7 +212,6 @@
   <!-- 짧은 두 구역(신호원, 준비해 둔 것)은 넓으면 옆에 둔다. -->
   <Columns>
     <Section id="thinking-signals" title="사용자 상태 신호" icon="activity">
-      {#snippet lead()}사용자 상태는 이 신호들과 대화·일정·방해 금지 시간대를 코드 규칙으로 합쳐 정합니다.{/snippet}
       {#if x.signals.presence_refused_text}
         <Callout tone="warn" title="Discord 상태를 받지 못합니다">{x.signals.presence_refused_text}</Callout>
       {/if}
@@ -238,16 +237,13 @@
 
     {#if x.prepared}
       <Section id="thinking-prepared" title="준비해 둔 것" icon="sun" hint={x.prepared.date}>
-        {#snippet lead()}유휴 시간 준비의 결과입니다. 다음 아침 브리핑에 넣고 지웁니다.{/snippet}
+        {#snippet lead()}다음 아침 브리핑에 넣고 지웁니다.{/snippet}
         {#each lines(x.prepared.text ?? '') as line}<Text block>{line}</Text>{/each}
       </Section>
     {/if}
   </Columns>
 
   <Section id="thinking-board" title="상황판" icon="list" hint={`열린 항목 ${x.open_count}개`}>
-    {#snippet lead()}
-      Lucia가 실행 사이에도 들고 있는 지금 상황입니다. 외부 글에서 온 항목은 데이터로만 다룹니다.
-    {/snippet}
     <!-- 종류마다 한 칸(넓으면 옆으로 나란히, 좁으면 아래로). 칸 안에 그 종류의 타일이 놓인다. -->
     <Grid min="sm" gap={3}>
       {#each x.kinds as k}
@@ -274,10 +270,10 @@
 
   <Section id="thinking-log" title="생각 로그" icon="bulb" hint={`최근 ${x.thoughts.length}개`}>
     {#snippet lead()}
-      모델을 부른 틱마다 한 줄이 남습니다. 결정마다 라벨을 달면 다시 계산에서 어긋나는 수를 셉니다.
+      결정마다 라벨을 달면 다시 계산에서 어긋나는 수를 셉니다.
     {/snippet}
     {#if x.thoughts.length === 0}
-      <Empty>아직 남은 생각이 없습니다. 생각 틱이 모델을 부르면 여기에 한 줄씩 남습니다.</Empty>
+      <Empty>아직 남은 생각이 없습니다.</Empty>
     {:else}
       <Board rows>
         {#each x.thoughts as t (t.id)}
@@ -340,8 +336,7 @@
 
   <Section id="thinking-replay" title="다시 계산" icon="refresh">
     {#snippet lead()}
-      가중치와 임계값을 넣으면 저장된 점수로 지난 30일의 결정을 다시 내어 달라지는 것을 보입니다(모델을 부르지 않습니다).
-      값은 저장되지 않습니다. 저장은 아래 값 설정에서 합니다.
+      넣은 가중치와 임계값으로 지난 30일의 결정을 다시 내어 달라지는 것을 보입니다. 값은 저장되지 않습니다.
     {/snippet}
     <ActionForm action="/thinking" method="get" track={false}>
       <Grid min="xs" gap={3}>
@@ -396,7 +391,7 @@
   </Section>
 
   <Section id="thinking-settings" title="값 설정" icon="sliders">
-    {#snippet lead()}저장하면 재시작 없이 다음 틱부터 적용됩니다.{/snippet}
+    {#snippet lead()}저장하면 다음 틱부터 적용됩니다.{/snippet}
     <ActionForm action="/thinking/settings">
       <Grid min="sm" gap={3}>
         <SelectField label="모드" name="mode" options={x.modes} value={p.mode} help={x.live_note} />
@@ -414,25 +409,25 @@
         <CheckField
           name="discord_presence"
           label="소유자의 Discord 상태 받기"
-          help="온라인·자리 비움·방해 금지와 하고 있는 게임을 사용자 상태에 씁니다. 바꾸면 Discord에 다시 붙습니다."
+          help="온라인·자리 비움·방해 금지와 게임을 사용자 상태에 씁니다. 바꾸면 Discord에 다시 붙습니다."
           checked={x.signals.discord_presence}
         />
         <CheckField
           name="replace_signals"
           label="이벤트는 입력(live에서만)"
-          help="'지금'으로 나눈 메일과 데몬 점검 결과(멈춘 작업, 곧 만료될 카드, 일정 겹침)를 바로 알리지 않고 상황판에 올려 생각 틱이 판단합니다. 메일은 소식 묶음에도 한 줄 남습니다."
+          help="'지금'으로 나눈 메일과 데몬 점검 결과를 바로 알리지 않고 상황판에 올려 생각 틱이 판단합니다."
           checked={p.replace_signals}
         />
         <CheckField
           name="pickup"
           label="대화 속 떡밥 줍기"
-          help="소유자가 말한 뒤 대화가 10분 조용해지면 작은 모델로 열린 주제·기다리는 일을 상황판에 올립니다(30분에 한 번까지)."
+          help="대화가 10분 조용해지면 작은 모델로 열린 주제·기다리는 일을 상황판에 올립니다(30분에 한 번까지)."
           checked={p.pickup}
         />
         <CheckField
           name="idle_prep"
           label="유휴 시간 준비"
-          help="하루 한 번 밤에 상황판에 묶인 일을 미리 살피고, 결과는 다음 아침 브리핑에 넣습니다."
+          help="하루 한 번 밤에 상황판에 묶인 일을 미리 살핍니다."
           checked={p.idle_prep}
         />
       </FieldSet>
@@ -461,13 +456,13 @@
       </FieldSet>
       <FieldSet
         legend="숙고의 문지기"
-        help="숙고가 켜져 있을 때 생각 틱이 Lucia를 깨울지 거르는 점수의 문턱입니다. 이 점수를 넘는 계기가 깨움이 됩니다. 비우면 지금 값을 그대로 둡니다."
+        help="숙고가 켜져 있을 때 이 점수를 넘는 계기가 깨움이 됩니다. 비우면 지금 값을 그대로 둡니다."
       >
         <Grid min="xs" gap={3}>
           <TextField label="깨움" type="number" name="theta_wake" min={limits.theta[0]} max={limits.theta[1]} step="0.05" value={p.theta_wake} />
         </Grid>
       </FieldSet>
-      <FieldSet legend="생각 틱 하루 상한" help="닿으면 그날은 시간 조건이 있는 틱만 모델을 부르고, 하루 한 번 알립니다.">
+      <FieldSet legend="생각 틱 하루 상한" help="닿으면 그날은 시간 조건이 있는 틱만 모델을 부릅니다.">
         <Grid min="sm" gap={3}>
           <TextField
             label="모델 호출(번)"
@@ -489,7 +484,7 @@
           />
         </Grid>
       </FieldSet>
-      <FieldSet legend="live 하루 상한" help="live에서 하루에 먼저 말을 걸고 준비하는 횟수입니다. 말하기가 넘치면 다음 브리핑으로 돌립니다.">
+      <FieldSet legend="live 하루 상한" help="말하기가 넘치면 다음 브리핑으로 돌립니다.">
         <Grid min="sm" gap={3}>
           <TextField
             label="말하기(번)"

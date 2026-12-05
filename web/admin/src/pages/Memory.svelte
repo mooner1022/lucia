@@ -25,10 +25,7 @@
   );
 </script>
 
-<Page
-  title="기억"
-  desc="Lucia가 기억하는 항목입니다. 평소 대화에는 제목과 요약만 붙고, 세부 정보는 Lucia가 필요할 때 읽습니다."
->
+<Page title="기억">
   <Columns>
     <Section id="memory-search" title="찾기" icon="search" hint={`전체 ${s.memories.length}개`}>
       <ActionForm action="/memory" method="get" track={false} role="search">
@@ -49,7 +46,7 @@
     </Section>
 
     <Section id="memory-tell" title="기억해 둘 것 말하기" icon="chat">
-      {#snippet lead()}Lucia가 알맞은 항목에 넣거나 고칩니다(모델 1회). 잊어 달라고 해도 됩니다.{/snippet}
+      {#snippet lead()}Lucia가 알맞은 항목에 넣거나 고칩니다(모델 1회).{/snippet}
       <ActionForm action="/memory/tell">
         <TextField
           label="Lucia에게 맡기기"
@@ -93,7 +90,7 @@
 
   {#if archived.length > 0}
     <Section id="memory-archived" title="보관함" icon="archive" hint={`${archived.length}개`}>
-      {#snippet lead()}Lucia의 색인에서 뺀 항목입니다. Lucia가 찾거나 읽을 수는 있고, 항목 화면에서 되살립니다.{/snippet}
+      {#snippet lead()}Lucia의 색인에서 뺀 항목입니다.{/snippet}
       <Items>
         {#each archived as e (e.slug)}
           <Item href={`/memory/${e.slug}`} title={e.title}>

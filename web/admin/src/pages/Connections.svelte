@@ -92,7 +92,7 @@
   <ActionForm action="/discord/token">
     <TextField
       label="봇 토큰"
-      help="Developer Portal → 내 앱 → Bot → Reset Token. 저장하면 바로 연결을 시험하고, 값은 암호화해 둡니다."
+      help="Developer Portal → 내 앱 → Bot → Reset Token."
       type="password"
       name="token"
       autocomplete="off"
@@ -110,7 +110,7 @@
   <ActionForm action="/discord/owner">
     <TextField
       label="내 Discord 사용자 ID"
-      help={'설정 → 고급 → 개발자 모드를 켜고 내 프로필에서 "ID 복사". 저장하면 확인 DM을 보냅니다. 봇과 같은 서버에 있어야 합니다.'}
+      help={'설정 → 고급 → 개발자 모드를 켜고 내 프로필에서 "ID 복사". 봇과 같은 서버에 있어야 합니다.'}
       name="user_id"
       inputmode="numeric"
       required
@@ -227,7 +227,7 @@
   </Cluster>
 {/snippet}
 
-<Page title="연결" desc="Discord와 Google 계정, 자체 앱을 연결하고 상태를 확인합니다. 브라우저는 브라우저 화면에서 다룹니다.">
+<Page title="연결" desc="Discord·Google·앱을 연결합니다.">
   <Columns>
       <Section id="discord" title="Discord" icon="chat" hint="대화·브리핑·승인 카드" tone={stopped !== null ? 'bad' : undefined}>
         {#snippet end()}<Badge tone={d.ui.tone}>{d.ui.status}</Badge>{/snippet}
@@ -293,18 +293,18 @@
         {#snippet end()}
           {#if d.guild_calls}<Badge tone="ok">켜짐</Badge>{:else}<Badge>꺼짐</Badge>{/if}
         {/snippet}
-        {#snippet lead()}봇이 들어간 서버에서 멘션하거나 머리말로 부르면 Lucia가 그 채널에서 답합니다.{/snippet}
+        {#snippet lead()}봇이 들어간 서버에서 멘션하거나 머리말로 부르면 그 채널에서 답합니다.{/snippet}
         {#if d.content_refused}
           <Callout tone="warn">
-            Discord가 메시지 내용 intent를 거절해 멘션한 말만 받고 있습니다(머리말·다른 서버 대화 읽기 안 됨). 개발자 포털 → 봇 →
-            Privileged Gateway Intents에서 Message Content Intent를 켠 뒤 다시 저장하세요.
+            Discord가 메시지 내용 intent를 거절해 멘션한 말만 받고 있습니다. 개발자 포털 → 봇 → Privileged Gateway Intents에서
+            Message Content Intent를 켠 뒤 다시 저장하세요.
           </Callout>
         {/if}
         <ActionForm action="/discord/guild-calls">
           <CheckField name="calls" label="다른 서버에서 부르기" checked={d.guild_calls} />
           <TextField
             label="머리말(모든 메신저 공통)"
-            help="머리말과 대화 기록 읽기는 개발자 포털에서 Message Content Intent를 켜야 합니다. 멘션은 없이도 됩니다. 카카오톡 같은 다른 메신저의 단체방에서도 같은 머리말로 부릅니다."
+            help="머리말은 개발자 포털에서 Message Content Intent를 켜야 합니다. 멘션은 없이도 됩니다."
             name="prefix"
             maxlength={20}
             placeholder="예: !루시아 (비우면 멘션·답장으로만)"
@@ -330,17 +330,9 @@
             {/each}
           </Table>
         {/if}
-        <Disclosure summary="다른 서버에서는 어떻게 동작하나">
-          <p>
-            다른 사람의 말은 받지 않습니다. 그 채널은 여러 사람이 보므로 Lucia는 기억·메일 같은 사적인 내용을 꺼내지 않고, 도구 사용
-            알림도 올리지 않습니다.
-          </p>
-          <p>서버 관리(내보내기·차단·역할·채널 등)는 봇이 관리자 권한을 가진 서버에서만, DM의 승인 카드를 누른 뒤에 합니다.</p>
-        </Disclosure>
       </Section>
 
       <Section id="clients" title="앱·기기 연결" icon="link">
-        {#snippet lead()}자체 앱이 Discord처럼 Lucia와 대화하고 승인 카드를 누를 수 있습니다. 토큰마다 이름을 붙여 발급하고, 잃어버린 기기의 토큰은 취소합니다.{/snippet}
         {#if s.gateway_binds.length === 0}
           <Callout tone="muted">접속 API가 꺼져 있습니다. 설정 파일의 <code>[gateway] bind</code>에 집 LAN·VPN 주소를 넣고 데몬을 다시 시작하세요.</Callout>
         {:else}
@@ -378,39 +370,39 @@
                       <CheckField
                         name="scope_security_mode"
                         label="권한 모드 바꾸기(/권한) 허용"
-                        help="토큰이 새면 해제 모드로 바꿀 수 있습니다. 바꾸면 알림이 갑니다."
+                        help="토큰이 새면 해제 모드로 바꿀 수 있습니다."
                         checked={c.ui.has_security_mode}
                       />
                       <CheckField
                         name="scope_app_tools"
                         label="Lucia가 이 앱의 기능 부르기 허용"
-                        help="앱이 내준 기능(휴대폰 위치, 알림 읽기 등)을 Lucia가 필요할 때 부릅니다. 무엇을 내줄지는 앱이 정합니다."
+                        help="앱이 내준 기능(휴대폰 위치, 알림 읽기 등)을 Lucia가 부릅니다."
                         checked={c.ui.has_app_tools}
                       />
                       <CheckField
                         name="scope_browser_handover"
                         label="브라우저 화면 넘겨받기 허용"
-                        help="사이트가 사람 확인(캡차 등)을 띄울 때 이 앱에서 그 화면을 보고 풉니다. 토큰이 새면 로그인된 브라우저를 보고 조작할 수 있습니다."
+                        help="사람 확인(캡차 등) 화면을 이 앱에서 보고 풉니다. 토큰이 새면 로그인된 브라우저를 조작할 수 있습니다."
                         checked={c.ui.has_browser_handover}
                       />
                       <CheckField
                         name="scope_owner_files"
                         label="Discord DM의 파일 받기 허용"
-                        help="Discord DM에서 오간 파일도 이 앱에서 받습니다(다른 앱 대화의 파일은 늘 받습니다). 토큰이 새면 그 파일을 모두 내려받을 수 있습니다."
+                        help="Discord DM의 파일도 받습니다. 토큰이 새면 그 파일을 모두 내려받을 수 있습니다."
                         checked={c.ui.has_owner_files}
                       />
                     {:else if c.ui.is_bridge}
                       <CheckField
                         name="scope_group_calls"
                         label="단체방에서 부르기 허용"
-                        help="여러 사람이 있는 방에서 멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다. 그 방의 답은 모두에게 보입니다."
+                        help="멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다. 그 방의 답은 모두에게 보입니다."
                         checked={c.ui.has_group_calls}
                       />
                     {:else if c.ui.is_device}
                       <CheckField
                         name="scope_android_control"
                         label="Lucia가 이 안드로이드 기기 조작 허용"
-                        help="기기가 알린 화면을 Lucia가 읽고 누르고 글을 넣습니다. 결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다. 토큰이 새면 그 기기의 화면을 볼 수 있습니다."
+                        help="결제·보내기처럼 바깥에 남는 동작은 승인 카드를 거칩니다. 토큰이 새면 그 기기의 화면을 볼 수 있습니다."
                         checked={c.ui.has_android_control}
                       />
                     {/if}
@@ -424,7 +416,7 @@
                   <ActionForm action={`/clients/${c.id}/owner`}>
                     <TextField
                       label="주인 ID"
-                      help="그 메신저에서 소유자를 가리키는 보낸 사람 ID입니다(브리지가 알려 주는 값 그대로). 비우고 저장하면 브리지가 보낸 말을 하나도 받지 않습니다."
+                      help="그 메신저에서 소유자를 가리키는 보낸 사람 ID입니다. 비우고 저장하면 브리지가 보낸 말을 하나도 받지 않습니다."
                       name="owner"
                       maxlength={200}
                       placeholder="브리지가 알려 주는 보낸 사람 ID"
@@ -436,7 +428,7 @@
                   {#if c.ui.ignored.length > 0}
                     <h3>최근에 받지 않은 보낸 사람</h3>
                     <Text size="sm" tone="muted" block>
-                      주인 ID를 아직 모르면 소유자가 이 브리지로 말을 보낸 뒤 여기서 골라 정하세요. 데몬을 다시 켜면 목록이 비워집니다.
+                      주인 ID를 아직 모르면 소유자가 이 브리지로 말을 보낸 뒤 여기서 골라 정하세요.
                     </Text>
                     <Items>
                       {#each c.ui.ignored as g (g.sender_id)}
@@ -454,7 +446,7 @@
                     </Items>
                   {:else if c.ui.owner_id === null}
                     <Text size="sm" tone="muted" block>
-                      소유자가 이 브리지로 말을 보내면, 받지 않은 보낸 사람이 여기에 보입니다. 거기서 골라 주인 ID로 정할 수 있습니다.
+                      소유자가 이 브리지로 말을 보내면 여기서 골라 주인 ID로 정할 수 있습니다.
                     </Text>
                   {/if}
                 {/if}
@@ -504,7 +496,7 @@
         <ActionForm action="/clients/new">
           <TextField
             label="새 앱 토큰"
-            help="토큰은 발급 직후 한 번만 보입니다. 데몬은 해시만 남깁니다."
+            help="토큰은 발급 직후 한 번만 보입니다."
             name="name"
             maxlength={40}
             required
@@ -512,28 +504,28 @@
           >
             {#snippet action()}<Button type="submit">발급</Button>{/snippet}
           </TextField>
-          <CheckField name="scope_security_mode" label="권한 모드 바꾸기(/권한) 허용" help="기본은 꺼짐. 보기만은 범위 없이 됩니다." />
+          <CheckField name="scope_security_mode" label="권한 모드 바꾸기(/권한) 허용" help="보기만은 범위 없이 됩니다." />
           <CheckField
             name="scope_app_tools"
             label="Lucia가 이 앱의 기능 부르기 허용"
-            help="기본은 꺼짐. 앱이 내준 기능(위치 등)을 Lucia가 부릅니다."
+            help="앱이 내준 기능(위치 등)을 Lucia가 부릅니다."
           />
           <CheckField
             name="scope_browser_handover"
             label="브라우저 화면 넘겨받기 허용"
-            help="기본은 꺼짐. 사람 확인(캡차 등) 화면을 이 앱에서 보고 풉니다."
+            help="사람 확인(캡차 등) 화면을 이 앱에서 보고 풉니다."
           />
           <CheckField
             name="scope_owner_files"
             label="Discord DM의 파일 받기 허용"
-            help="기본은 꺼짐. Discord DM의 파일도 받습니다(다른 앱 대화의 파일은 늘 받습니다)."
+            help="Discord DM의 파일도 받습니다."
           />
         </ActionForm>
         <Disclosure kind="more" summary="메신저 브리지·기기 토큰 발급">
           <ActionForm action="/clients/new">
             <TextField
               label="새 토큰 이름"
-              help="토큰은 발급 직후 한 번만 보입니다. 메신저 브리지의 이름은 Lucia가 받는 요청의 장소 안내에도 쓰입니다."
+              help="토큰은 발급 직후 한 번만 보입니다."
               name="name"
               maxlength={40}
               required
@@ -544,17 +536,17 @@
                 <CheckField type="radio" name="role" value={r.key} label={r.label} help={r.help} checked={i === 0} />
               {/each}
             </FieldSet>
-            <FieldSet legend="메신저 브리지일 때" help="다른 종류에서는 쓰지 않는 칸입니다.">
+            <FieldSet legend="메신저 브리지일 때">
               <TextField
                 label="플랫폼 이름"
-                help="대화 ID 앞머리. 영문 소문자로 시작하는 2~20자(예: kakao)"
+                help="대화 ID 앞머리. 영문 소문자로 시작하는 2~20자"
                 name="platform"
                 maxlength={20}
                 placeholder="예: kakao"
               />
               <TextField
                 label="주인 ID"
-                help="그 메신저에서 소유자를 가리키는 보낸 사람 ID입니다. 비워 두면 브리지가 보낸 말을 하나도 받지 않습니다. 브리지가 연결된 뒤 위 목록의 '최근에 받지 않은 보낸 사람'에서 골라 채울 수도 있습니다."
+                help="비워 두면 브리지가 보낸 말을 하나도 받지 않습니다. 연결된 뒤 위 목록에서 골라 채울 수도 있습니다."
                 name="owner"
                 maxlength={200}
                 placeholder="브리지가 알려 주는 보낸 사람 ID"
@@ -562,7 +554,7 @@
               <CheckField
                 name="group_calls"
                 label="단체방에서 부르기"
-                help="기본은 꺼짐. 여러 사람이 있는 방에서 멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다."
+                help="멘션·머리말·Lucia 메시지에 답장으로 부르면 받습니다."
               />
             </FieldSet>
             <Cluster><Button type="submit" variant="primary">발급</Button></Cluster>
@@ -577,11 +569,11 @@
         hint={s.app.fcm_ready ? '푸시 켜짐' : '푸시 꺼짐'}
         foot={s.app.fcm_ready ? appFoot : undefined}
       >
-        {#snippet lead()}브리핑·알림·승인 카드를 받을 곳을 정합니다. 앱이 꺼져 있을 때는 푸시(FCM)로 깨우고, 푸시가 없으면 Discord DM으로 보냅니다.{/snippet}
+        {#snippet lead()}브리핑·알림·승인 카드를 받을 곳을 정합니다. 푸시가 없으면 Discord DM으로 보냅니다.{/snippet}
         <ActionForm action="/app/notify">
           <SelectField
             label="알림 받을 곳"
-            help="앱 모두를 고르면 브리핑·알림·승인 카드가 모든 앱에 들어가고, 사람이 있는 기기에서 울립니다. 앱들은 기기가 여럿이어도 한 대화를 나눕니다. Discord DM에서 직접 한 대화의 답은 DM으로 옵니다."
+            help="Discord DM에서 직접 한 대화의 답은 DM으로 옵니다."
             name="client"
             options={notifyOptions}
             value={s.app.notify_client ?? ''}
@@ -595,7 +587,7 @@
           <ActionForm action="/app/fcm">
             <TextArea
               label="Firebase 서비스 계정 JSON"
-              help="Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키. 암호화해 저장하고 다시 보이지 않습니다."
+              help="Firebase 콘솔 → 프로젝트 설정 → 서비스 계정 → 새 비공개 키."
               name="json"
               rows={4}
               required
@@ -607,7 +599,7 @@
           <CheckField
             name="preview"
             label="푸시에 글 앞부분 싣기"
-            help={'끄면 "새 메시지가 있습니다" 같은 고정 문구만 갑니다. 켜면 글이 Google을 거칩니다.'}
+            help="끄면 고정 문구만 갑니다. 켜면 글이 Google을 거칩니다."
             checked={s.app.push_preview}
           />
           <Cluster><Button type="submit" size="sm">저장</Button></Cluster>
@@ -649,12 +641,11 @@
           </KV>
           {#if !goog.ui.has_gmail_send}
             <Callout tone="warn">
-              메일 발송 권한이 없습니다. <strong>다시 연결</strong>에서 허락하면 더해집니다. 같은 계정이면 사전 체크 기준점은 그대로입니다.
+              메일 발송 권한이 없습니다. <strong>다시 연결</strong>에서 허락하면 더해집니다.
             </Callout>
           {:else if !goog.ui.has_calendar_write}
             <Callout tone="warn">
-              캘린더 쓰기 권한이 없습니다(메일 속 마감을 캘린더에 넣기, 결정 0033). <strong>다시 연결</strong>에서 허락하면 더해집니다.
-              읽기는 지금처럼 됩니다.
+              캘린더 쓰기 권한이 없습니다. <strong>다시 연결</strong>에서 허락하면 더해집니다.
             </Callout>
           {/if}
           <Disclosure kind="more" summary="클라이언트 JSON 바꾸기">{@render clientForms()}</Disclosure>
@@ -699,11 +690,11 @@
       </Section>
 
       <Section id="images" title="이미지 생성" icon="spark" hint={im.key_set ? '켜짐' : '꺼짐'} foot={im.key_set ? imagesFoot : undefined}>
-        {#snippet lead()}Lucia가 OpenAI의 이미지 모델(GPT Image 2.5 Flare·Sunburst)로 그림을 만들고 고칩니다. 실제로 돈이 드는 기능이라 Claude 사용량 상한과 따로 하루 예산을 둡니다.{/snippet}
+        {#snippet lead()}Lucia가 OpenAI의 이미지 모델로 그림을 만들고 고칩니다. 돈이 드는 기능이라 하루 예산을 따로 두고, 프롬프트와 넣은 그림은 OpenAI로 그대로 나갑니다.{/snippet}
         {#if im.key_set}
           <KV>
             <KVRow label="API 키">
-              <Cluster gap={2}><Badge tone="ok">저장됨</Badge><Text size="sm" tone="muted">값은 다시 보이지 않습니다</Text></Cluster>
+              <Badge tone="ok">저장됨</Badge>
             </KVRow>
             <KVRow label="오늘 쓴 돈">
               <Progress value={im.today_usd} max={im.daily_cap} label={`${usd(im.today_usd)} / ${usd(im.daily_cap)}`} />
@@ -713,7 +704,7 @@
           <ActionForm action="/images/key">
             <TextField
               label="OpenAI API 키"
-              help="OpenAI 콘솔에서 만든 키를 넣습니다. 암호화해 저장하고 다시 보이지 않습니다. 이미지 모델을 쓰려면 콘솔에서 조직 인증이 필요할 수 있습니다."
+              help="이미지 모델을 쓰려면 OpenAI 콘솔에서 조직 인증이 필요할 수 있습니다."
               type="password"
               name="key"
               required
@@ -726,7 +717,7 @@
         <ActionForm action="/images/budget">
           <TextField
             label="하루 예산(달러)"
-            help={`오늘 쓴 돈이 이 값에 닿으면 그날은 더 만들지 않습니다. 비우면 기본값(${usd(consts.images.default_daily_usd)}), 0이면 만들지 않습니다.`}
+            help={`비우면 기본값(${usd(consts.images.default_daily_usd)}), 0이면 만들지 않습니다.`}
             name="daily"
             inputmode="decimal"
             value={String(im.daily_cap)}
@@ -747,16 +738,6 @@
             {/each}
           </Items>
         {/if}
-        <Disclosure summary="모델은 어떻게 고르나">
-          <p>
-            Lucia가 요청마다 고릅니다. Flare는 가장 빠른 일상용이고 기본입니다. Sunburst는 가장 정밀한 모델로, 세밀한 묘사나 그림 속
-            글자처럼 정밀함이 중요할 때 씁니다. 두 모델의 요율은 같고, 비용은 품질과 크기에 따라 달라집니다.
-          </p>
-          <p>
-            그림을 주고 고쳐 달라고 하면 그 그림을 바탕으로 만듭니다(편집). 이때는 고르지 않으면 Sunburst를 씁니다. 프롬프트와 넣은 그림은
-            OpenAI로 그대로 나갑니다.
-          </p>
-        </Disclosure>
       </Section>
   </Columns>
 </Page>

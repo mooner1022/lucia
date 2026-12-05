@@ -3,10 +3,16 @@
 
   // 같은 묶음의 화면을 오가는 탭(링크). 한 줄이고, 자리가 모자라면 그 줄 안에서 옆으로 민다.
   // 줄 밖에 가려진 칸이 있는 쪽 가장자리는 흐려져(data-more-start·data-more-end) 더 밀 수 있음을 알린다.
+  // variant="line": 홈과 띠 없이 글과 밑줄만 쓰는 줄(좁은 화면에서 카테고리 안의 화면을 오가는 줄, 결정 0083).
   let {
     label,
     items,
-  }: { label: string; items: { href: string; label: string; current?: boolean; count?: number }[] } = $props();
+    variant = 'pill',
+  }: {
+    label: string;
+    items: { href: string; label: string; current?: boolean; count?: number }[];
+    variant?: 'pill' | 'line';
+  } = $props();
 
   let nav = $state<HTMLElement>();
   let moreStart = $state(false);
@@ -60,7 +66,7 @@
   });
 </script>
 
-<nav aria-label={label} bind:this={nav} onscroll={measure} data-more-start={moreStart || undefined} data-more-end={moreEnd || undefined}>
+<nav class={variant} aria-label={label} bind:this={nav} onscroll={measure} data-more-start={moreStart || undefined} data-more-end={moreEnd || undefined}>
   {#each items as item (item.href)}
     <a href={item.href} aria-current={item.current ? 'page' : undefined}>
       <span>{item.label}</span>
@@ -148,6 +154,36 @@
   a[aria-current='page'] .n {
     background: color-mix(in srgb, var(--on-band) 14%, transparent);
     color: var(--on-band);
+  }
+  /* 줄 꼴: 홈·띠 없이 글만 나란하고 지금 칸은 쪽빛 글에 밑줄이다. 구역 제목의 띠, 구역 건너뛰기의 알약과 섞여 보이지 않는다.
+     안쪽 여백은 초점 고리가 잘리지 않을 만큼 남긴다. */
+  nav.line {
+    gap: var(--s4);
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  nav.line a {
+    justify-content: center;
+    min-width: 1.75rem;
+    padding: 0.2rem 0.1rem;
+    border-radius: 0;
+  }
+  nav.line a:hover {
+    background: none;
+    color: var(--text);
+  }
+  nav.line a[aria-current='page'] {
+    background: none;
+    color: var(--accent-text);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+  nav.line a[aria-current='page']::after {
+    display: none;
+  }
+  nav.line a[aria-current='page'] .n {
+    background: var(--surface-3);
+    color: var(--text-2);
   }
   @media (pointer: coarse) {
     a {

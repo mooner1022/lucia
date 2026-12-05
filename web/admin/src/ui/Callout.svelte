@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { outsideBorrowed, useScope } from '../lib/scope';
   import type { Tone } from '../lib/types';
   import Icon from './Icon.svelte';
   import { TONE_ICON } from './tone';
@@ -12,14 +13,18 @@
     role,
     children,
   }: { tone?: Tone; title?: string; role?: 'status' | 'alert'; children?: Snippet } = $props();
+  // 다른 탭에서 빌려 온 화면의 머리 안내는 그 화면의 자기 탭에서만 보인다(결정 0083).
+  const hidden = outsideBorrowed(useScope());
 </script>
 
+{#if !hidden}
 <div class="callout {tone}" {role}>
   <span class="icon"><Icon name={TONE_ICON[tone]} /></span>
   <div class="text">
     {#if title}<strong>{title}</strong>{' '}{/if}{@render children?.()}
   </div>
 </div>
+{/if}
 
 <style>
   /* 결의 옅은 바탕과 같은 결의 옅은 테두리. 굵은 왼쪽 막대는 쓰지 않는다(결정 0062). */

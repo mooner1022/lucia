@@ -8,7 +8,8 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
-    "types": "node tools/gen-types.mjs"
+    "types": "node tools/gen-types.mjs",
+    "search": "node tools/gen-search.mjs"
   },
   "devDependencies": {
     "@fontsource/gowun-batang": "5.3.0",

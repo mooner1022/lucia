@@ -37,12 +37,7 @@
       <Button type="submit" variant="primary" block>로그인</Button>
     </ActionForm>
     <Text size="sm" tone="muted" block>
-      {#if s.external}
-        밖에서 로그인하면 Discord로 알립니다. 비밀번호를 잊었으면 서버에서 <code>luciad admin-setup --reset</code>
-      {:else}
-        집 네트워크(밖에서는 WireGuard나 공개 주소)에서 열립니다. 비밀번호를 잊었으면 서버에서
-        <code>luciad admin-setup --reset</code>
-      {/if}
+      비밀번호를 잊었으면 서버에서 <code>luciad admin-setup --reset</code>
     </Text>
   </Solo>
 {:else if s.type === 'no_password'}
@@ -65,7 +60,7 @@
 {:else if s.type === 'setup_invalid'}
   <Solo title="처음 설정">
     <Callout tone="warn">
-      설정 링크가 유효하지 않습니다. 이미 비밀번호가 있거나, 링크가 만료됐거나, 틀렸습니다. 서버에서
+      설정 링크가 유효하지 않습니다. 서버에서
       <code>luciad admin-setup</code>으로 새 링크를 만드세요.
     </Callout>
   </Solo>
@@ -77,13 +72,12 @@
 {:else if s.type === 'site_login_form'}
   <Solo title="{s.site} 로그인">
     <Text tone="subtle" block>
-      Lucia의 브라우저로 <strong>{s.site}</strong>에 로그인합니다. 입력한 값은 Lucia(모델)에게 가지 않고, 데몬이 브라우저 칸에 바로
-      넣습니다.
+      Lucia의 브라우저로 <strong>{s.site}</strong>에 로그인합니다. 입력한 값은 Lucia(모델)에게 가지 않습니다.
     </Text>
     <Callout tone="info">
       <p>로그인할 주소:</p>
       <p><strong><code>{s.origin}</code></strong></p>
-      <p>이 주소가 그 사이트가 맞는지 확인하세요. 닮은 주소(철자가 다른 도메인)면 넣지 마세요.</p>
+      <p>이 주소가 그 사이트가 맞는지 확인하세요. 닮은 주소면 넣지 마세요.</p>
     </Callout>
     {#if s.error}<Callout tone="bad" role="alert">{s.error}</Callout>{/if}
     <ActionForm action="/site-login/{s.token}" track={false}>
@@ -93,21 +87,20 @@
       <Button type="submit" variant="primary" block>로그인</Button>
     </ActionForm>
     <Text size="sm" tone="muted" block>
-      로그인을 누른 뒤 1분쯤 걸릴 수 있습니다. 한 번만 누르세요. 이 링크는 {s.minutes}분 동안 쓸 수 있고, 로그인에 실패하면 같은
-      링크로 {s.attempts}번까지 다시 넣을 수 있습니다(결과는 Discord로도 알려 드립니다).
+      로그인을 누른 뒤 1분쯤 걸릴 수 있습니다. 한 번만 누르세요. 이 링크는 {s.minutes}분 동안 쓸 수 있고, 실패하면 {s.attempts}번까지 다시 넣을 수 있습니다.
     </Text>
   </Solo>
 {:else if s.type === 'site_login_busy'}
   <Solo title="{s.site} 로그인">
     <Callout tone="warn" role="status">로그인하고 있습니다. 1분쯤 걸릴 수 있습니다.</Callout>
     <Text size="sm" tone="muted" block>
-      이 화면은 몇 초마다 스스로 새로 고쳐 결과를 보입니다. 닫아도 로그인은 계속되고, 결과는 Discord로도 알려 드립니다.
+      닫아도 로그인은 계속되고, 결과는 Discord로도 알려 드립니다.
     </Text>
   </Solo>
 {:else if s.type === 'site_login_done'}
   <Solo title="{s.site} 로그인">
     <Callout tone="ok" role="status">{s.site}에 로그인했습니다. {s.note}</Callout>
-    <Text size="sm" tone="muted" block>이 창은 닫아도 됩니다. Discord에서 하던 일을 다시 말씀해 주세요.</Text>
+    <Text size="sm" tone="muted" block>Discord에서 하던 일을 다시 말씀해 주세요.</Text>
   </Solo>
 {:else if s.type === 'site_login_pending'}
   <Solo title="{s.site} 로그인">
@@ -121,8 +114,7 @@
 {:else if s.type === 'site_code_form'}
   <Solo title="{s.site} 인증 코드">
     <Text tone="subtle" block>
-      Lucia의 브라우저가 <strong>{s.site}</strong> 로그인의 인증 코드 단계에 있습니다. 코드는 Lucia(모델)에게 가지 않고, 데몬이
-      브라우저 칸에 바로 넣습니다.
+      Lucia의 브라우저가 <strong>{s.site}</strong> 로그인의 인증 코드 단계에 있습니다. 코드는 Lucia(모델)에게 가지 않습니다.
     </Text>
     <Callout tone="info">
       <p>사이트 주소:</p>
@@ -143,7 +135,7 @@
 {:else if s.type === 'site_login_invalid'}
   <Solo title="사이트 로그인">
     <Callout tone="warn">
-      이 입력 링크는 쓸 수 없습니다. 이미 썼거나, 만료됐거나, 틀렸습니다. Lucia에게 다시 요청하면 새 링크를 보냅니다.
+      이 입력 링크는 쓸 수 없습니다. Lucia에게 다시 요청하면 새 링크를 보냅니다.
     </Callout>
   </Solo>
 {:else}

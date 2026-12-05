@@ -170,7 +170,7 @@ pub fn handover(
                 "label": format!("{} 넣기", k.label()),
             })).collect::<Vec<_>>(),
             "note": format!(
-                "{}의 저장된 값을 Lucia가 지금 초점이 있는 칸에 직접 넣습니다(값은 이 화면에 오지 않습니다). 먼저 칸을 누르세요.",
+                "{}의 저장된 값을 지금 초점이 있는 칸에 넣습니다. 먼저 칸을 누르세요.",
                 f.account_name
             ),
         })
@@ -210,7 +210,7 @@ pub fn handover(
             "notes": notes,
             "choices": more.record_choices.iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>(),
             "label": "이번 순서를 레시피 초안으로 남기기",
-            "help": "켜면 이 뒤의 누르기와 저장된 값 넣기를 로그인 레시피 초안으로 적습니다. 직접 넣은 글·키·스크롤·끌기는 적지 않습니다. 로그인된 것이 확인되면 저장할지 묻는 카드가 올라옵니다.",
+            "help": "켜면 이 뒤의 누르기와 저장된 값 넣기를 로그인 레시피 초안으로 적습니다. 직접 넣은 글·키·스크롤·끌기는 적지 않습니다.",
         })
     };
     json!({

@@ -385,7 +385,7 @@ fn code_mode_ui(cm: &snapshot::CodeModeView, has_session: bool) -> Value {
     } else if cm.session_is_code && a.on {
         "지금 대화 세션: Code mode 세션"
     } else if cm.session_is_code {
-        "지금 대화 세션: Code mode 세션(Code mode가 꺼져 있어 다음 말에서 닫고 새 세션으로 시작합니다)"
+        "지금 대화 세션: Code mode 세션(다음 말에서 닫고 새 세션으로 시작합니다)"
     } else if a.on {
         "지금 대화 세션: 일반 세션(다음 새 대화 세션부터 Code mode로 시작합니다)"
     } else {
@@ -408,7 +408,7 @@ fn code_mode_ui(cm: &snapshot::CodeModeView, has_session: bool) -> Value {
         "reason": reason,
         "runtime_text": runtime_text,
         "blocked_text": a.blocked.then_some(
-            "설정 파일([code_mode] enabled = false)이 꺼 두어 관리 화면에서 켤 수 없습니다. 켜려면 설정 파일을 고치고 데몬을 다시 시작해야 합니다."
+            "설정 파일([code_mode] enabled = false)이 꺼 두어 켤 수 없습니다. 설정 파일을 고치고 데몬을 다시 시작하세요."
         ),
         // 켜기: 막히지 않았고 아직 켜지지 않았을 때. 관리 화면이 이미 켰는데 확인이 없는 경우도 다시 받는다.
         // 끄기: 어디선가 켜 달라고 했고 관리 화면이 끈 것이 아닐 때(끈 것이 이미 이긴다).
@@ -972,7 +972,7 @@ pub fn consts() -> Value {
             .map(|f| json!({ "key": f.key(), "label": f.label() }))
             .collect::<Vec<_>>(),
         "pages": pages_table(),
-        "settings_tabs": Page::SETTINGS,
+        "categories": super::categories::table(),
         "security": security_table(),
         "code_mode": code_mode_table(),
         "watch": watch_table(),
@@ -1073,9 +1073,9 @@ fn code_mode_table() -> Value {
         "confirm_question": "처음 켤 때는 아래를 읽고 확인해 주세요. 한 번 확인하면 다시 묻지 않습니다.",
         "points": [
             "기본은 꺼짐입니다. 켜야만 새 대화 세션이 Code mode로 시작합니다.",
-            "Code mode로 시작한 대화 세션은 Code mode가 켜져 있는 동안만 이어집니다. 끄면 그 세션을 닫고 다음 말부터 새 세션으로 시작합니다.",
+            "끄면 Code mode 세션을 닫고 다음 말부터 새 세션으로 시작합니다.",
             "지금 켜면 지금의 일반 대화 세션을 닫고, 다음 말부터 Code mode 세션으로 시작합니다.",
-            "프로그램은 실행하기 전에 검토하지 않습니다. Lucia에는 자동 승인 분류기가 없습니다. 대신 프로그램 안의 모든 호출이 직접 부를 때와 같은 권한 검사, 훅, 승인 카드를 거칩니다.",
+            "프로그램은 실행하기 전에 검토하지 않습니다. 대신 프로그램 안의 모든 호출이 직접 부를 때와 같은 권한 검사, 훅, 승인 카드를 거칩니다.",
             "뒤에서 도는 실행은 권한 모드가 해제일 때만 허용합니다.",
             "프로그램은 파일도 네트워크도 직접 쓸 수 없는, 격리된 QuickJS 프로세스에서 돕니다.",
         ],
@@ -1125,12 +1125,12 @@ fn gateway_table() -> Value {
             {
                 "key": "bridge",
                 "label": Role::Bridge.label(),
-                "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다. 만드는 법은 docs/bridge-api.md에 있습니다.",
+                "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다.",
             },
             {
                 "key": "android",
                 "label": "안드로이드 기기",
-                "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다. 만드는 법은 docs/android-device-api.md에 있습니다.",
+                "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다.",
             },
             {
                 "key": "device",

@@ -81,7 +81,7 @@
             <Confirm
               action={`/expressions/${e.id}/delete`}
               label="지우기"
-              question={`목록에서 지웁니다. 예전 메시지가 깨지지 않게 그림은 ${rules.keep_days}일 동안 남습니다.`}
+              question={`목록에서 지웁니다. 그림은 ${rules.keep_days}일 동안 남습니다.`}
               confirmLabel="지우기"
               danger
             />
@@ -118,12 +118,11 @@
 
 <Page
   title="이모지·스티커"
-  desc="전용 앱에서 Lucia와 주고받는 이모지와 스티커를 관리합니다. Lucia는 여기 적힌 이름과 설명을 보고 고릅니다."
+  desc="전용 앱에서 Lucia와 주고받는 이모지와 스티커입니다."
 >
   {#if catalog === null}
     <Callout tone="muted">
       <strong>이 데몬은 이모지·스티커를 다루지 않습니다.</strong>
-      접속 API가 준비되면 여기에 목록이 나옵니다.
     </Callout>
   {:else}
     <Jump
@@ -141,7 +140,7 @@
       {@render list('sticker', 'stickers', catalog.stickers, '스티커가 아직 없습니다.')}
 
       <Section id="categories" title="분류" icon="list" hint={`${catalog.categories.length}개 · ${rules.max_categories}개까지`}>
-        {#snippet lead()}앱의 고르기 화면에서 묶음(탭)으로 보입니다. 순서 숫자가 작은 것이 앞에 옵니다.{/snippet}
+        {#snippet lead()}순서 숫자가 작은 것이 앞에 옵니다.{/snippet}
         {#if catalog.categories.length === 0}
           <Empty>분류가 아직 없습니다.</Empty>
         {:else}
@@ -157,7 +156,7 @@
                 <Confirm
                   action={`/expressions/categories/${cat.id}/delete`}
                   label="지우기"
-                  question="분류를 지웁니다. 이 분류의 이모지·스티커는 지워지지 않고 분류 없음이 됩니다."
+                  question="분류를 지웁니다. 이 분류의 이모지·스티커는 분류 없음이 됩니다."
                   confirmLabel="지우기"
                   danger
                 />
@@ -196,7 +195,7 @@
       </Section>
 
       <Section id="expr-add" title="새로 올리기" icon="upload">
-        {#snippet lead()}그림은 고치지 않고 검사만 합니다. 이모지는 PNG·WebP·GIF, 정사각형, 한 변 32~256px(128 권장), {kib('emoji')}까지. 스티커는 PNG·APNG·WebP·GIF, 정사각형, 한 변 160~640px(320 권장), {kib('sticker')}까지.{/snippet}
+        {#snippet lead()}이모지는 PNG·WebP·GIF, 정사각형, 한 변 32~256px(128 권장), {kib('emoji')}까지. 스티커는 PNG·APNG·WebP·GIF, 정사각형, 한 변 160~640px(320 권장), {kib('sticker')}까지.{/snippet}
         <ActionForm action="/expressions/add" multipart>
           <SelectField
             label="종류"
@@ -209,7 +208,7 @@
           <TextField label="그림 파일" type="file" name="file" accept="image/png,image/apng,image/webp,image/gif" required />
           <TextField
             label="이름"
-            help="이모지는 영문 소문자·숫자·_ 로 2~32자(글에 :이름: 으로 씁니다). 스티커는 2~30자(한국어 가능). 올린 뒤에는 바꿀 수 없습니다."
+            help="이모지는 영문 소문자·숫자·_ 로 2~32자. 스티커는 2~30자(한국어 가능). 올린 뒤에는 바꿀 수 없습니다."
             name="name"
             required
             maxlength={32}
@@ -218,7 +217,7 @@
           />
           <TextField
             label="보이는 이름(이모지만)"
-            help="앱의 고르기 화면에 보입니다. 한국어로 적어도 됩니다."
+            help="앱의 고르기 화면에 보입니다."
             name="label"
             maxlength={32}
             autocomplete="off"
@@ -234,7 +233,7 @@
           />
           <TextField
             label="태그"
-            help="쉼표로 나눕니다. 10개까지, 각 20자까지. 앱에서 찾을 때 씁니다."
+            help="쉼표로 나눕니다. 10개까지, 각 20자까지."
             name="tags"
             autocomplete="off"
             placeholder="예: 웃음, 좋아, 기쁨"
@@ -242,12 +241,6 @@
           <SelectField label="분류" name="category" options={categoryOptions} />
           <Button type="submit" variant="primary" icon="upload">올리기</Button>
         </ActionForm>
-        <Disclosure summary="Lucia에게 맡기기">
-          <p>
-            대화에서 그림을 붙이고 "이걸 이모지로 추가해 줘"라고 하면 Lucia가 같은 목록에 등록합니다. 사진처럼 규격에 맞지 않는 그림은 Lucia가
-            스크립트로 줄이고 PNG로 바꾼 뒤 등록합니다.
-          </p>
-        </Disclosure>
       </Section>
     </Columns>
   {/if}

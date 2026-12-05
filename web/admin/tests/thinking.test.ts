@@ -4,7 +4,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PageData } from '../src/lib/types';
 import type { ExtraThinkingThinking } from '../src/lib/types.gen';
-import { clear, page, render } from './helpers';
+// 화면 부품의 내용을 보므로 탭으로 나누지 않고 통째로 그린다(결정 0083). 메뉴·탭은 renderTab으로 본다.
+import { clear, page, render as renderTab, renderWhole as render } from './helpers';
 
 afterEach(clear);
 
@@ -411,7 +412,7 @@ describe('생각 화면: 숙고의 문지기와 숙고가 건 말', () => {
     const group = [...form.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent?.trim() === '숙고의 문지기');
     expect(group, '숙고의 문지기 구역').toBeDefined();
     expect([...group!.querySelectorAll('input')].map((i) => i.name)).toEqual(['theta_wake']);
-    expect(group!.textContent).toContain('숙고가 켜져 있을 때 생각 틱이 Lucia를 깨울지 거르는 점수의 문턱입니다.');
+    expect(group!.textContent).toContain('숙고가 켜져 있을 때 이 점수를 넘는 계기가 깨움이 됩니다.');
     expect(group!.textContent).toContain('비우면 지금 값을 그대로 둡니다.');
     // 말하기·급함·보류의 순서 안내는 그대로 세 칸에만 걸린다.
     const order = [...form.querySelectorAll('fieldset')].find((f) => f.querySelector('legend')?.textContent?.trim() === '임계값')!;

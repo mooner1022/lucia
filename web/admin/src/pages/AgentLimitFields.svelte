@@ -18,7 +18,7 @@
 
 <TextField
   label="일 하나의 예산(달러)"
-  help={`맡긴 일 하나가 쓸 수 있는 비용입니다. ${limits.room_budget_usd.min}~${limits.room_budget_usd.max}.`}
+  help={`${limits.room_budget_usd.min}~${limits.room_budget_usd.max}.`}
   type="number"
   name="room_budget_usd"
   step="any"
@@ -30,7 +30,7 @@
 />
 <TextField
   label="일 하나의 시간(초)"
-  help={`맡긴 일 하나가 돌 수 있는 시간입니다. ${limits.run_timeout_secs.min}~${limits.run_timeout_secs.max}.`}
+  help={`${limits.run_timeout_secs.min}~${limits.run_timeout_secs.max}.`}
   type="number"
   name="run_timeout_secs"
   min={limits.run_timeout_secs.min}
@@ -41,7 +41,7 @@
 />
 <TextField
   label="하루 예산(달러)"
-  help={`이 에이전트가 하루에 쓸 수 있는 비용입니다. 비우면 하루 한도를 두지 않습니다. ${limits.daily_budget_usd.min}~${limits.daily_budget_usd.max}.`}
+  help={`비우면 하루 한도를 두지 않습니다. ${limits.daily_budget_usd.min}~${limits.daily_budget_usd.max}.`}
   type="number"
   name="daily_budget_usd"
   step="any"

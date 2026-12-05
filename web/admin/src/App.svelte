@@ -1,18 +1,19 @@
 <script lang="ts">
   import { app, load } from './lib/app.svelte';
-  import { isWide, pageFor } from './pages';
+  import { draw, isWide } from './pages';
   import Standalone from './standalone/Standalone.svelte';
   import { Button, Callout, Shell, Solo, Text } from './ui';
 </script>
 
 {#if app.data?.kind === 'page'}
   {@const data = app.data}
-  {@const View = pageFor(data)}
+  {@const drawn = draw(data)}
+  {@const View = drawn.component}
   <Shell {data} wide={isWide(data)}>
     {#key app.version}
       <!-- 화면 하나를 그리다 오류가 나도 틀(메뉴, 로그아웃)은 남긴다. 다른 화면으로 갈 수 있어야 한다. -->
       <svelte:boundary onerror={(error) => console.error(error)}>
-        <View {data} />
+        <View {...drawn.props} />
         {#snippet failed(error)}
           <Callout tone="bad" title="이 화면을 그리지 못했습니다." role="alert">
             <p>{error instanceof Error ? error.message : String(error)}</p>

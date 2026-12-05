@@ -26,8 +26,8 @@
     Time,
   } from '../ui';
 
-  // 시스템: 먼저 실행 환경 점검(문제가 있으면 구역이 붉게 보인다), 상주 세션의 맥락과 기억, 백업, 사용량,
-  // 마지막으로 정기 루틴 표. 보기 위주이고 설정은 설정 화면에 있다. 지금 실행(정리, 백업, 다시 점검)만 여기서 누른다.
+  // 시스템(결정 0083: 탭 개요·세션·사용량·루틴이 이 화면의 구역을 나눠 보인다): 실행 환경 점검, 상주 세션의 맥락과 기억,
+  // 백업, 사용량, 지금 실행, 정기 루틴 표.
   let { data }: { data: PageData } = $props();
   const s = $derived(data.snapshot);
 
@@ -67,14 +67,13 @@
     <Confirm
       action="/run/compact"
       label="지금 정리"
-      question="대화를 요약해 줄입니다(모델 1회). 실패하면 새 세션으로 넘어가고, 기억과 최근 대화로 이어 갑니다."
+      question="대화를 요약해 줄입니다(모델 1회). 실패하면 새 세션으로 넘어갑니다."
       confirmLabel="정리하기"
     />
-    <Text size="sm" tone="muted">기억 항목은 기억 화면에서 봅니다.</Text>
   </Cluster>
 {/snippet}
 
-<Page title="시스템" desc="실행 환경 점검, 상주 세션과 기억, 백업, 정기 루틴, 사용량을 봅니다.">
+<Page title="시스템">
   <Columns>
     <Section id="checks" title="실행 환경 점검" icon="server" hint={checksHint} tone={failed > 0 ? 'bad' : 'ok'}>
       {#snippet end()}<PostButton action="/checks/refresh" icon="refresh">다시 점검</PostButton>{/snippet}
@@ -87,7 +86,7 @@
           {/each}
         </Items>
         {#if s.checks_at !== null}
-          <Text size="sm" tone="muted" block>마지막 점검 <Time at={s.checks_at} /> · 10분마다 자동으로 다시 합니다.</Text>
+          <Text size="sm" tone="muted" block>마지막 점검 <Time at={s.checks_at} /></Text>
         {/if}
       {/if}
     </Section>
@@ -107,7 +106,7 @@
           />
           <Text size="sm" tone="muted" block>
             {#if s.compact_at_tokens !== null}
-              이만큼 차면 자동으로 정리(compact)합니다. 한동안 조용해도 정리합니다.
+              이만큼 차면 자동으로 정리합니다.
             {:else}
               이만큼 차면 새 세션으로 교대합니다.
             {/if}
@@ -121,7 +120,7 @@
           </KVRow>
         </KV>
       {:else}
-        <Empty>상주 세션이 아직 없습니다. 첫 대화에서 만들어집니다.</Empty>
+        <Empty>상주 세션이 아직 없습니다.</Empty>
       {/if}
       <KV>
         <KVRow label="기억 항목">
@@ -168,10 +167,38 @@
         {@render usageRow('비용', usd(s.today.cost_usd), usd(s.week.cost_usd), false)}
       </Table>
       <Text size="sm" tone="muted" block>
-        모델 없이 끝난 실행(바뀐 게 없는 브리핑, 사전 체크)도 실행 수에 들어갑니다. 구독에서는 요금 대신 사용량 한도에서 차감됩니다.
+        구독에서는 요금 대신 사용량 한도에서 차감됩니다.
       </Text>
     </Section>
   </Columns>
+
+  <!-- 지금 실행: 루틴과 같은 작업을 큐에 넣는다. 각 줄에 마지막 결과를 보인다(결정 0083: 홈에서 옮겼다). -->
+  <Section id="run-now" title="지금 실행" icon="play" hint="작업 큐에서 차례로 실행">
+    <Items>
+      <Item title="사전 체크">
+        <p>캘린더·메일의 새 변화를 확인합니다.</p>
+        <LastRun run={s.last_precheck} />
+        {#snippet end()}<PostButton action="/run/precheck" icon="refresh">확인</PostButton>{/snippet}
+      </Item>
+      <Item title="브리핑">
+        <p>바뀐 것이 있으면 Discord로 브리핑을 보냅니다.</p>
+        <LastRun run={s.last_briefing} />
+        {#snippet end()}<PostButton action="/run/briefing" icon="play">보내기</PostButton>{/snippet}
+      </Item>
+      <Item title="세션 정리(compact)">
+        <p>상주 세션의 대화를 요약해 줄입니다.</p>
+        <LastRun run={s.last_compact} />
+        {#snippet end()}
+          <Confirm action="/run/compact" label="정리" question="대화를 요약해 줄입니다(모델 1회)." confirmLabel="정리하기" />
+        {/snippet}
+      </Item>
+      <Item title="세션 기록 백업">
+        <p>VM 안의 대화 기록을 서버로 복사합니다.</p>
+        <LastRun run={s.last_backup} />
+        {#snippet end()}<PostButton action="/run/backup" icon="archive">백업</PostButton>{/snippet}
+      </Item>
+    </Items>
+  </Section>
 
   <Section id="schedules" title="정기 루틴" icon="clock" hint="데몬이 정해진 때에 도는 일">
     {#if s.schedules.length === 0}
@@ -190,6 +217,6 @@
         {/each}
       </Table>
     {/if}
-    <Text size="sm" tone="muted" block>사용자가 만든 반복 루틴은 <a href={pathOf('automation')}>자동화</a>에서 다룹니다.</Text>
+    <Text size="sm" tone="muted" block>반복 루틴은 <a href={pathOf('automation')}>자동화</a>에서 다룹니다.</Text>
   </Section>
 </Page>

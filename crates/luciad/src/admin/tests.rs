@@ -388,9 +388,15 @@ async fn pages_need_login() {
         "/work",
         "/automation",
         "/browser",
-        "/settings",
-        "/settings/notify",
-        "/settings/work",
+        "/safety",
+        "/safety/limits",
+        "/connections/google",
+        "/work/settings",
+        "/work/followups",
+        "/autonomy/settings",
+        "/lessons",
+        "/files",
+        "/system/labs",
         "/browser/handover",
         "/skills",
         "/skills/x",
@@ -510,11 +516,22 @@ async fn logged_in_pages_render_and_flash_shows_once() {
         ("/activity?kind=mail", "activity", "/activity"),
         ("/system", "system", "/system"),
         ("/work", "work", "/work"),
+        ("/work/followups", "work", "/work"),
         ("/automation", "automation", "/automation"),
         ("/browser", "browser", "/browser"),
-        ("/settings", "safety", "/settings"),
-        ("/settings/notify", "notify", "/settings/notify"),
-        ("/settings/work", "tasks", "/settings/work"),
+        ("/safety", "safety", "/safety"),
+        ("/safety/egress", "safety", "/safety"),
+        ("/system/labs", "safety", "/safety"),
+        ("/connections/google", "notify", "/connections/google"),
+        ("/work/settings", "tasks", "/work/settings"),
+        ("/files", "tasks", "/work/settings"),
+        ("/system/archive", "tasks", "/work/settings"),
+        ("/autonomy/ledger", "autonomy", "/autonomy"),
+        ("/safety/frame", "autonomy", "/autonomy"),
+        ("/lessons", "dreams", "/dreams"),
+        ("/activity/approvals", "activity", "/activity"),
+        ("/activity/programs", "automation", "/automation"),
+        ("/character/model", "character", "/character"),
         ("/memory?q=%EA%B8%B0", "memory", "/memory"),
         ("/skills", "skills", "/skills"),
         ("/expressions", "expressions", "/expressions"),
@@ -2257,9 +2274,11 @@ async fn site_login_link_works_once_without_a_session() {
         "/browser",
         "/logins",
         "/autonomy",
-        "/settings",
-        "/settings/notify",
-        "/settings/work",
+        "/autonomy/settings",
+        "/safety",
+        "/connections/google",
+        "/work/settings",
+        "/system/routines",
     ] {
         let status = render_within(f.state.clone(), page, 5)
             .unwrap_or_else(|| panic!("{page}: 화면이 끝나지 않는다(저장소 잠금 교착)"));
@@ -2846,8 +2865,8 @@ async fn limits_and_followup_cancel_from_the_dashboard() {
             &format!("csrf={CSRF}&daily=2.5&weekly=&quiet=23%3A00-07%3A00"),
         ))
         .await;
-    assert_eq!(location(&r), "/settings");
-    let v = page_json(&f, "/settings").await;
+    assert_eq!(location(&r), "/safety");
+    let v = page_json(&f, "/safety").await;
     assert_eq!(v["snapshot"]["daily_cap"], 2.5);
     assert!(v["snapshot"]["weekly_cap"].is_null());
     assert_eq!(v["snapshot"]["quiet_hours"], "23:00-07:00");
@@ -4355,7 +4374,7 @@ async fn code_mode_is_switched_from_the_dashboard() {
     assert_eq!(setting(policy::ENABLED_KEY), None);
     assert_eq!(setting(policy::CONFIRMED_KEY), None);
     assert_eq!(active().as_deref(), Some("s-normal"));
-    let v = page_json(&f, "/settings").await;
+    let v = page_json(&f, "/safety").await;
     let ui = &v["snapshot"]["code_mode"]["ui"];
     assert_eq!(ui["state"], "off");
     assert_eq!(ui["can_enable"], true);
@@ -4375,7 +4394,7 @@ async fn code_mode_is_switched_from_the_dashboard() {
             .iter()
             .any(|a| a.kind == "code_mode" && a.summary.contains("켰다"))
     );
-    let v = page_json(&f, "/settings").await;
+    let v = page_json(&f, "/safety").await;
     let cm = &v["snapshot"]["code_mode"];
     assert_eq!(cm["choice"], true);
     assert_eq!(cm["ui"]["needs_confirm"], false);
@@ -4404,7 +4423,7 @@ async fn code_mode_is_switched_from_the_dashboard() {
     // 끄기는 늘 된다. 끈 뒤에는 다시 켤 수 있고, 확인은 다시 받지 않는다.
     f.send(code_mode_post("off", "")).await;
     assert_eq!(setting(policy::ENABLED_KEY).as_deref(), Some("off"));
-    let v = page_json(&f, "/settings").await;
+    let v = page_json(&f, "/safety").await;
     let cm = &v["snapshot"]["code_mode"];
     assert_eq!(cm["choice"], false);
     assert_eq!(cm["ui"]["state"], "off");
@@ -4423,7 +4442,7 @@ async fn code_mode_blocked_by_config_cannot_be_enabled() {
     let setting = |key: &str| f.state.store().setting(key).unwrap();
     assert_eq!(setting(policy::ENABLED_KEY), None);
     assert_eq!(setting(policy::CONFIRMED_KEY), None);
-    let v = page_json(&f, "/settings").await;
+    let v = page_json(&f, "/safety").await;
     let cm = &v["snapshot"]["code_mode"];
     assert_eq!(cm["config"], false);
     assert_eq!(cm["activation"]["blocked"], true);
@@ -4595,7 +4614,7 @@ async fn second_factor_is_set_up_at_home_and_used_outside() {
             &format!("csrf={CSRF}&back=/settings"),
         ))
         .await;
-    assert_eq!(location(&r), "/settings");
+    assert_eq!(location(&r), "/safety");
     let secret = f
         .state
         .totp_pending
@@ -4605,7 +4624,7 @@ async fn second_factor_is_set_up_at_home_and_used_outside() {
         .unwrap()
         .0
         .clone();
-    let v = page_json(&f, "/settings").await;
+    let v = page_json(&f, "/safety").await;
     let pending = &v["snapshot"]["access"]["totp_pending"];
     assert_eq!(pending[0], secret.as_str(), "설정 중에만 키가 실린다");
     assert!(pending[1].as_str().unwrap().starts_with("otpauth://totp/"));
@@ -4632,7 +4651,7 @@ async fn second_factor_is_set_up_at_home_and_used_outside() {
     ))
     .await;
     assert!(f.state.creds.exists(crate::totp::CREDENTIAL), "켜졌다");
-    let page = body_text(f.send(get("/settings", true)).await).await;
+    let page = body_text(f.send(get("/safety", true)).await).await;
     assert!(!page.contains(&secret), "다시 보이지 않는다");
     let v: Value = serde_json::from_str(&page).unwrap();
     assert!(v["snapshot"]["access"]["totp_pending"].is_null());
@@ -5110,7 +5129,7 @@ async fn kept_files_are_listed_downloaded_and_released() {
     files
         .keep(&made.id, "분기 보고서", "<b>3분기</b>", Utc::now())
         .unwrap();
-    let v = page_json(&f, "/settings/work").await;
+    let v = page_json(&f, "/work/settings").await;
     let kept = v["snapshot"]["kept_files"].as_array().unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0]["title"], "분기 보고서");
@@ -5156,9 +5175,9 @@ async fn kept_files_are_listed_downloaded_and_released() {
             &form(&[("csrf", CSRF), ("back", "/settings/work")]),
         ))
         .await;
-    assert_eq!(location(&r), "/settings/work");
+    assert_eq!(location(&r), "/work/settings", "옛 주소는 새 탭으로");
     assert!(files.kept().is_empty());
-    let v = page_json(&f, "/settings/work").await;
+    let v = page_json(&f, "/work/settings").await;
     assert!(flash_text(&v).contains("보관함에서 뺐습니다"), "{v}");
     assert!(v["snapshot"]["kept_files"].as_array().unwrap().is_empty());
 }
@@ -6177,4 +6196,46 @@ async fn autonomy_zone_forms_create_override_review_close_and_set_narrowing() {
         flash_text(&v)
     );
     assert_eq!(v["extra"]["zones"]["count"], 0);
+}
+
+/// 결정 0083: 옛 설정 주소는 새 탭으로 넘기고(질의는 그대로), 화면 자료에 카테고리·탭이 실린다.
+#[tokio::test]
+async fn categories_route_tabs_and_move_old_addresses() {
+    let f = fixture().await;
+    f.log_in();
+    for (from, to) in [
+        ("/settings", "/safety"),
+        ("/settings/notify", "/connections/google"),
+        ("/settings/work?x=1", "/work/settings?x=1"),
+    ] {
+        // 브라우저가 직접 열면 틀이 뜨고, 틀이 같은 주소를 JSON으로 물으면 새 주소로 가라고 답한다.
+        let v = json(f.send(get(from, true)).await).await;
+        assert_eq!(v["redirect"], to, "{from}");
+    }
+    // 모든 탭이 화면 자료로 답하고, 그 탭의 자리가 실린다.
+    for c in super::categories::CATEGORIES {
+        for t in c.tabs {
+            let v = page_json(&f, t.path).await;
+            assert_eq!(v["nav"]["category"], c.key, "{}", t.path);
+            assert_eq!(v["nav"]["tab"], t.key, "{}", t.path);
+            assert_eq!(v["nav"]["detail"], false, "{}", t.path);
+            assert_eq!(v["categories"].as_array().unwrap().len(), 8, "{}", t.path);
+        }
+    }
+    // 항목 세부는 그 탭 아래다(없는 항목도 자리는 같다). 홈은 카테고리가 없다.
+    let v = json(f.send(get("/memory/x", true)).await).await;
+    assert_eq!(v["nav"]["category"], "memory");
+    assert_eq!(v["nav"]["detail"], true);
+    assert!(page_json(&f, "/").await["nav"].is_null());
+    // 자율 › 설정은 생각·꿈의 자료를 함께 싣는다.
+    let v = page_json(&f, "/autonomy/settings").await;
+    assert!(v["extra"]["parts"]["thinking"].is_object());
+    assert!(v["extra"]["parts"]["dreams"].is_object());
+    // 돌아갈 화면에 탭 주소를 받는다(목록 밖은 홈).
+    assert_eq!(
+        super::snapshot::back_path(Some("/autonomy/ledger")),
+        "/autonomy/ledger"
+    );
+    assert_eq!(super::snapshot::back_path(Some("/autonomy/nope")), "/");
+    assert_eq!(super::snapshot::back_path(Some("/settings")), "/safety");
 }

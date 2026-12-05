@@ -36,7 +36,6 @@
 
     <Section id="room-state" title="방" icon="send" tone={r.status === 'failed' ? 'bad' : undefined}>
       {#snippet end()}<Badge tone={toneOf(r.status_tone)}>{r.status_label}</Badge>{/snippet}
-      {#snippet lead()}지금은 들여다보기와 멈추기만 할 수 있습니다. 에이전트는 사용자와 직접 말하지 않고, 사용자에게 가는 말은 Lucia가 전합니다.{/snippet}
       {#snippet foot()}
         {#if x.actions.can_stop}
           <Cluster justify="between">
@@ -71,9 +70,7 @@
     </Section>
 
     <Section id="room-messages" title="말" icon="chat" hint={`${x.messages.length}개`}>
-      {#snippet lead()}
-        Lucia와 에이전트 사이의 말입니다. 진행 알림은 접어 둡니다.{#if externalNote}{' '}{externalNote}{/if}
-      {/snippet}
+      {#snippet lead()}{#if externalNote}{externalNote}{/if}{/snippet}
       {#if x.earlier_href}
         <Cluster><Button href={x.earlier_href} size="sm">앞의 말 더 보기</Button></Cluster>
       {/if}
@@ -122,7 +119,7 @@
 {:else}
   <Page title="대화" back={{ href: '/rooms', label: '대화' }}>
     <Section id="room-missing" title="찾을 수 없음">
-      <Empty>없는 대화방입니다. 주소의 방 아이디를 확인해 주세요.</Empty>
+      <Empty>없는 대화방입니다.</Empty>
     </Section>
   </Page>
 {/if}

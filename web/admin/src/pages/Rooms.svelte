@@ -2,7 +2,7 @@
   import { usd } from '../lib/format';
   import type { PageData, Tone } from '../lib/types';
   import type { ExtraRoomsList } from '../lib/types.gen';
-  import { Badge, Button, Cluster, Disclosure, Empty, Item, Items, Page, Picture, Section, Tabs, Text, Time } from '../ui';
+  import { Badge, Button, Cluster, Empty, Item, Items, Page, Picture, Section, Tabs, Text, Time } from '../ui';
 
   // 대화방 목록(결정 0077 단계 3): 열린 방 먼저, 그다음 최근. 거르기(상태·에이전트)와 쪽 길은 모두 데몬이 준 주소다.
   // 이름·결·설명은 데몬의 값을 그대로 쓴다. 사용자가 끼어드는 한마디·참여는 아직 없다(단계 5).
@@ -14,13 +14,14 @@
 
 <Page title="대화">
   {#snippet lead()}
-    Lucia와 다른 에이전트가 일을 두고 주고받은 말입니다. 에이전트는 사용자와 직접 말하지 않습니다. 지금은 들여다보기와 멈추기만 할 수 있습니다.
+    Lucia와 다른 에이전트가 일을 두고 주고받은 말입니다.
   {/snippet}
   {#snippet tabs()}
     <Tabs label="방 상태" items={x.filter.states.map((s) => ({ href: s.href, label: s.label, current: s.current }))} />
   {/snippet}
 
   <Section id="room-list" title="대화방" icon="send" hint={x.pager.range_label}>
+    {#snippet lead()}열린 방은 {x.limits.open_max}개까지, 방 하나에서 도는 차례는 {x.limits.turns_max}번까지입니다. {x.limits.stale_days}일 동안 움직임이 없는 방은 닫힙니다.{/snippet}
     {#if x.filter.agents.length > 1}
       <Tabs label="에이전트" items={x.filter.agents.map((a) => ({ href: a.href, label: a.label, current: a.current }))} />
     {/if}
@@ -32,7 +33,7 @@
         <Empty>고른 조건에 맞는 방이 없습니다.</Empty>
         <Cluster><Button href={x.filter.clear_href} size="sm">모든 방 보기</Button></Cluster>
       {:else}
-        <Empty>아직 대화방이 없습니다. Lucia가 다른 에이전트에게 일을 맡기거나 물으면 여기에 방이 생깁니다.</Empty>
+        <Empty>아직 대화방이 없습니다.</Empty>
       {/if}
     {:else}
       <Items>
@@ -71,12 +72,4 @@
     {/snippet}
   </Section>
 
-  <Disclosure summary="대화방은 이렇게 돕니다">
-    <p>방 하나는 Lucia와 다른 에이전트 하나가 일 하나를 두고 주고받는 자리입니다. 에이전트의 보고는 Lucia가 받아 판단하고, 사용자에게 전할지는 Lucia가 정합니다.</p>
-    <p>
-      열린 방은 한꺼번에 {x.limits.open_max}개까지이고, 방 하나에서 에이전트가 도는 차례는 {x.limits.turns_max}번까지입니다. 에이전트의 말로 Lucia를 깨우는 것은 하루
-      {x.limits.daily_wakes_max}번까지이고, {x.limits.stale_days}일 동안 움직임이 없는 방은 닫힙니다.
-    </p>
-    <p>방을 멈추면 도는 차례가 바로 끝나고, 이어진 작업도 그만둡니다. 다시 시키려면 Lucia에게 말합니다.</p>
-  </Disclosure>
 </Page>

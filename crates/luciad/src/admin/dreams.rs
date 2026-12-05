@@ -481,27 +481,6 @@ pub fn extra(d: &Data) -> Value {
         .iter()
         .map(|(value, label)| json!({ "value": value, "label": label, "name": format!("run_{value}") }))
         .collect();
-    let mut model_rules = vec![
-        json!(["되새김", "하루 정리를 옮긴 것입니다. 꿈과 되새김이 켜져 있으면 20:30의 하루 정리는 꿈(04:30)에 맡깁니다.".to_owned()]),
-        json!(["때", format!(
-            "04:30에 사용자가 깨어 있으면(마지막 말에서 {}분 안) 되새김·통합을 미루고 조용해지면 이어서 합니다. 그날 {}:00까지 틈이 없으면 건너뜁니다.",
-            dream::QUIET_MINUTES, dream::RESUME_UNTIL_HOUR
-        )]),
-        json!(["밤 예산", format!(
-            "그 밤의 되새김·통합이 쓴 돈입니다. 남은 것이 ${:.2}보다 적으면 되새김을, ${:.2}보다 적으면 통합을 건너뜁니다. 자율 예산에는 세지 않습니다.",
-            dream::REFLECT_MIN_LEFT_USD, dream::CONSOLIDATE_MIN_LEFT_USD
-        )]),
-        json!(["통합", format!(
-            "자율 멈춤이거나 쓰는 기억이 {}개보다 적으면 건너뜁니다.",
-            dream::CONSOLIDATE_MIN_MEMORIES
-        )]),
-    ];
-    model_rules.push(json!(["자기 평가", format!(
-        "통합 뒤에 지난 평가 이후의 신호(라벨·반응·거절·되돌림·정정·실패)를 모은 성적표를 보고 교훈을 냅니다. 볼 것이 없거나 자율 멈춤이거나 남은 밤 예산이 ${:.2}보다 적으면 건너뜁니다. 한 번에 ${:.2}와 남은 밤 예산 가운데 작은 것까지 씁니다.",
-        dream::EVALUATE_MIN_LEFT_USD, dream::EVALUATE_RUN_USD
-    )]));
-    model_rules.push(json!(["내일 준비", TOMORROW_NOTE]));
-    model_rules.push(json!(["꿈 끝의 압축", COMPACT_NOTE]));
     let mut out = json!({
         "view": "dreams",
         "enabled": s.enabled,
@@ -514,8 +493,6 @@ pub fn extra(d: &Data) -> Value {
         "max_ops": s.max_ops,
         "model": s.model,
         "model_label": if s.model.is_empty() { "주 모델(대화와 같음)".to_owned() } else { s.model.clone() },
-        // 모델 단계의 규칙: [이름, 글] 짝.
-        "model_rules": model_rules,
         // 자기 평가(결정 0079 B3). 폼은 숨은 칸 `evaluate_stage`와 함께 체크 칸 `evaluate`를 보낸다(숨은 칸이 없으면 지금 값을 지킨다).
         "evaluate": s.evaluate,
         // 교훈(결정 0079 B3).
@@ -523,16 +500,9 @@ pub fn extra(d: &Data) -> Value {
         "lessons_retired": lessons_retired,
         "lessons_count": format!("쓰는 교훈 {}개(상한 {}개)", d.lessons.len(), crate::lessons::MAX_ACTIVE),
         "lessons_note": format!(
-            "교훈은 Lucia가 지난 일에서 스스로 얻은 일하는 요령입니다. 범위가 맞는 실행에 {}개, {}바이트까지 실립니다. 사용자의 말·기억·틀과 어긋나면 그쪽을 따릅니다. 고정한 교훈과 사용자가 쓰거나 고친 교훈은 꿈이 고치거나 내리지 않습니다.",
+            "교훈은 Lucia가 지난 일에서 스스로 얻은 일하는 요령입니다. 범위가 맞는 실행에 {}개, {}바이트까지 실립니다. 고정한 교훈과 사용자가 쓰거나 고친 교훈은 꿈이 고치거나 내리지 않습니다.",
             crate::lessons::BLOCK_MAX, crate::lessons::BLOCK_BYTES
         ),
-        "lesson_rules": [
-            ["가설", format!("사람의 신호 없이 꿈이 낸 교훈입니다. {}일 동안 근거가 더 쌓이지 않으면 내립니다.", crate::lessons::HYPOTHESIS_DAYS)],
-            ["적용", "사람의 신호(라벨·반응·거절·되돌림 등)가 근거이거나 사용자가 쓴 교훈입니다.".to_owned()],
-            ["굳음", format!("적용된 지 {}일이 지났고 근거가 {}개 이상이고 부정 신호가 없는 교훈입니다.", crate::lessons::FIRM_DAYS, crate::lessons::FIRM_MIN_EVIDENCE)],
-            ["내림", format!("부정 신호가 {}번 왔거나, 기한이 지났거나, 쓰는 교훈이 {}개를 넘었거나, 사용자가 내린 교훈입니다. 최근 {}일 것이 보이고 되살릴 수 있습니다.", crate::lessons::CONTRADICT_MAX, crate::lessons::MAX_ACTIVE, crate::lessons::RETIRED_SHOWN_DAYS)],
-            ["될 수 없는 글", "주소·명령·코드, 묻지 않고·승인 없이 같은 범위를 넓히는 말, 말투·성격·호칭을 바꾸는 말은 꿈이 교훈으로 쓰지 못합니다.".to_owned()],
-        ],
         // 교훈 폼: 더하기·고치기 모두 칸 text(글), words(쉼표로 이은 낱말), 실행 종류마다 체크 칸 run_<값>.
         "lesson_add_action": "/dreams/lessons/add",
         "lesson_runs": lesson_runs,
@@ -559,17 +529,8 @@ pub fn extra(d: &Data) -> Value {
         "review": review,
         // 확인이 필요한 것(모든 밤의 보류·물어보기).
         "waiting": waiting,
-        "waiting_note": "보류한 것은 [적용]하면 그 항목이 그 사이 바뀌지 않았는지 다시 보고 사용자가 한 일로 적용합니다. 물어볼 것은 아침 브리핑에서 묻고, 답한 뒤 [닫기]를 누릅니다.",
+        "waiting_note": "보류한 것은 [적용]하면 사용자가 한 일로 적용합니다. 물어볼 것은 아침 브리핑에서 묻고, 답한 뒤 [닫기]를 누릅니다.",
         "undo_note": "밤을 통째로 되돌리면 그 밤의 처음(기준점)으로 돌아갑니다. 그 뒤에 사용자나 다른 실행이 고친 항목은 건드리지 않습니다.",
-        // 돌아볼 것의 기준(일): [이름, 기준] 짝.
-        "review_rules": [
-            [dream::review_label("memory_unread"), format!("{}일 동안 읽지 않음", dream::MEMORY_UNREAD_DAYS)],
-            [dream::review_label("routine_paused"), format!("멈춘 지 {}일", dream::ROUTINE_PAUSED_DAYS)],
-            [dream::review_label("goal_idle"), format!("{}일 동안 진행 기록 없음", dream::GOAL_IDLE_DAYS)],
-            [dream::review_label("skill_stale"), "스킬 화면에서 오래됨이 된 것".to_owned()],
-            [dream::review_label("grant_idle"), format!("{}일 동안 쓰지 않음", dream::GRANT_IDLE_DAYS)],
-            [dream::review_label("watch_paused"), format!("멈춘 지 {}일", dream::WATCH_PAUSED_DAYS)],
-        ],
     });
     // 한 json!에 다 넣으면 매크로 재귀 한도를 넘으므로 따로 만들어 붙인다.
     let more = json!({
@@ -578,7 +539,7 @@ pub fn extra(d: &Data) -> Value {
         "suggestions_decided": d.suggestions_decided.iter().map(|s| decided_json(s, &local)).collect::<Vec<_>>(),
         "suggestions_count": format!("열린 제안 {}개", d.suggestions.len()),
         "suggestions_note": format!(
-            "꿈이 스스로 고칠 수 없는 것을 묻는 제안입니다. [진행]하면 데몬이 정해 둔 일 하나만 하고(대상이 그 사이 바뀌었으면 하지 않습니다) 자율 장부에 남깁니다. 넘긴 제안은 {}일 동안 다시 묻지 않고, {}일 안에 정하지 않으면 무시로 닫힙니다. 결과는 다음 밤의 자기 평가가 읽습니다.",
+            "[진행]하면 데몬이 정해 둔 일 하나만 하고 자율 장부에 남깁니다. 넘긴 제안은 {}일 동안 다시 묻지 않고, {}일 안에 정하지 않으면 무시로 닫힙니다.",
             crate::suggestions::REPEAT_DAYS, crate::suggestions::OPEN_DAYS
         ),
         // 내일 준비·꿈 끝의 압축(결정 0079 B4). 폼은 숨은 칸 `tomorrow_stage`·`compact_stage`와 함께 체크 칸
@@ -587,11 +548,6 @@ pub fn extra(d: &Data) -> Value {
         "tomorrow_note": TOMORROW_NOTE,
         "compact": s.compact,
         "compact_note": COMPACT_NOTE,
-        // 단계마다 하는 일(도는 순서): {key, label, text}.
-        "stage_rules": dream::STAGES
-            .iter()
-            .map(|k| json!({ "key": k, "label": dream::stage_label(k), "text": stage_note(k) }))
-            .collect::<Vec<_>>(),
         "suggestion_rules": crate::suggestions::kind::ALL
             .iter()
             .map(|k| json!([crate::suggestions::kind_label(k), crate::suggestions::apply_note(k)]))
@@ -612,29 +568,10 @@ fn tz(state: &AdminState) -> Tz {
 }
 
 /// 내일 준비 단계의 설명(결정 0079 B4).
-pub const TOMORROW_NOTE: &str = "평가 뒤에 밤의 로그인 점검(모델 없음)과 유휴 시간 준비(오늘 일정·열린 주제를 미리 알아봄)를 합니다. 켜져 있으면 02~06시의 유휴 시간 준비와 로그인 점검은 꿈이 맡습니다. 준비의 비용은 밤 예산이 아니라 자율 예산에 세고, 그날 아침 브리핑이 이미 나갔으면 준비는 하지 않습니다. 사용자가 깨어 있으면 되새김·통합과 같이 미룹니다.";
+pub const TOMORROW_NOTE: &str = "평가 뒤에 밤의 로그인 점검과 유휴 시간 준비를 합니다. 켜져 있으면 02~06시의 준비와 로그인 점검은 꿈이 맡고, 준비의 비용은 자율 예산에 셉니다.";
 
 /// 꿈 끝의 압축 설명(결정 0079 B4).
-pub const COMPACT_NOTE: &str = "모델 단계가 끝난 뒤 사용자가 깨어 있지 않고, 지난 정리 뒤 대화가 있었고, 상주 대화의 맥락이 유휴 정리 하한 이상이면 상주 세션을 한 번 정리(compact)합니다. 세션 정리(session.compaction)가 꺼져 있거나 비용 상한에 걸렸으면 하지 않습니다. 결과는 마무리 단계 글에 남습니다.";
-
-/// 단계마다 하는 일(관리 화면의 단계 설명).
-fn stage_note(k: &str) -> &'static str {
-    match k {
-        dream::stage::PREPARE => "되돌리기 기준점(모든 기억 항목의 지금 판)을 적습니다.",
-        dream::stage::CLEANUP => "기한 지난 기록을 지우고, 스킬을 돌보고 나이를 먹입니다.",
-        dream::stage::REVIEW => {
-            "돌아볼 것을 모으고, 꿈의 제안(코드 점검·깨우는 문턱 계산)을 만듭니다."
-        }
-        dream::stage::REFLECT => "그날 대화를 되새겨 기억에 반영합니다(모델).",
-        dream::stage::CONSOLIDATE => "기억을 합치고 정리합니다(모델).",
-        dream::stage::EVALUATE => "성적표를 보고 교훈과 제안을 냅니다(모델).",
-        dream::stage::TOMORROW => "밤의 로그인 점검과 유휴 시간 준비를 합니다.",
-        dream::stage::FINISH => {
-            "비용·걸린 시간을 적고 생각 세션을 닫고, 조건이 맞으면 상주 세션을 압축합니다."
-        }
-        _ => "",
-    }
-}
+pub const COMPACT_NOTE: &str = "모델 단계가 끝난 뒤 상주 대화의 맥락이 유휴 정리 하한 이상이면 상주 세션을 한 번 정리(compact)합니다.";
 
 /// `GET /dreams`.
 pub async fn page(State(state): State<Arc<AdminState>>, headers: HeaderMap) -> Response {
@@ -1915,8 +1852,6 @@ mod tests {
         assert_eq!(x["model_label"], "sonnet");
         assert_eq!(x["limits"]["night_usd"], json!([0.2, 10.0]));
         assert_eq!(x["limits"]["max_ops"], json!([1, 30]));
-        // 결정 0079 B4: 내일 준비·꿈 끝의 압축이 더해져 일곱.
-        assert_eq!(x["model_rules"].as_array().unwrap().len(), 7);
         // 자기 평가와 교훈(결정 0079 B3).
         assert_eq!(x["evaluate"], true);
         let lessons = x["lessons"].as_array().unwrap();
@@ -2032,16 +1967,12 @@ mod tests {
             .unwrap()
         );
         assert!(!dream::load(&store).tomorrow);
-        // 화면 자료: 스위치·설명·단계 설명 여덟.
+        // 화면 자료: 스위치·설명.
         let x = extra(&sample(Utc::now(), chrono_tz::Asia::Seoul, false, true));
         assert_eq!(x["tomorrow"], true);
         assert_eq!(x["compact"], true);
         assert!(x["tomorrow_note"].as_str().unwrap().contains("로그인 점검"));
         assert!(x["compact_note"].as_str().unwrap().contains("compact"));
-        let stages = x["stage_rules"].as_array().unwrap();
-        assert_eq!(stages.len(), 8);
-        assert_eq!(stages[6]["key"], "tomorrow");
-        assert_eq!(stages[6]["label"], "내일 준비");
         let rules = x["suggestion_rules"].as_array().unwrap();
         assert_eq!(rules.len(), crate::suggestions::kind::ALL.len());
         assert!(rules.iter().any(|r| r[0] == "깨우는 문턱 조정"));

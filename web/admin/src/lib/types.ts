@@ -8,11 +8,31 @@ export interface Flash {
   text: string;
 }
 
-/** 홈의 "확인할 것" 한 줄. `page`는 가 볼 화면의 경로다. */
+/** "확인할 것" 한 줄(결정 0083: 데몬이 모은다). `page`는 가 볼 자리(탭 주소, 구역이면 `#id`), `category`·`tab`은 그 자리다. */
 export interface Notice {
   tone: Tone;
   text: string;
   page: string;
+  category: string | null;
+  tab: string | null;
+}
+
+/** 카테고리 하나의 요약(홈 격자의 타일, 메뉴 한 칸). 글과 결은 데몬이 정한다. */
+export interface CategorySummary {
+  key: string;
+  label: string;
+  icon: string;
+  path: string;
+  status: string;
+  tone: Tone;
+  attention: number;
+}
+
+/** 요청 주소의 자리. `detail`이면 탭 아래의 항목 세부(`/memory/<항목>` 등)다. */
+export interface NavAt {
+  category: string;
+  tab: string;
+  detail: boolean;
 }
 
 export type PageKey =
@@ -54,6 +74,10 @@ export interface PageData<Extra = unknown> {
   /** 화면마다 다른 덧붙임(기억 항목, 스킬, 캐릭터 파일, 넘겨받기 상태 …). */
   extra: Extra;
   notices: Notice[];
+  /** 이 주소의 카테고리·탭(홈은 null). */
+  nav: NavAt | null;
+  /** 카테고리 여덟 개의 요약(메뉴, 홈 격자). */
+  categories: CategorySummary[];
   overall: { tone: Tone; label: string };
   /** 승인 대기 건수(메뉴의 배지). */
   pending: number;

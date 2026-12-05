@@ -23,7 +23,7 @@
         <Confirm
           action={`/character/rev/${r.id}/restore`}
           label="이 내용으로 되돌리기"
-          question="지금 캐릭터 파일을 이 개정의 내용으로 바꿉니다. 지금 내용도 기록에 남습니다. 상주 대화에는 다음 세션 정리나 새 세션부터 적용됩니다."
+          question="지금 캐릭터 파일을 이 개정의 내용으로 바꿉니다. 지금 내용도 기록에 남습니다."
           confirmLabel="되돌리기"
         />
       {/if}

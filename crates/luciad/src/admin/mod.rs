@@ -12,11 +12,13 @@ mod addons;
 mod agents;
 mod asks;
 mod bounds;
+mod categories;
 mod derive;
 mod dreams;
 mod extra;
 #[cfg(test)]
 mod fixtures;
+mod hub;
 mod logins;
 mod logins_keep;
 mod ponder;
@@ -1280,6 +1282,7 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
         },
         addons: addons_view,
         agents_attention: agents::attention(&store),
+        hub: hub::counts(&store, tz, now),
         setup: snapshot::SetupView {
             dismissed: setup::dismissed(&store),
             config_path: state
@@ -1397,6 +1400,18 @@ async fn gather(state: &Arc<AdminState>) -> Snapshot {
 
 /// 로그인한 화면 하나의 데이터를 답한다(결정 0061: 그리는 것은 브라우저의 화면이다). 로그인하지 않았으면
 /// 로그인으로 가라고 답한다. `extra`는 화면마다 다른 덧붙임이다.
+/// 옛 주소를 새 탭으로 넘긴다(결정 0083, `categories::MOVED`). 질의는 그대로 붙인다.
+async fn moved(uri: axum::http::Uri) -> Response {
+    let to = categories::MOVED
+        .iter()
+        .find(|(from, _)| *from == uri.path())
+        .map_or("/", |(_, to)| *to);
+    match uri.query() {
+        Some(q) => Redirect::to(&format!("{to}?{q}")).into_response(),
+        None => Redirect::to(to).into_response(),
+    }
+}
+
 async fn show(state: &Arc<AdminState>, headers: &HeaderMap, page: Page, extra: Value) -> Response {
     let Some((sid, csrf, flash)) = current_session(state, headers) else {
         return Redirect::to("/login").into_response();
@@ -1421,7 +1436,16 @@ async fn show(state: &Arc<AdminState>, headers: &HeaderMap, page: Page, extra: V
                 crate::totp::otpauth_uri(secret, "관리 페이지"),
             )
         });
-    axum::Json(spa::page(page, &snapshot, &csrf, flash.as_ref(), extra)).into_response()
+    let path = spa::request_path(headers, page);
+    axum::Json(spa::page(
+        page,
+        &path,
+        &snapshot,
+        &csrf,
+        flash.as_ref(),
+        extra,
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1546,7 +1570,7 @@ async fn discord_token(
         Err(err) => format!("토큰을 저장하지 않았습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(Page::Connections.path()).into_response()
 }
 
 async fn discord_token_remove(
@@ -1564,7 +1588,7 @@ async fn discord_token_remove(
         Err(err) => format!("토큰을 지우지 못했습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(Page::Connections.path()).into_response()
 }
 
 #[derive(Deserialize)]
@@ -1591,7 +1615,7 @@ async fn discord_owner(
         Err(err) => format!("소유자를 저장하지 않았습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(Page::Connections.path()).into_response()
 }
 
 async fn discord_owner_remove(
@@ -1609,7 +1633,7 @@ async fn discord_owner_remove(
         Err(err) => format!("지우지 못했습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(Page::Connections.path()).into_response()
 }
 
 async fn discord_test(
@@ -1647,7 +1671,7 @@ async fn discord_test(
         }
     };
     flash(&state, &id, tone, text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(Page::Connections.path()).into_response()
 }
 
 async fn checks_refresh(
@@ -1817,7 +1841,7 @@ async fn google_client(
         Err(err) => format!("저장하지 않았습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(categories::GOOGLE).into_response()
 }
 
 // ---------- 초기 설정과 프로필(결정 0064) ----------
@@ -2523,7 +2547,7 @@ async fn google_client_upload(
         },
     };
     flash(&state, &id, tone, text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(categories::GOOGLE).into_response()
 }
 
 async fn google_connect(
@@ -2548,7 +2572,7 @@ async fn google_connect(
             Tone::Bad,
             "admin.bind에 127.0.0.1 주소가 있어야 Google 동의를 받을 수 있습니다.".into(),
         );
-        return Redirect::to("/connections").into_response();
+        return Redirect::to(categories::GOOGLE).into_response();
     };
     let client = match state.google.client().await {
         Ok(c) => c,
@@ -2559,7 +2583,7 @@ async fn google_connect(
                 Tone::Bad,
                 format!("먼저 클라이언트 JSON을 저장하세요: {err:#}"),
             );
-            return Redirect::to("/connections").into_response();
+            return Redirect::to(categories::GOOGLE).into_response();
         }
     };
     let redirect_uri = format!("http://127.0.0.1:{}/", loopback.port());
@@ -2592,7 +2616,7 @@ async fn google_paste(
         Err(err) => (false, format!("{err:#}")),
     };
     flash(&state, &id, if ok { Tone::Ok } else { Tone::Bad }, text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(categories::GOOGLE).into_response()
 }
 
 async fn google_disconnect(
@@ -2615,7 +2639,7 @@ async fn google_disconnect(
         Err(err) => format!("끊지 못했습니다: {err:#}"),
     };
     flash(&state, &id, tone_of(&result), text);
-    Redirect::to("/connections").into_response()
+    Redirect::to(categories::GOOGLE).into_response()
 }
 
 async fn run_now(
@@ -5956,7 +5980,6 @@ async fn site_login_submit(
 pub fn router(state: Arc<AdminState>) -> Router {
     Router::new()
         .route("/", get(index))
-        .route("/connections", get(connections_page))
         .route("/addons", get(addons_page))
         .route("/addons/{aid}/{verb}", post(addons::action))
         .route("/start", get(start_page))
@@ -5994,9 +6017,36 @@ pub fn router(state: Arc<AdminState>) -> Router {
         .route("/work", get(work_page))
         .route("/automation", get(automation_page))
         .route("/browser", get(browser_page))
-        .route("/settings", get(settings_safety_page))
-        .route("/settings/notify", get(settings_notify_page))
-        .route("/settings/work", get(settings_work_page))
+        // 카테고리의 탭(결정 0083, `categories::CATEGORIES`). 한 화면의 자료를 여러 탭이 나눠 보인다.
+        .route("/work/followups", get(work_page))
+        .route("/work/settings", get(settings_work_page))
+        .route("/activity/approvals", get(activity_page))
+        .route("/activity/alerts", get(activity_page))
+        .route("/activity/mail", get(activity_page))
+        .route("/activity/programs", get(automation_page))
+        .route("/autonomy/agenda", get(bounds::page))
+        .route("/autonomy/zones", get(bounds::page))
+        .route("/autonomy/ledger", get(bounds::page))
+        .route("/autonomy/settings", get(bounds::settings_page))
+        .route("/lessons", get(dreams::page))
+        .route("/files", get(settings_work_page))
+        .route("/character/model", get(character_page))
+        .route("/connections", get(connections_page))
+        .route("/connections/google", get(settings_notify_page))
+        .route("/safety", get(settings_safety_page))
+        .route("/safety/frame", get(bounds::page))
+        .route("/safety/limits", get(settings_safety_page))
+        .route("/safety/egress", get(settings_safety_page))
+        .route("/safety/access", get(settings_safety_page))
+        .route("/system/session", get(system_page))
+        .route("/system/usage", get(system_page))
+        .route("/system/routines", get(system_page))
+        .route("/system/archive", get(settings_work_page))
+        .route("/system/labs", get(settings_safety_page))
+        // 옛 주소(결정 0083): 새 탭으로 넘긴다(북마크·카드 링크).
+        .route("/settings", get(moved))
+        .route("/settings/notify", get(moved))
+        .route("/settings/work", get(moved))
         .route("/assets/{*name}", get(spa::asset))
         .route("/favicon.svg", get(spa::favicon))
         .route("/setup", get(setup_form).post(setup_submit))

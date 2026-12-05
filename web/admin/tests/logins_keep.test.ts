@@ -76,8 +76,7 @@ describe('로그인 화면의 세션 지키기', () => {
     expect(stash?.checked).toBe(x.keeping.stash);
     expect(night?.checked).toBe(x.keeping.night);
     const text = keeping.textContent ?? '';
-    expect(text).toContain('가장 좋은 로그인은 하지 않아도 되는 로그인입니다');
-    expect(text).toContain('개수와 때만 남습니다');
+    expect(text).toContain('갈무리 지우기');
     expect(text).toContain(x.keeping.night_help);
     expect(x.keeping.night_help).toContain('밤에는 카드나 알림을 보내지 않고');
   });

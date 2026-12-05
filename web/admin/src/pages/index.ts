@@ -1,6 +1,7 @@
 // 서버의 답(`page`와 `extra.view`)에서 그릴 화면을 고른다.
 import type { Component } from 'svelte';
-import type { PageData } from '../lib/types';
+import { here } from '../lib/nav';
+import type { PageData, PageKey } from '../lib/types';
 import Activity from './Activity.svelte';
 import Addons from './Addons.svelte';
 import AgentDetail from './AgentDetail.svelte';
@@ -28,15 +29,37 @@ import SettingsWork from './SettingsWork.svelte';
 import SkillDetail from './SkillDetail.svelte';
 import Skills from './Skills.svelte';
 import Start from './Start.svelte';
+import TabView from './TabView.svelte';
 import System from './System.svelte';
 import Thinking from './Thinking.svelte';
 import Work from './Work.svelte';
 
 type PageComponent = Component<{ data: PageData<any> }>;
 
+/** 그릴 화면과 그 화면에 넘길 값. 카테고리의 탭이면(결정 0083) 탭의 보기(TabView)가 화면을 감싼다. */
+export interface Drawn {
+  component: Component<any>;
+  props: Record<string, unknown>;
+}
+
+export function draw(data: PageData): Drawn {
+  const main = pageFor(data);
+  const at = here(data);
+  if (!at || at.detail) return { component: main, props: { data } };
+  const parts = (at.view.embed ?? []).map((e) => {
+    const extra = e.part ? ((data.extra as { parts?: Record<string, unknown> } | null)?.parts?.[e.part] ?? null) : null;
+    const partData = { ...data, page: e.page, extra } as PageData;
+    return { page: e.page, component: pageFor(partData), data: partData, sections: e.sections, first: e.first ?? false };
+  });
+  return { component: TabView, props: { data, here: at, main, parts } };
+}
+
 export function pageFor(data: PageData): PageComponent {
-  const view = (data.extra as { view?: string } | null)?.view;
-  switch (data.page) {
+  return componentFor(data.page, (data.extra as { view?: string } | null)?.view);
+}
+
+function componentFor(page: PageKey, view: string | undefined): PageComponent {
+  switch (page) {
     case 'overview':
       return Home;
     case 'work':

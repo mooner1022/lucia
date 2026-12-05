@@ -2,7 +2,10 @@
   import type { Snippet } from 'svelte';
 
   import { siteName } from '../lib/app.svelte';
+  import { objectLabel, stripTabs } from '../lib/nav';
+  import { useScope } from '../lib/scope';
   import Icon from './Icon.svelte';
+  import Tabs from './Tabs.svelte';
 
   // 화면 하나의 틀: 제목(h1), 한 줄 설명, 오른쪽 단추, 보조 탭, 그리고 구역들.
   // desc는 글, 마크업이 필요하면 `lead`를 쓴다. 하위 화면이면 `back`에 돌아갈 화면을 준다(제목 위의 링크).
@@ -27,10 +30,71 @@
     children?: Snippet;
   } = $props();
 
+  // 카테고리의 탭으로 그릴 때(결정 0083): 제목은 "카테고리 › 화면"이다(개요는 카테고리 이름 그대로). 앞의 카테고리 이름은 그
+  // 카테고리의 첫 화면으로 가는 링크다. 카테고리 안의 화면은 넓은 화면에서는 사이드바가 보이고, 사이드바가 없는 좁은 화면에서는
+  // 제목 아래의 화면 줄(Tabs의 줄 꼴)이 대신한다. 카테고리의 첫 화면에는 지금 상태 한 줄을 곁들인다. 화면 자신의 제목은 쓰지
+  // 않는다(탭 이름이 말한다). 다른 화면에서 빌려 온 구역(embedded)이면 머리 없이 구역만 그린다.
+  const scope = useScope();
+  const frame = scope?.frame;
+  const mode = scope?.mode;
+  const object = frame?.tab.object ?? null;
+  /** 화면 줄의 임자: 카테고리(대상의 탭이면 그 대상). */
+  const owner = $derived(frame ? (object ? objectLabel(object, frame.data) : frame.category.label) : title);
+  const heading = $derived(frame ? (frame.tab.overview ? frame.category.label : frame.tab.label) : title);
+  const status = $derived(
+    frame && frame.category.tabs[0]?.key === frame.tab.key
+      ? frame.data.categories.find((c) => c.key === frame.category.key)?.status
+      : undefined,
+  );
+  const tabItems = $derived(
+    frame
+      ? stripTabs(frame.category, frame.tab).map((t) => {
+          const count = frame.data.notices.filter((n) => n.category === frame.category.key && n.tab === t.key).length;
+          return { href: t.path, label: t.label, current: t.key === frame.tab.key, count: count > 0 ? count : undefined };
+        })
+      : [],
+  );
+
   $effect(() => {
+    if (mode === 'embedded') return;
+    if (frame) {
+      document.title = frame.tab.overview ? `${owner} · ${siteName()}` : `${frame.tab.label} · ${owner} · ${siteName()}`;
+      return;
+    }
     document.title = `${docTitle ?? title} · ${siteName()}`;
   });
 </script>
+
+{#if mode === 'embedded'}
+  {@render children?.()}
+{:else if frame}
+<div class="page">
+  <div class="head">
+  <header>
+    <div class="text">
+      {#if !frame.tab.overview}
+        <nav class="crumbs" aria-label="위치">
+          <a href={frame.category.path}>{frame.category.label}</a><span class="sep" aria-hidden="true">›</span>
+          {#if object}<span>{owner}</span><span class="sep" aria-hidden="true">›</span>{/if}
+        </nav>
+      {/if}
+      <h1>{heading}</h1>
+      {#if status}<p>{status}</p>{/if}
+    </div>
+    {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  </header>
+  <div class="rule" aria-hidden="true"></div>
+  </div>
+  <div class="strip"><Tabs variant="line" label="{owner}의 화면" items={tabItems} /></div>
+  {#if frame.tab.path === frame.data.path}
+    {#if lead}<p class="lede">{@render lead()}</p>{:else if desc}<p class="lede">{desc}</p>{/if}
+  {/if}
+  {#if tabs}{@render tabs()}{/if}
+  {@render scope?.before?.()}
+  {@render children?.()}
+  {@render scope?.after?.()}
+</div>
+{:else}
 
 <div class="page">
   <div class="head">
@@ -47,6 +111,7 @@
   {#if tabs}{@render tabs()}{/if}
   {@render children?.()}
 </div>
+{/if}
 
 <style>
   .page {
@@ -80,6 +145,45 @@
   }
   .text > p {
     flex: 1 1 16rem;
+  }
+  /* 제목 앞의 자리 표시("카테고리 ›"): 제목과 같은 줄, 같은 글꼴에 한 단 옅게. */
+  .crumbs {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--s2);
+    color: var(--text-2);
+    font-family: var(--font-display);
+    font-size: var(--fs-2xl);
+    letter-spacing: 0;
+  }
+  .crumbs a {
+    color: inherit;
+    text-decoration: none;
+  }
+  .crumbs a:hover {
+    color: var(--accent-text);
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .sep {
+    color: var(--text-3);
+  }
+  /* 화면 줄: 사이드바가 없는 너비에서만 보인다(넓은 화면은 사이드바가 카테고리 안의 화면을 보인다). */
+  .strip {
+    display: flex;
+    max-width: 100%;
+    margin-block: calc(-1 * var(--s2));
+  }
+  @media (min-width: 64rem) {
+    .strip {
+      display: none;
+    }
+  }
+  /* 탭 화면의 한 줄 설명(그 화면의 대표 탭에서만). */
+  .lede {
+    margin-top: calc(-1 * var(--s2));
+    color: var(--text-2);
+    font-size: var(--fs-sm);
   }
   .back {
     display: inline-flex;
@@ -155,6 +259,20 @@
     .text > .back,
     .text > p {
       flex: none;
+    }
+    /* 세로로 쌓이면 자리 표시는 제목 위의 작은 한 줄이다. */
+    .crumbs {
+      align-items: center;
+      font-family: var(--font);
+      font-size: var(--fs-sm);
+      font-weight: 600;
+    }
+    /* 누를 자리(24px)를 채운다. */
+    .crumbs a {
+      display: inline-flex;
+      align-items: center;
+      min-width: 1.75rem;
+      min-height: 1.75rem;
     }
     .rule {
       order: 2;

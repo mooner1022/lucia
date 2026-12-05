@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { markSection, shows, useScope } from '../lib/scope';
   import type { Tone } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -27,8 +28,14 @@
     foot?: Snippet;
     children?: Snippet;
   } = $props();
+  // 한 화면을 여러 탭이 나눠 보일 때(결정 0083) 이 탭에 없는 구역은 그리지 않는다.
+  const scope = useScope();
+  // svelte-ignore state_referenced_locally
+  const visible = shows(scope, id);
+  markSection();
 </script>
 
+{#if visible}
 <section {id} class={tone ? `tone-${tone}` : ''} aria-labelledby="{id}-title">
   <header>
     <div class="title-cell">
@@ -46,6 +53,7 @@
   <div class="body">{@render children?.()}</div>
   {#if foot}<footer>{@render foot()}</footer>{/if}
 </section>
+{/if}
 
 <style>
   /* 구역 카드: 흰 옷감 한 폭. 제목은 카드 왼쪽 가장자리에서 나온 쪽빛 띠다(허리띠).

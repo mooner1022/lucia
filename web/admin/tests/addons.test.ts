@@ -40,25 +40,26 @@ function sent(form: Element): Record<string, string> {
 const formsTo = (root: ParentNode, action: string) => [...root.querySelectorAll(`form[action="${action}"]`)];
 
 describe('애드온 화면: 메뉴와 틀', () => {
-  it('메뉴의 "연결" 바로 뒤에 "애드온"이 있고 /addons로 간다', () => {
+  it('연결 카테고리의 "서비스" 탭이고 /addons로 간다(결정 0083)', () => {
     const p = page('full', '/addons');
     const body = render(p.data, p.url);
-    const links = [...body.querySelectorAll<HTMLAnchorElement>('nav[aria-label="주 메뉴"] a')].map((a) => [a.getAttribute('href'), squash(a.textContent)]);
-    const at = links.findIndex(([href]) => href === '/connections');
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(links[at + 1][0]).toBe('/addons');
-    expect(links[at + 1][1]).toContain('애드온');
-    expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/addons"]')?.getAttribute('aria-current')).toBe('page');
-    expect(body.querySelector('h1')?.textContent).toBe('애드온');
+    expect(body.querySelector('nav[aria-label="주 메뉴"] a[aria-current="true"]')?.getAttribute('href')).toBe('/connections');
+    expect(body.querySelector('nav[aria-label="주 메뉴"] a[aria-current="page"]')?.getAttribute('href')).toBe('/addons');
+    const tab = body.querySelector('nav[aria-label="연결의 화면"] a[aria-current="page"]');
+    expect(tab?.getAttribute('href')).toBe('/addons');
+    expect(squash(tab?.textContent)).toMatch(/^서비스/);
+    expect(body.querySelector('h1')?.textContent).toBe('서비스');
+    expect(squash(body.querySelector('nav[aria-label="위치"]')?.textContent)).toContain('연결');
+    // 이미지 생성(연결 화면의 구역)도 이 탭에 함께 있다.
+    expect(body.querySelector('section#images')).not.toBeNull();
   });
 
   it('설치 안내 명령을 보이고, 설치는 호스트에서 한다고 알린다', () => {
     const p = page('full', '/addons');
     const body = render(p.data, p.url);
-    const lead = squash(body.querySelector('main#main header p')?.textContent);
-    expect(lead).toContain('데몬이 격리해 띄우는 바깥 서비스 기능');
-    expect(lead).toContain('설치는 호스트에서');
-    expect(body.querySelector('main#main header p code')?.textContent).toBe(p.data.snapshot.addons.install_hint);
+    const lead = [...body.querySelectorAll('main#main p')].find((el) => el.textContent?.includes('설치는 호스트에서'));
+    expect(lead).toBeDefined();
+    expect(lead!.querySelector('code')?.textContent).toBe(p.data.snapshot.addons.install_hint);
     expect(body.querySelector('form[action="/addons/install"]')).toBeNull();
     expect(body.querySelector('input[type="file"]')).toBeNull();
   });
@@ -284,7 +285,7 @@ describe('애드온 화면: 검토', () => {
     const el = section(render(p.data, p.url), 'papers');
     expect(squash(el.textContent)).toContain('처음 설치한 판입니다');
     expect(squash(el.textContent)).not.toContain('쓰는 판에서 달라진 점');
-    expect(squash(el.textContent)).toContain('설치 확인을 마치면 도구, 설정, 비밀을 여기서 다룹니다.');
+    expect(squash(el.textContent)).toContain('아직 설치 확인 전');
   });
 
   it('바깥 호스트가 없으면 "바깥에 나가지 않음"이라고 적는다', () => {
@@ -319,7 +320,7 @@ describe('애드온 화면: 검토', () => {
     const p = page('full', '/addons');
     const text = squash(section(render(p.data, p.url), 'papers').textContent);
     expect(text).toContain('쓰기·돈 도구는 기본적으로 쓸 때마다 승인 카드를 거칩니다.');
-    expect(text).toContain('자율(카드 없이 한도 안에서 실행)로 둘 수 있습니다');
+    expect(text).toContain('한도를 선언한 도구만 자율로 둘 수 있습니다');
   });
 
   it('설치 확인 둘(accept 1, 0)과 받지 않기가 판을 숨은 값으로 보낸다', () => {
@@ -433,7 +434,7 @@ describe('애드온 화면: 도구와 등급', () => {
         expect(box.checked, `${t.name} 자율`).toBe(t.autonomous);
         const text = squash(form.textContent);
         expect(text).toContain('자율: 카드 없이 실행(애드온이 지키는 한도 안에서)');
-        expect(text).toContain('한도를 벗어나는 동작은 그대로 카드로 오고, 자율로 실행한 결과는 기록 카드로 알립니다.');
+        expect(text).toContain('한도를 벗어나는 동작은 카드로 옵니다.');
       }
       const row = form.closest('li')!;
       const badges = [...row.querySelectorAll('span')].filter((s) => squash(s.textContent) === '자율');
@@ -507,11 +508,11 @@ describe('애드온 화면: 도구와 등급', () => {
     expect(text.split(STRICT).length - 1).toBe(autonomous.length);
   });
 
-  it('도구 등급 도움말은 자율 멈춤을 걸어도 카드로 돈다고 알린다', () => {
+  it('엄격 모드와 자율 멈춤은 도구마다 카드로 돈다고 알린다', () => {
     const p = page('full', '/addons');
     const text = squash(render(p.data, p.url).textContent);
-    expect(text).toContain('엄격 모드에서는 자율을 켜 두어도 카드로 돕니다.');
-    expect(text).toContain('자율 멈춤(관리 페이지 "자율")을 걸어도 카드로 돕니다.');
+    expect(text).toContain('엄격 모드라 지금은 카드로 돕니다.');
+    expect(text).toContain('자율 멈춤이라 지금은 카드로 돕니다.');
   });
 
   it('자율을 켠 채 보내면 tool·grade·autonomous·unattended가 간다', () => {

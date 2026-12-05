@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PageData } from '../src/lib/types';
 import type { ExtraDreamsDreams } from '../src/lib/types.gen';
-import { clear, page, render } from './helpers';
+// 화면 부품의 내용을 보므로 탭으로 나누지 않고 통째로 그린다(결정 0083). 메뉴·탭은 renderTab으로 본다.
+import { clear, page, pages as pagesOf, render as renderTab, renderWhole as render } from './helpers';
 
 afterEach(clear);
 
@@ -18,13 +19,24 @@ function section(body: HTMLElement, id: string): HTMLElement {
 const rowsOf = (el: HTMLElement) => [...el.querySelectorAll('tbody tr')];
 
 describe('꿈 화면: 메뉴와 일기', () => {
-  it('메뉴의 Lucia 묶음에 있고 지금 화면으로 표시된다', () => {
+  it('자율 카테고리의 "꿈" 탭이고, 교훈은 기억 › 교훈 탭이다(결정 0083)', () => {
     const p = page('healthy', '/dreams');
-    const body = render(p.data, p.url);
-    const link = [...body.querySelectorAll<HTMLAnchorElement>('nav a[href="/dreams"]')].find((a) => a.textContent?.includes('꿈'));
-    expect(link).toBeDefined();
-    expect(link!.getAttribute('aria-current')).toBe('page');
-    expect(body.querySelector('h1')?.textContent).toContain('꿈');
+    const body = renderTab(p.data, p.url);
+    const cat = body.querySelector('nav[aria-label="주 메뉴"] a[aria-current="true"]');
+    expect(cat?.getAttribute('href')).toBe('/autonomy');
+    const tab = body.querySelector('nav[aria-label="자율의 화면"] a[aria-current="page"]');
+    expect(tab?.getAttribute('href')).toBe('/dreams');
+    expect(tab?.textContent).toContain('꿈');
+    expect(body.querySelector('h1')?.textContent).toBe('꿈');
+    expect(body.querySelector('section#dream-diary')).not.toBeNull();
+    expect(body.querySelector('section#dream-lessons')).toBeNull();
+    clear();
+    const fx = pagesOf('healthy').find((f) => f.name === '/dreams' && f.url === '/lessons');
+    expect(fx, '기억 › 교훈 시험 데이터').toBeDefined();
+    const lb = renderTab(fx!.data, fx!.url);
+    expect(lb.querySelector('nav[aria-label="주 메뉴"] a[aria-current="true"]')?.getAttribute('href')).toBe('/memory');
+    expect(lb.querySelector('section#dream-lessons')).not.toBeNull();
+    expect(lb.querySelector('section#dream-diary')).toBeNull();
   });
 
   it('밤마다 시작·걸린 시간·결과·단계의 글·정리한 줄·돌아볼 것을 보인다', () => {
@@ -111,7 +123,7 @@ describe('꿈 화면: 단계·비용·미룸', () => {
     expect(x.nights.some((n) => n.stages.some((s) => s.state === 'failed'))).toBe(true);
   });
 
-  it('내일 준비 단계는 평가와 마무리 사이에 한 줄로 보이고, 여덟 단계의 하는 일을 접어 둔 목록으로 적는다', () => {
+  it('내일 준비 단계는 평가와 마무리 사이에 한 줄로 보인다', () => {
     const p = page('healthy', '/dreams');
     const x = extraOf(p.data);
     const diary = section(render(p.data, p.url), 'dream-diary');
@@ -124,36 +136,16 @@ describe('꿈 화면: 단계·비용·미룸', () => {
     expect(tomorrow.label).toBe('내일 준비');
     const row = rowsOf(diary)[x.nights.indexOf(night)];
     expect(row.textContent).toContain(`${tomorrow.label}: ${tomorrow.text}`);
-    // 단계 설명 목록: 접혀 있고, 데몬이 준 여덟 줄(이름과 글)이 순서대로 있다.
-    expect(x.stage_rules.length).toBe(8);
-    expect(x.stage_rules.map((r) => r.key)).toEqual(['prepare', 'cleanup', 'review', 'reflect', 'consolidate', 'evaluate', 'tomorrow', 'finish']);
-    const box = [...diary.querySelectorAll('details')].find((d) => d.querySelector('summary')?.textContent?.includes('단계마다 하는 일'))!;
-    expect(box).toBeDefined();
-    expect(box.open).toBe(false);
-    const items = [...box.querySelectorAll('li')];
-    expect(items.length).toBe(8);
-    x.stage_rules.forEach((r, i) => {
-      expect(items[i].querySelector('strong')?.textContent).toBe(r.label);
-      expect(items[i].textContent).toBe(`${r.label}: ${r.text}`);
-    });
-    // 밤이 하나도 없어도 설명은 있다.
-    clear();
-    const fresh = page('fresh', '/dreams');
-    const freshBox = [...section(render(fresh.data, fresh.url), 'dream-diary').querySelectorAll('details')].find((d) => d.querySelector('summary')?.textContent?.includes('단계마다 하는 일'));
-    expect(freshBox).toBeDefined();
-    expect(freshBox!.querySelectorAll('li').length).toBe(8);
   });
 
   it('단계 설명의 바깥 글은 글로만 넣는다', () => {
     const p = page('healthy', '/dreams');
     const data = structuredClone(p.data) as PageData;
     const x = extraOf(data);
-    x.stage_rules[6].text = '<b data-bait="1">내일</b>';
     x.tomorrow_note = '<i data-bait="2">도움말</i>';
     x.compact_note = '<u data-bait="3">압축</u>';
     const body = render(data, p.url);
     expect(body.querySelector('[data-bait]')).toBeNull();
-    expect(section(body, 'dream-diary').textContent).toContain('<b data-bait="1">내일</b>');
     const settings = section(body, 'dream-settings').textContent ?? '';
     expect(settings).toContain('<i data-bait="2">도움말</i>');
     expect(settings).toContain('<u data-bait="3">압축</u>');
@@ -696,13 +688,9 @@ describe('꿈 화면: 교훈', () => {
     expect(empty.querySelector('form[action$="/restore"]')).toBeNull();
   });
 
-  it('교훈의 상태와 규칙을 데몬이 준 글 그대로 적는다', () => {
+  it('교훈 구역의 머리글은 데몬이 준 설명을 그대로 적는다', () => {
     const { x, lessons } = lessonsOf();
-    expect(x.lesson_rules.length).toBe(5);
-    for (const [label, rule] of x.lesson_rules) {
-      expect(lessons.textContent).toContain(label);
-      expect(lessons.textContent).toContain(rule);
-    }
+    expect(lessons.textContent).toContain(x.lessons_note);
   });
 
   it('교훈이 바뀐 밤마다 정정·바뀐 교훈·밤의 줄을 보이고, 되돌리기는 밤 연산의 폼 하나뿐이다', () => {
@@ -786,17 +774,6 @@ describe('꿈 화면: 돌아볼 것', () => {
       expect(link!.textContent).toContain(r.id);
     }
   });
-
-  it('무엇을 모으는지 기준을 적는다', () => {
-    const p = page('healthy', '/dreams');
-    const x = extraOf(p.data);
-    const review = section(render(p.data, p.url), 'dream-review');
-    expect(x.review_rules.length).toBeGreaterThan(0);
-    for (const [label, rule] of x.review_rules) {
-      expect(review.textContent).toContain(label);
-      expect(review.textContent).toContain(rule);
-    }
-  });
 });
 
 describe('꿈 화면: 설정', () => {
@@ -863,12 +840,6 @@ describe('꿈 화면: 설정', () => {
     expect(form.textContent).toContain(x.model_label);
     expect(form.textContent).toContain(`${x.limits.night_usd[0]}~${x.limits.night_usd[1]}달러`);
     expect(form.textContent).toContain(`${x.limits.max_ops[0]}~${x.limits.max_ops[1]}개`);
-    // 되새김·때·밤 예산·통합의 규칙 글은 데몬이 준 것을 그대로 싣는다.
-    expect(x.model_rules.length).toBeGreaterThan(0);
-    for (const [label, rule] of x.model_rules) {
-      expect(form.textContent).toContain(label);
-      expect(form.textContent).toContain(rule);
-    }
   });
 
   it('꺼 둔 되새김·통합과 비운 모델도 폼에 그대로 나타난다', () => {
@@ -903,11 +874,6 @@ describe('꿈 화면: 설정', () => {
     expect(input('evaluate')?.value).toBe('on');
     expect(input('evaluate')?.checked).toBe(true);
     expect(form.closest('section')?.querySelectorAll('form[action="/dreams/settings"]').length).toBe(1);
-    // 규칙 글 일곱 줄(자기 평가·내일 준비·꿈 끝의 압축 포함)은 데몬이 준 대로 싣는다.
-    expect(x.model_rules.length).toBe(7);
-    expect(x.model_rules.some(([label]) => label === '자기 평가')).toBe(true);
-    expect(x.model_rules.some(([label]) => label === '내일 준비')).toBe(true);
-    expect(x.model_rules.some(([label]) => label === '꿈 끝의 압축')).toBe(true);
     clear();
     const data = structuredClone(p.data) as PageData;
     extraOf(data).evaluate = false;
@@ -1004,7 +970,6 @@ describe('꿈 화면: 바깥 글', () => {
     x.waiting_note = '<i data-bait="13">설명</i>';
     x.undo_note = '<i data-bait="14">되돌리기</i>';
     x.model_label = '<b data-bait="15">모델</b>';
-    x.model_rules[0][1] = '<i data-bait="16">규칙</i>';
     x.lessons[0].text = '<b data-bait="17">교훈</b>';
     x.lessons[0].scope_label = '<i data-bait="18">범위</i>';
     x.lessons[0].evidence_latest = '<u data-bait="19">근거</u>';
@@ -1014,7 +979,6 @@ describe('꿈 화면: 바깥 글', () => {
     x.lessons_retired[0].text = '<b data-bait="23">내린 교훈</b>';
     x.lessons_retired[0].retire_reason = '<i data-bait="24">까닭</i>';
     x.lessons_note = '<i data-bait="25">구역 설명</i>';
-    x.lesson_rules[0][1] = '<u data-bait="26">규칙</u>';
     x.nights[1].corrections[0] = '<img src=x data-bait="27">';
     x.nights[1].lesson_changes[0].text = '<b data-bait="28">바뀐 교훈</b>';
     x.nights[1].lessons_line = '<i data-bait="29">밤의 줄</i>';
@@ -1026,7 +990,7 @@ describe('꿈 화면: 바깥 글', () => {
     expect(section(body, 'dream-diary').textContent).toContain('<img src=x data-bait="1"> 사본');
     expect(section(body, 'dream-review').textContent).toContain('<i data-bait="3">지난 여행</i>');
     const lessons = section(body, 'dream-lessons');
-    for (const bait of ['<b data-bait="17">교훈</b>', '<i data-bait="18">범위</i>', '<u data-bait="19">근거</u>', '<s data-bait="20">잠김</s>', '<em data-bait="21">실림</em>', '<b data-bait="23">내린 교훈</b>', '<i data-bait="24">까닭</i>', '<i data-bait="25">구역 설명</i>', '<u data-bait="26">규칙</u>', '<img src=x data-bait="27">', '<b data-bait="28">바뀐 교훈</b>', '<i data-bait="29">밤의 줄</i>']) {
+    for (const bait of ['<b data-bait="17">교훈</b>', '<i data-bait="18">범위</i>', '<u data-bait="19">근거</u>', '<s data-bait="20">잠김</s>', '<em data-bait="21">실림</em>', '<b data-bait="23">내린 교훈</b>', '<i data-bait="24">까닭</i>', '<i data-bait="25">구역 설명</i>', '<img src=x data-bait="27">', '<b data-bait="28">바뀐 교훈</b>', '<i data-bait="29">밤의 줄</i>']) {
       expect(lessons.textContent, bait).toContain(bait);
     }
     // 입력 칸의 처음 값도 글이다.

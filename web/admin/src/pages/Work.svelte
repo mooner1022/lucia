@@ -64,7 +64,7 @@
   </Disclosure>
 {/snippet}
 
-<Page title="할 일" desc="Lucia가 맡은 목표와 작업, 약속한 후속 조치, 챙기는 마감을 보고 손봅니다.">
+<Page title="할 일">
   {#snippet tabs()}
     <Jump
       items={[
@@ -80,7 +80,7 @@
     <!-- 맡은 목표(결정 0032): 상태, 마감, 진행 기록, 하위 항목, 지금 점검·완료·포기 -->
     <Section id="goals" title="맡은 목표" icon="tasks" hint={openGoals > 0 ? `${openGoals}개 진행 중` : undefined}>
       {#if s.goals.length === 0}
-        <Empty>맡은 목표가 없습니다. "이번 달 안에 …까지 끝내자"처럼 맡기면 Lucia가 목표로 삼아 챙깁니다.</Empty>
+        <Empty>맡은 목표가 없습니다.</Empty>
       {:else}
         <Items>
           {#each s.goals as v (v.goal.id)}
@@ -108,21 +108,21 @@
                   <Confirm
                     action={`/goals/${g.id}/review`}
                     label="지금 점검"
-                    question="이 목표를 곧(1분 안) 점검합니다. 오늘 점검 상한에 닿았으면 내일로 미뤄집니다."
+                    question="이 목표를 곧 점검합니다. 오늘 상한에 닿았으면 내일로 미뤄집니다."
                     confirmLabel="점검하기"
                   />
                   {#if !v.ui.zone}
                     <Confirm
                       action={`/goals/${g.id}/done`}
                       label="완료"
-                      question="목표를 완료로 닫고 하위 후속 조치·루틴·감시를 끝냅니다. 사이트 위임은 그대로 둡니다."
+                      question="목표를 완료로 닫고 하위 후속 조치·루틴·감시를 끝냅니다."
                       confirmLabel="완료하기"
                     />
                   {/if}
                   <Confirm
                     action={`/goals/${g.id}/abandon`}
                     label="포기"
-                    question="목표를 포기로 닫고 하위 후속 조치·루틴·감시를 끝냅니다. 사이트 위임은 그대로 둡니다."
+                    question="목표를 포기로 닫고 하위 후속 조치·루틴·감시를 끝냅니다."
                     confirmLabel="포기하기"
                     danger
                   />
@@ -135,18 +135,12 @@
           {/each}
         </Items>
       {/if}
-      <Disclosure summary="목표는 어떻게 챙기나">
-        <p>
-          Lucia가 점검 주기마다(그리고 관련 메일·하위 항목이 오면) 사람 없이 목표를 점검해 진행을 남기고 다음 할 일을 정합니다. 점검은 메일
-          발송·폼 제출 없이 읽기와 로컬 쓰기만 합니다.
-        </p>
-      </Disclosure>
     </Section>
 
     <!-- 맡은 작업(결정 0014) -->
     <Section id="tasks" title="맡은 작업" icon="list" hint={s.tasks_open.length > 0 ? `${s.tasks_open.length}건 진행` : undefined}>
       {#if s.tasks_open.length === 0 && s.tasks_closed.length === 0}
-        <Empty>맡은 작업이 없습니다. 오래 걸리는 일은 Lucia가 작업으로 받아 Discord 스레드에서 진행합니다.</Empty>
+        <Empty>맡은 작업이 없습니다.</Empty>
       {/if}
       {#if s.tasks_open.length > 0}
         <Items>
@@ -187,9 +181,8 @@
 
     <!-- 챙기는 마감(결정 0034) -->
     <Section id="nudges" title="챙기는 마감" icon="flag" hint={s.nudges.length > 0 ? `${s.nudges.length}개` : undefined}>
-      {#snippet lead()}처리되지 않으면 3일 전 소식, 하루 전 알림, 3시간 전 확인 카드로 다시 알립니다.{/snippet}
       {#if s.nudges.length === 0}
-        <Empty>챙기는 마감이 없습니다. 메일·대화에서 마감이 나오면 Lucia가 여기에 올립니다.</Empty>
+        <Empty>챙기는 마감이 없습니다.</Empty>
       {:else}
         <Items>
           {#each s.nudges as n (n.id)}
@@ -221,9 +214,7 @@
     hint={s.followups_open.length > 0 ? `${s.followups_open.length}건 예정` : undefined}
   >
     {#if s.followups_open.length === 0 && s.followups_closed.length === 0}
-      <Empty>
-        아직 약속한 후속 조치가 없습니다. Lucia가 "내일 다시 확인할게요" 같은 약속을 하면 여기에 남고, 그 시각에 스스로 챙깁니다.
-      </Empty>
+      <Empty>아직 약속한 후속 조치가 없습니다.</Empty>
     {/if}
     {#if s.followups_open.length > 0}
       <Items>
@@ -237,7 +228,7 @@
                 <Confirm
                   action={`/followups/${f.id}/allow-browser`}
                   label="브라우저 허용"
-                  question="브리핑이 등록한 메모라 지금은 위임한 사이트를 주소로 열어 읽기만 합니다. 허용하면 그 시각에 누르기·입력까지 할 수 있습니다(위임 밖 사이트는 여전히 카드로 묻고, 제출은 승인 카드)."
+                  question="브리핑이 등록한 메모라 지금은 위임한 사이트를 읽기만 합니다. 허용하면 그 시각에 누르기·입력까지 할 수 있습니다(제출은 승인 카드)."
                   confirmLabel="허용하기"
                 />
               {/if}

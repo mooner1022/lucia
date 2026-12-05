@@ -75,13 +75,457 @@
       ],
       "handover_max_secs": 900
     },
+    "categories": [
+      {
+        "icon": "tasks",
+        "key": "work",
+        "label": "할 일",
+        "path": "/work",
+        "tabs": [
+          {
+            "icon": "tasks",
+            "key": "goals",
+            "label": "목표·작업",
+            "object": null,
+            "overview": false,
+            "page": "work",
+            "path": "/work"
+          },
+          {
+            "icon": "clock",
+            "key": "followups",
+            "label": "후속·마감",
+            "object": null,
+            "overview": false,
+            "page": "work",
+            "path": "/work/followups"
+          },
+          {
+            "icon": "repeat",
+            "key": "routines",
+            "label": "루틴·감시",
+            "object": null,
+            "overview": false,
+            "page": "automation",
+            "path": "/automation"
+          },
+          {
+            "icon": "sliders",
+            "key": "settings",
+            "label": "설정",
+            "object": null,
+            "overview": false,
+            "page": "tasks",
+            "path": "/work/settings"
+          }
+        ]
+      },
+      {
+        "icon": "activity",
+        "key": "activity",
+        "label": "활동",
+        "path": "/activity",
+        "tabs": [
+          {
+            "icon": "activity",
+            "key": "log",
+            "label": "기록",
+            "object": null,
+            "overview": false,
+            "page": "activity",
+            "path": "/activity"
+          },
+          {
+            "icon": "send",
+            "key": "approvals",
+            "label": "승인",
+            "object": null,
+            "overview": false,
+            "page": "activity",
+            "path": "/activity/approvals"
+          },
+          {
+            "icon": "bell",
+            "key": "alerts",
+            "label": "알림",
+            "object": null,
+            "overview": false,
+            "page": "activity",
+            "path": "/activity/alerts"
+          },
+          {
+            "icon": "mail",
+            "key": "mail",
+            "label": "보낸 메일",
+            "object": null,
+            "overview": false,
+            "page": "activity",
+            "path": "/activity/mail"
+          },
+          {
+            "icon": "list",
+            "key": "programs",
+            "label": "프로그램",
+            "object": null,
+            "overview": false,
+            "page": "automation",
+            "path": "/activity/programs"
+          }
+        ]
+      },
+      {
+        "icon": "spark",
+        "key": "autonomy",
+        "label": "자율",
+        "path": "/autonomy",
+        "tabs": [
+          {
+            "icon": "spark",
+            "key": "overview",
+            "label": "개요",
+            "object": null,
+            "overview": true,
+            "page": "autonomy",
+            "path": "/autonomy"
+          },
+          {
+            "icon": "bulb",
+            "key": "thinking",
+            "label": "생각",
+            "object": null,
+            "overview": false,
+            "page": "thinking",
+            "path": "/thinking"
+          },
+          {
+            "icon": "list",
+            "key": "agenda",
+            "label": "숙고·의제",
+            "object": null,
+            "overview": false,
+            "page": "autonomy",
+            "path": "/autonomy/agenda"
+          },
+          {
+            "icon": "flag",
+            "key": "zones",
+            "label": "맡은 구역",
+            "object": null,
+            "overview": false,
+            "page": "autonomy",
+            "path": "/autonomy/zones"
+          },
+          {
+            "icon": "moon",
+            "key": "dreams",
+            "label": "꿈",
+            "object": null,
+            "overview": false,
+            "page": "dreams",
+            "path": "/dreams"
+          },
+          {
+            "icon": "archive",
+            "key": "ledger",
+            "label": "장부",
+            "object": null,
+            "overview": false,
+            "page": "autonomy",
+            "path": "/autonomy/ledger"
+          },
+          {
+            "icon": "sliders",
+            "key": "settings",
+            "label": "설정",
+            "object": null,
+            "overview": false,
+            "page": "autonomy",
+            "path": "/autonomy/settings"
+          }
+        ]
+      },
+      {
+        "icon": "memory",
+        "key": "memory",
+        "label": "기억",
+        "path": "/memory",
+        "tabs": [
+          {
+            "icon": "memory",
+            "key": "memory",
+            "label": "항목",
+            "object": null,
+            "overview": false,
+            "page": "memory",
+            "path": "/memory"
+          },
+          {
+            "icon": "spark",
+            "key": "skills",
+            "label": "스킬",
+            "object": null,
+            "overview": false,
+            "page": "skills",
+            "path": "/skills"
+          },
+          {
+            "icon": "bulb",
+            "key": "lessons",
+            "label": "교훈",
+            "object": null,
+            "overview": false,
+            "page": "dreams",
+            "path": "/lessons"
+          },
+          {
+            "icon": "archive",
+            "key": "files",
+            "label": "파일",
+            "object": null,
+            "overview": false,
+            "page": "tasks",
+            "path": "/files"
+          }
+        ]
+      },
+      {
+        "icon": "users",
+        "key": "agents",
+        "label": "에이전트",
+        "path": "/agents",
+        "tabs": [
+          {
+            "icon": "users",
+            "key": "overview",
+            "label": "개요",
+            "object": null,
+            "overview": true,
+            "page": "agents",
+            "path": "/agents"
+          },
+          {
+            "icon": "send",
+            "key": "rooms",
+            "label": "대화방",
+            "object": null,
+            "overview": false,
+            "page": "rooms",
+            "path": "/rooms"
+          },
+          {
+            "icon": "chat",
+            "key": "character",
+            "label": "캐릭터",
+            "object": "lucia",
+            "overview": false,
+            "page": "character",
+            "path": "/character"
+          },
+          {
+            "icon": "sliders",
+            "key": "model",
+            "label": "모델·말하기",
+            "object": "lucia",
+            "overview": false,
+            "page": "character",
+            "path": "/character/model"
+          },
+          {
+            "icon": "smile",
+            "key": "expressions",
+            "label": "이모지·스티커",
+            "object": "lucia",
+            "overview": false,
+            "page": "expressions",
+            "path": "/expressions"
+          }
+        ]
+      },
+      {
+        "icon": "link",
+        "key": "connections",
+        "label": "연결",
+        "path": "/connections",
+        "tabs": [
+          {
+            "icon": "chat",
+            "key": "channels",
+            "label": "대화 채널",
+            "object": null,
+            "overview": false,
+            "page": "connections",
+            "path": "/connections"
+          },
+          {
+            "icon": "mail",
+            "key": "google",
+            "label": "Google·알림",
+            "object": null,
+            "overview": false,
+            "page": "notify",
+            "path": "/connections/google"
+          },
+          {
+            "icon": "archive",
+            "key": "services",
+            "label": "서비스",
+            "object": null,
+            "overview": false,
+            "page": "addons",
+            "path": "/addons"
+          },
+          {
+            "icon": "globe",
+            "key": "browser",
+            "label": "브라우저",
+            "object": null,
+            "overview": false,
+            "page": "browser",
+            "path": "/browser"
+          },
+          {
+            "icon": "lock",
+            "key": "logins",
+            "label": "로그인",
+            "object": null,
+            "overview": false,
+            "page": "logins",
+            "path": "/logins"
+          }
+        ]
+      },
+      {
+        "icon": "shield",
+        "key": "safety",
+        "label": "안전",
+        "path": "/safety",
+        "tabs": [
+          {
+            "icon": "shield",
+            "key": "mode",
+            "label": "권한 모드",
+            "object": null,
+            "overview": false,
+            "page": "safety",
+            "path": "/safety"
+          },
+          {
+            "icon": "sliders",
+            "key": "frame",
+            "label": "틀",
+            "object": null,
+            "overview": false,
+            "page": "autonomy",
+            "path": "/safety/frame"
+          },
+          {
+            "icon": "clock",
+            "key": "limits",
+            "label": "한도",
+            "object": null,
+            "overview": false,
+            "page": "safety",
+            "path": "/safety/limits"
+          },
+          {
+            "icon": "globe",
+            "key": "egress",
+            "label": "출구 검사",
+            "object": null,
+            "overview": false,
+            "page": "safety",
+            "path": "/safety/egress"
+          },
+          {
+            "icon": "lock",
+            "key": "access",
+            "label": "외부 접속",
+            "object": null,
+            "overview": false,
+            "page": "safety",
+            "path": "/safety/access"
+          }
+        ]
+      },
+      {
+        "icon": "server",
+        "key": "system",
+        "label": "시스템",
+        "path": "/system",
+        "tabs": [
+          {
+            "icon": "server",
+            "key": "overview",
+            "label": "개요",
+            "object": null,
+            "overview": true,
+            "page": "system",
+            "path": "/system"
+          },
+          {
+            "icon": "memory",
+            "key": "session",
+            "label": "세션",
+            "object": null,
+            "overview": false,
+            "page": "system",
+            "path": "/system/session"
+          },
+          {
+            "icon": "activity",
+            "key": "usage",
+            "label": "사용량",
+            "object": null,
+            "overview": false,
+            "page": "system",
+            "path": "/system/usage"
+          },
+          {
+            "icon": "play",
+            "key": "routines",
+            "label": "정기 루틴",
+            "object": null,
+            "overview": false,
+            "page": "system",
+            "path": "/system/routines"
+          },
+          {
+            "icon": "archive",
+            "key": "archive",
+            "label": "보관",
+            "object": null,
+            "overview": false,
+            "page": "tasks",
+            "path": "/system/archive"
+          },
+          {
+            "icon": "spark",
+            "key": "labs",
+            "label": "실험 기능",
+            "object": null,
+            "overview": false,
+            "page": "safety",
+            "path": "/system/labs"
+          },
+          {
+            "icon": "flag",
+            "key": "start",
+            "label": "초기 설정",
+            "object": null,
+            "overview": false,
+            "page": "start",
+            "path": "/start"
+          }
+        ]
+      }
+    ],
     "code_mode": {
       "confirm_question": "처음 켤 때는 아래를 읽고 확인해 주세요. 한 번 확인하면 다시 묻지 않습니다.",
       "points": [
         "기본은 꺼짐입니다. 켜야만 새 대화 세션이 Code mode로 시작합니다.",
-        "Code mode로 시작한 대화 세션은 Code mode가 켜져 있는 동안만 이어집니다. 끄면 그 세션을 닫고 다음 말부터 새 세션으로 시작합니다.",
+        "끄면 Code mode 세션을 닫고 다음 말부터 새 세션으로 시작합니다.",
         "지금 켜면 지금의 일반 대화 세션을 닫고, 다음 말부터 Code mode 세션으로 시작합니다.",
-        "프로그램은 실행하기 전에 검토하지 않습니다. Lucia에는 자동 승인 분류기가 없습니다. 대신 프로그램 안의 모든 호출이 직접 부를 때와 같은 권한 검사, 훅, 승인 카드를 거칩니다.",
+        "프로그램은 실행하기 전에 검토하지 않습니다. 대신 프로그램 안의 모든 호출이 직접 부를 때와 같은 권한 검사, 훅, 승인 카드를 거칩니다.",
         "뒤에서 도는 실행은 권한 모드가 해제일 때만 허용합니다.",
         "프로그램은 파일도 네트워크도 직접 쓸 수 없는, 격리된 QuickJS 프로세스에서 돕니다."
       ]
@@ -124,12 +568,12 @@
       ],
       "issue_roles": [
         {
-          "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다. 만드는 법은 docs/bridge-api.md에 있습니다.",
+          "help": "카카오톡 같은 메신저를 Lucia와 잇는 프로그램입니다.",
           "key": "bridge",
           "label": "메신저 브리지"
         },
         {
-          "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다. 만드는 법은 docs/android-device-api.md에 있습니다.",
+          "help": "Lucia가 화면을 읽고 누르는 격리된 안드로이드 기기입니다. 조작 범위가 함께 켜집니다.",
           "key": "android",
           "label": "안드로이드 기기"
         },
@@ -321,21 +765,21 @@
         "key": "safety",
         "label": "설정 · 안전",
         "nav_label": "설정",
-        "path": "/settings",
+        "path": "/safety",
         "tab_label": "안전과 한도"
       },
       {
         "key": "notify",
         "label": "설정 · 알림",
         "nav_label": "설정",
-        "path": "/settings/notify",
+        "path": "/connections/google",
         "tab_label": "알림"
       },
       {
         "key": "tasks",
         "label": "설정 · 작업",
         "nav_label": "설정",
-        "path": "/settings/work",
+        "path": "/work/settings",
         "tab_label": "작업과 보관"
       },
       {
@@ -412,11 +856,6 @@
         }
       ]
     },
-    "settings_tabs": [
-      "safety",
-      "notify",
-      "tasks"
-    ],
     "signals": {
       "daily_range": [
         0,
@@ -480,38 +919,80 @@
   "name": "qz-profile-name",
   "notices": [
     {
-      "page": "/connections",
+      "category": "connections",
+      "page": "/connections#discord",
+      "tab": "channels",
       "text": "Discord 연결이 멈췄습니다: qz-discord-stopped",
       "tone": "bad"
     },
     {
-      "page": "/connections",
+      "category": "connections",
+      "page": "/connections/google#google",
+      "tab": "google",
       "text": "캘린더 사전 체크 오류: qz-source-error",
       "tone": "bad"
     },
     {
-      "page": "/system",
+      "category": "system",
+      "page": "/system#checks",
+      "tab": "overview",
       "text": "점검 실패: qz-check-b",
       "tone": "bad"
     },
     {
-      "page": "/connections",
+      "category": "connections",
+      "page": "/connections/google#google",
+      "tab": "google",
       "text": "Google 메일 발송 권한이 없습니다. 다시 연결하면 더할 수 있습니다.",
       "tone": "warn"
     },
     {
-      "page": "/activity",
+      "category": "activity",
+      "page": "/activity/alerts",
+      "tab": "alerts",
       "text": "지난 24시간 동안 Discord로 보내지 못한 알림 1건",
       "tone": "warn"
     },
     {
-      "page": "/agents",
+      "category": "agents",
+      "page": "/agents/searcher",
+      "tab": "overview",
       "text": "에이전트 ‘qz-agent-attention-name’ 확인 필요: qz-agent-attention-reason",
       "tone": "warn"
     },
     {
-      "page": "/activity",
+      "category": "activity",
+      "page": "/activity/approvals",
+      "tab": "approvals",
       "text": "메일 발송 승인 대기 1건이 있습니다. Discord 카드에서 답해 주세요.",
+      "tone": "info"
+    },
+    {
+      "category": "autonomy",
+      "page": "/autonomy#asks",
+      "tab": "overview",
+      "text": "Lucia가 묻는 것 1건이 답을 기다립니다.",
+      "tone": "info"
+    },
+    {
+      "category": "autonomy",
+      "page": "/dreams#dream-waiting",
+      "tab": "dreams",
+      "text": "꿈이 확인을 기다립니다 2건",
+      "tone": "info"
+    },
+    {
+      "category": "autonomy",
+      "page": "/dreams#dream-waiting",
+      "tab": "dreams",
+      "text": "꿈의 제안 1건이 결정을 기다립니다.",
+      "tone": "info"
+    },
+    {
+      "category": "connections",
+      "page": "/addons#addon-papers",
+      "tab": "services",
+      "text": "애드온 ‘papers’이 검토를 기다립니다.",
       "tone": "info"
     }
   ],
@@ -2052,7 +2533,7 @@
       "session_is_code": false,
       "ui": {
         "background_text": "뒤에서 도는 프로그램: 없음",
-        "blocked_text": "설정 파일([code_mode] enabled = false)이 꺼 두어 관리 화면에서 켤 수 없습니다. 켜려면 설정 파일을 고치고 데몬을 다시 시작해야 합니다.",
+        "blocked_text": "설정 파일([code_mode] enabled = false)이 꺼 두어 켤 수 없습니다. 설정 파일을 고치고 데몬을 다시 시작하세요.",
         "can_disable": true,
         "can_enable": false,
         "choice_text": "관리 화면의 선택: 켬",
@@ -2466,6 +2947,18 @@
         "status": "확인 오류",
         "tone": "bad"
       }
+    },
+    "hub": {
+      "agents": 2,
+      "asks_pending": 1,
+      "autonomy_cap": 2.0,
+      "autonomy_paused": false,
+      "autonomy_spent": 0.42,
+      "dream_waiting": 2,
+      "lessons_active": 4,
+      "rooms_open": 1,
+      "skills": 5,
+      "suggestions_open": 1
     },
     "images": {
       "daily_cap": 1.5,

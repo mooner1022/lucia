@@ -51,28 +51,28 @@ const ADVISOR = extraOf<ExtraAgentsDetail>('agents/advisor');
 const SEARCHER = extraOf<ExtraAgentsDetail>('agents/searcher');
 
 describe('에이전트 화면: 메뉴와 틀', () => {
-  it('메뉴의 "캐릭터" 바로 뒤에 "에이전트"가 있고 /agents로 간다', () => {
+  it('주 메뉴의 "에이전트" 카테고리이고 개요 탭이 /agents다(결정 0083)', () => {
     const { body } = draw('/agents');
     const links = [...body.querySelectorAll<HTMLAnchorElement>('nav[aria-label="주 메뉴"] a')].map((a) => [a.getAttribute('href'), squash(a.textContent)]);
-    const at = links.findIndex(([href]) => href === '/character');
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(links[at + 1][0]).toBe('/agents');
-    expect(links[at + 1][1]).toContain('에이전트');
-    expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/agents"]')?.getAttribute('aria-current')).toBe('page');
+    expect(links.find(([href]) => href === '/agents')?.[1]).toContain('에이전트');
+    expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/agents"]')?.getAttribute('aria-current')).toBe('true');
     expect(body.querySelector('h1')?.textContent).toBe('에이전트');
+    // Lucia의 탭(캐릭터·모델·이모지)은 대상의 탭이라 좁은 화면의 화면 줄에는 없고(Lucia 줄의 링크로 간다), 사이드바에는 이름 아래에 있다.
+    const side = [...body.querySelectorAll('nav[aria-label="주 메뉴"] ul[aria-label="에이전트의 화면"] a')].map((a) => a.getAttribute('href'));
+    expect(side).toEqual(['/agents', '/rooms', '/character', '/character/model', '/expressions']);
+    const strip = [...body.querySelectorAll('nav[aria-label="에이전트의 화면"] a')].map((a) => a.getAttribute('href'));
+    expect(strip).toEqual(['/agents', '/rooms']);
   });
 
   it('세부·만들기·개정 화면에서도 메뉴의 "에이전트"가 켜져 있다', () => {
     for (const name of ['agents/new', 'agents/coder', 'agents/rev-old', 'agents/missing', 'agents/rev-missing']) {
       const { body } = draw(name);
-      expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/agents"]')?.getAttribute('aria-current'), name).toBe('page');
+      expect(body.querySelector('nav[aria-label="주 메뉴"] a[href="/agents"]')?.getAttribute('aria-current'), name).toBe('true');
     }
   });
 
-  it('모든 화면에 에이전트는 사용자와 직접 말하지 않는다는 글이 있다(목록·만들기·세부)', () => {
-    for (const name of ['/agents', 'agents/new', 'agents/coder']) {
-      expect(main(draw(name).body), name).toContain('사용자와 직접 말하지 않');
-    }
+  it('목록에 에이전트는 사용자와 직접 말하지 않는다는 글이 있다', () => {
+    expect(main(draw('/agents').body)).toContain('사용자와 직접 말하지 않');
   });
 });
 
@@ -140,11 +140,8 @@ describe('에이전트 화면: 목록', () => {
     expect(draw('/agents').body.querySelectorAll('main form')).toHaveLength(0);
   });
 
-  it('자료가 제공자의 모델로 간다는 것과 인사 한 번이 구독 사용량을 쓴다는 것을 알린다', () => {
-    const text = main(draw('/agents').body);
-    expect(text).toContain('모델로 갑니다');
-    expect(text).toContain('구독 사용량');
-    expect(text).toContain('에이전트의 말은 사용자의 말이 아닙니다');
+  it('자료가 제공자의 모델로 간다는 것을 알린다', () => {
+    expect(main(draw('/agents').body)).toContain('그 에이전트 제공자의 모델로 갑니다');
   });
 });
 
@@ -273,7 +270,6 @@ describe('에이전트 화면: 세부(켜진 에이전트)', () => {
     expect(sec.querySelectorAll('time').length).toBeGreaterThanOrEqual(2);
     expect(formsTo(body, urls.disable)).toHaveLength(1);
     expect(formsTo(body, urls.enable)).toHaveLength(0);
-    expect(sec.textContent).toContain('사용자와 직접 말하지 않습니다');
   });
 
   it('쓰기 폼이 모두 데몬이 준 주소로 간다(지우기는 맡은 작업이 있어 없다)', () => {
@@ -355,7 +351,7 @@ describe('에이전트 화면: 세부(켜진 에이전트)', () => {
     const { body } = draw('agents/coder');
     const sec = body.querySelector<HTMLElement>('section#agent-check')!;
     const text = squash(sec.textContent);
-    for (const piece of ['등록부 값', '검증을 통과했다', '데몬 MCP', '통과', '마지막 인사 한 번', '답했습니다', 'qz-agent-greet-text', '모델을 부르지 않고']) {
+    for (const piece of ['등록부 값', '검증을 통과했다', '데몬 MCP', '통과', '마지막 인사 한 번', '답했습니다', 'qz-agent-greet-text']) {
       expect(text, piece).toContain(piece);
     }
     expect(text).toContain(CODER.actions.greet_note);
@@ -389,7 +385,6 @@ describe('에이전트 화면: 세부(꺼진 에이전트)', () => {
     const { body } = draw('agents/advisor');
     const sec = squash(body.querySelector('section#agent-status')?.textContent);
     expect(sec).toContain('꺼짐');
-    expect(sec).toContain('켜기 전에 점검을 돌리고');
     expect(formsTo(body, urls.enable)).toHaveLength(1);
     expect(formsTo(body, urls.disable)).toHaveLength(0);
   });

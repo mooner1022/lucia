@@ -20,7 +20,9 @@ describe('초기 설정 화면', () => {
   it('모든 상태 묶음에서 그려진다(여섯 단계, 단계마다 구역과 배지)', () => {
     for (const set of ['healthy', 'fresh', 'troubled', 'full', 'alt', 'open']) {
       const { body, data } = draw(set);
+      // 결정 0083: 시스템 카테고리의 "초기 설정" 탭.
       expect(body.querySelector('h1')?.textContent, set).toBe('초기 설정');
+      expect(body.querySelector('nav[aria-label="시스템의 화면"] a[aria-current="page"]')?.textContent, set).toContain('초기 설정');
       expect(body.textContent, set).not.toContain('이 화면을 그리지 못했습니다');
       const keys = data.snapshot.setup.steps.map((s) => s.key);
       expect(keys, set).toEqual(['profile', 'discord', 'google', 'app', 'images', 'env']);
@@ -86,9 +88,7 @@ describe('초기 설정 화면', () => {
     it('이름 칸의 도움말은 무엇이 바뀌고 무엇이 그대로인지 분명히 말하고 캐릭터 화면으로 이어 준다', () => {
       const { body } = draw('fresh');
       const help = body.querySelector('form[action="/profile/name"] .help')?.textContent ?? '';
-      expect(help).toBe(
-        '관리 화면과 앱에 보이는 이름입니다. Lucia가 자기를 부르는 이름과 말투는 ‘캐릭터’에서 정하고, Discord에 보이는 이름은 Discord 개발자 포털에서 정합니다. 알림 글의 ‘Lucia’는 아직 그대로입니다.',
-      );
+      expect(help).toBe('관리 화면과 앱에 보이는 이름입니다.');
       expect([...body.querySelectorAll('section#profile a')].map((a) => a.getAttribute('href'))).toContain('/character');
     });
 
@@ -123,8 +123,8 @@ describe('초기 설정 화면', () => {
         const home = page(set, '/');
         const body = render(home.data, home.url);
         expect(body.textContent, set).not.toContain('초기 설정이 남아 있습니다.');
-        // 사이드 메뉴에서는 늘 열 수 있다.
-        expect([...body.querySelectorAll('nav[aria-label="주 메뉴"] a')].map((a) => a.getAttribute('href')), set).toContain('/start');
+        // 전체 메뉴(시스템 › 초기 설정)에서는 늘 열 수 있다(결정 0083).
+        expect([...body.querySelectorAll('nav[aria-label="전체 메뉴(카테고리와 화면)"] a')].map((a) => a.getAttribute('href')), set).toContain('/start');
       }
     });
 
@@ -141,7 +141,7 @@ describe('초기 설정 화면', () => {
         expect(data.snapshot.gateway_binds, set).toEqual([]);
         expect(text, set).toContain('접속 API가 꺼져 있습니다');
         expect(text, set).toContain('[gateway] bind');
-        expect(text, set).toContain('이 화면은 설정 파일을 고치지 않습니다');
+        expect(text, set).toContain('데몬을 다시 시작하세요');
         for (const action of ['/clients/new', '/app/notify', '/app/fcm']) expect(forms.has(action), `${set}:${action}`).toBe(false);
       }
     });

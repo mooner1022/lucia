@@ -1,7 +1,8 @@
 // Code mode 화면(결정 0070): 설정의 켜기·끄기와 자동화의 프로그램 기록.
 // 개편 전 화면에 없던 기능이라 기능 보존 기준 목록(parity_baseline.txt)에는 없다. 새 기능의 보존은 여기서 지킨다.
 import { afterEach, describe, expect, it } from 'vitest';
-import { clear, page, render } from './helpers';
+// 화면 부품의 내용을 보므로 탭으로 나누지 않고 통째로 그린다(결정 0083). 메뉴·탭은 renderTab으로 본다.
+import { clear, page, render as renderTab, renderWhole as render } from './helpers';
 
 afterEach(clear);
 
@@ -29,10 +30,10 @@ describe('설정: Code mode 구역', () => {
     expect(cm.querySelector('h2')?.textContent).toBe('Code mode(실험)');
     expect(cm.textContent).toContain('꺼짐');
     expect(codeModeForms(cm)).toEqual([{ enabled: 'on', confirm: '1' }]);
-    // 확인 창과 "알아 둘 것"이 같은 안내 여섯 줄을 보인다.
-    const items = [...cm.querySelectorAll('li')].map((li) => li.textContent);
+    // 확인 창이 안내 여섯 줄을 보인다(결정 0082로 같은 줄을 되풀이하던 "알아 둘 것" 펼침은 뺐다).
+    const items = [...cm.querySelectorAll('dialog li')].map((li) => li.textContent);
     for (const point of p.data.consts.code_mode.points) {
-      expect(items.filter((text) => text === point)).toHaveLength(2);
+      expect(items.filter((text) => text === point)).toHaveLength(1);
     }
     expect(cm.querySelector('dialog')?.textContent).toContain(p.data.consts.code_mode.confirm_question);
     expect(cm.querySelector('button[disabled]')).toBeNull();

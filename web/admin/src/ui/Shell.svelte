@@ -1,24 +1,34 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { app } from '../lib/app.svelte';
-  import { NAV, QUICK, isCurrent, type NavPage } from '../lib/nav';
+  import { tree } from '../lib/nav';
   import { THEME_ICON, THEME_LABEL, cycleTheme, theme } from '../lib/theme.svelte';
   import type { PageData } from '../lib/types';
   import ActionForm from './ActionForm.svelte';
   import Button from './Button.svelte';
+  import CategoryMap from './CategoryMap.svelte';
   import Icon from './Icon.svelte';
+  import ModeChip from './ModeChip.svelte';
   import Petals from './Petals.svelte';
+  import SearchDialog from './SearchDialog.svelte';
   import { TONE_ICON as toneIcon } from './tone';
 
-  // 로그인한 화면의 틀: 건너뛰기 링크, 사이드바(넓은 화면), 위 막대와 아래 막대·펼침 메뉴(좁은 화면),
-  // 처리 결과 안내, 본문. `wide`는 본문을 가득 쓰는 화면(화면 넘겨받기).
+  // 로그인한 화면의 틀(결정 0083): 건너뛰기 링크, 사이드바(넓은 화면: 전체 상태, 홈 + 카테고리 여덟 개, 지금 카테고리는
+  // 펼쳐서 그 안의 화면), 윗막대(찾기·권한 모드), 좁은 화면의 아래 막대(홈 · 확인할 것 · 찾기 · 전체)와 전체 메뉴(카테고리 지도),
+  // 처리 결과 안내, 본문. 메뉴는 한 곳에만 둔다: 넓은 화면은 사이드바, 좁은 화면은 전체 메뉴와 제목 아래의 화면 줄(Page).
+  // `wide`는 본문을 가득 쓰는 화면(화면 넘겨받기).
   // 모습(결정 0062): 사이드바는 치마(위는 흰 옷감, 아래는 푸른 번짐과 흰 꽃), 지금 화면은 쪽빛 띠,
   // 본문 위쪽은 하늘 번짐과 흩날리는 꽃잎(Petals), 좁은 화면의 위 막대는 쪽빛 띠다. 장식은 글·조작 뒤에 그려지고 누를 수 없다.
   let { data, wide = false, children }: { data: PageData; wide?: boolean; children?: Snippet } = $props();
 
-  const all = NAV.flatMap((g) => g.pages);
-  const quick = QUICK.map((key) => all.find((p) => p.key === key)).filter((p): p is NavPage => !!p);
+  const home = $derived(data.page === 'overview');
+  const current = $derived(data.nav?.category ?? null);
+  const attention = $derived(data.notices.length);
+  const defs = $derived(data.consts.categories);
+  /** 탭마다 확인할 것 수(펼친 카테고리의 화면 옆에 적는다). */
+  const tabCount = (category: string, tab: string) => data.notices.filter((n) => n.category === category && n.tab === tab).length;
   let menu: HTMLDialogElement | undefined = $state();
+  let search: SearchDialog | undefined = $state();
 
   function openMenu() {
     if (menu && typeof menu.showModal === 'function') menu.showModal();
@@ -30,6 +40,10 @@
     const target = event.target as Element;
     if (target === menu || target.closest('a')) closeMenu();
   }
+  function openSearch() {
+    closeMenu();
+    search?.open();
+  }
 </script>
 
 {#snippet brand()}
@@ -40,28 +54,51 @@
 {/snippet}
 
 {#snippet state()}
-  <a class="state {data.overall.tone}" href="/" title="홈에서 자세히 봅니다">
+  <a class="state {data.overall.tone}" href={attention > 0 ? '/#attention' : '/'} title="홈에서 자세히 봅니다">
     <Icon name={toneIcon[data.overall.tone]} />
-    <span>전체 상태: {data.overall.label}{data.notices.length > 0 ? ` · ${data.notices.length}건` : ''}</span>
+    <span>전체 상태: {data.overall.label}{attention > 0 ? ` · ${attention}건` : ''}</span>
   </a>
 {/snippet}
 
 {#snippet links()}
   <div class="nav">
-    {#each NAV as group (group.title)}
-      <div class="group">
-        {#if group.title}<div class="group-title">{group.title}</div>{/if}
-        {#each group.pages as item (item.key)}
-          <a class="link" href={item.path} aria-current={isCurrent(item, data.page) ? 'page' : undefined}>
-            <Icon name={item.icon} />
-            <span>{item.label}</span>
-            {#if item.key === 'activity' && data.pending > 0}
-              <span class="count" title="승인 대기">{data.pending}<span class="sr-only">건 승인 대기</span></span>
+    <div class="group">
+      <a class="link" href="/" aria-current={home ? 'page' : undefined}>
+        <Icon name="home" />
+        <span>홈</span>
+      </a>
+    </div>
+    <ul class="group">
+      {#each data.categories as c (c.key)}
+        {@const def = defs.find((d) => d.key === c.key)}
+        {@const open = c.key === current}
+        <li>
+          <a class="link" href={c.path} aria-current={open ? 'true' : undefined}>
+            <Icon name={c.icon} />
+            <span>{c.label}</span>
+            {#if c.attention > 0}
+              <span class="count t-{c.tone}" title="확인할 것">{c.attention}<span class="sr-only">건 확인할 것</span></span>
             {/if}
           </a>
-        {/each}
-      </div>
-    {/each}
+          {#if open && def}
+            <ul class="pages" aria-label="{c.label}의 화면">
+              {#each tree(def, data) as group (group.label)}
+                {#if group.label}<li class="pages-cap">{group.label}</li>{/if}
+                {#each group.tabs as t (t.key)}
+                  {@const n = tabCount(c.key, t.key)}
+                  <li>
+                    <a class="page" href={t.path} aria-current={data.nav?.tab === t.key ? 'page' : undefined}>
+                      <span>{t.label}</span>
+                      {#if n > 0}<span class="count plain">{n}<span class="sr-only">건 확인할 것</span></span>{/if}
+                    </a>
+                  </li>
+                {/each}
+              {/each}
+            </ul>
+          {/if}
+        </li>
+      {/each}
+    </ul>
   </div>
 {/snippet}
 
@@ -88,9 +125,14 @@
   <div class="column">
     <Petals />
     <header class="top">
-      {@render brand()}
+      <span class="top-brand">{@render brand()}</span>
+      <button type="button" class="find" aria-haspopup="dialog" onclick={openSearch}>
+        <Icon name="search" />
+        <span class="find-text">화면·설정 찾기</span>
+        <kbd>Ctrl K</kbd>
+      </button>
       <span class="spacer"></span>
-      <Button size="sm" icon="menu" aria-haspopup="dialog" onclick={openMenu}>메뉴</Button>
+      <ModeChip {data} />
     </header>
     <main id="main" tabindex="-1" class:wide>
       {#if app.flash}
@@ -110,29 +152,40 @@
   </div>
 </div>
 <nav class="bottom" aria-label="빠른 메뉴">
-  {#each quick as item (item.key)}
-    <a href={item.path} aria-current={isCurrent(item, data.page) ? 'page' : undefined}>
-      <Icon name={item.icon} size="lg" />
-      <span>{item.label}</span>
-      {#if item.key === 'activity' && data.pending > 0}<span class="pip" aria-hidden="true"></span><span class="sr-only">(승인 대기 {data.pending}건)</span>{/if}
-    </a>
-  {/each}
+  <a href="/" aria-current={home ? 'page' : undefined}><Icon name="home" size="lg" /><span>홈</span></a>
+  <a href="/#attention">
+    <Icon name="bell" size="lg" />
+    <span>확인할 것</span>
+    {#if attention > 0}<span class="pip" aria-hidden="true"></span><span class="sr-only">({attention}건)</span>{/if}
+  </a>
+  <button type="button" aria-haspopup="dialog" onclick={openSearch}><Icon name="search" size="lg" /><span>찾기</span></button>
   <button type="button" aria-haspopup="dialog" onclick={openMenu}><Icon name="menu" size="lg" /><span>전체</span></button>
 </nav>
+<!-- 전체 메뉴: 카테고리마다 그 안의 화면까지 모두 보인다(좁은 화면의 아래 막대 "전체". 넓은 화면은 사이드바와 홈의 격자가 대신한다). -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<dialog class="drawer" bind:this={menu} aria-label="메뉴" onclick={menuClick}>
+<dialog class="drawer" bind:this={menu} aria-label="전체 메뉴" onclick={menuClick}>
   <div class="drawer-box">
     <div class="drawer-head">
       {@render brand()}
-      <Button variant="ghost" size="sm" icon="x" onclick={closeMenu}>닫기</Button>
+      <span class="drawer-close"><Button variant="ghost" size="sm" icon="x" onclick={closeMenu}>닫기</Button></span>
     </div>
     {@render state()}
-    <nav aria-label="주 메뉴(좁은 화면)">{@render links()}</nav>
+    <CategoryMap {data} label="전체 메뉴(카테고리와 화면)" />
     {@render foot()}
   </div>
 </dialog>
+<SearchDialog bind:this={search} {data} />
 
 <style>
+  /* 목록 기본 꼴(점·들여쓰기·줄 사이 여백)을 지운다. */
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  ul > li {
+    margin: 0;
+  }
   .skip {
     position: absolute;
     inset-inline-start: var(--s3);
@@ -210,6 +263,41 @@
   }
   .spacer {
     flex: 1 1 auto;
+  }
+  .top-brand {
+    display: contents;
+  }
+  /* 찾기 칸: 누르면 찾기 창이 열린다. 좁은 화면의 띠 위에서는 둥근 단추 하나로 준다. */
+  .find {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 2.25rem;
+    padding: 0 var(--s3);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    background: var(--surface);
+    color: var(--text-2);
+    font: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+  }
+  .find:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .find-text,
+  kbd {
+    display: none;
+  }
+  kbd {
+    padding: 0 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    color: var(--text-3);
+    font-family: var(--mono);
+    font-size: var(--fs-xs);
   }
   main {
     position: relative;
@@ -316,14 +404,14 @@
     background: color-mix(in srgb, var(--accent) 10%, transparent);
     color: var(--text);
   }
-  /* 지금 화면: 쪽빛 띠. 안쪽에 금선을 한 줄 두른다. */
-  .link[aria-current='page'] {
+  /* 지금 자리(홈이나 지금 카테고리): 쪽빛 띠. 안쪽에 금선을 한 줄 두른다. 카테고리 안의 화면은 그 아래에 펼친다. */
+  .link[aria-current] {
     background: linear-gradient(120deg, var(--band), var(--band-2));
     color: var(--on-band);
     font-weight: 650;
     box-shadow: var(--shadow-band);
   }
-  .link[aria-current='page']::after {
+  .link[aria-current]::after {
     content: '';
     position: absolute;
     inset: 3px;
@@ -332,7 +420,7 @@
     opacity: 0.55;
     pointer-events: none;
   }
-  .link[aria-current='page'] > :global(svg) {
+  .link[aria-current] > :global(svg) {
     color: var(--band-line);
   }
   .link > span:first-of-type {
@@ -341,10 +429,70 @@
   .count {
     padding: 0 0.45rem;
     border-radius: var(--r-full);
-    background: var(--warn-soft);
-    color: var(--warn);
+    background: var(--info-soft);
+    color: var(--info);
     font-size: var(--fs-xs);
     font-weight: 700;
+  }
+  .count.t-warn { background: var(--warn-soft); color: var(--warn); }
+  .count.t-bad { background: var(--bad-soft); color: var(--bad); }
+  /* 펼친 카테고리 안의 화면: 띠 없이 글만 쓴다(띠는 카테고리 하나에만). 왼쪽의 가는 선이 카테고리에 딸린 것임을 알리고,
+     지금 화면은 쪽빛 글과 그 선 위의 짧은 쪽빛 토막으로 표시한다. */
+  .pages {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: var(--s1) 0 var(--s2) calc(var(--s4) + 0.5rem);
+    padding-inline-start: var(--s2);
+    border-inline-start: 1px solid var(--border);
+  }
+  .page {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--s2);
+    min-height: 1.875rem;
+    padding: 0.15rem var(--s3);
+    border-radius: var(--r-sm);
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    text-decoration: none;
+    transition: background-color 0.15s;
+  }
+  .page:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--text);
+  }
+  .page[aria-current='page'] {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent-text);
+    font-weight: 700;
+  }
+  .page[aria-current='page']::before {
+    content: '';
+    position: absolute;
+    inset-block: 0.3rem;
+    inset-inline-start: calc(var(--s2) * -1 - 1.5px);
+    width: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+  }
+  .page > span:first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  /* 대상(Lucia)의 화면 묶음 앞에 붙는 이름. */
+  .pages-cap {
+    padding: var(--s2) var(--s3) 0.1rem;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .count.plain {
+    background: var(--surface-3);
+    color: var(--text-2);
   }
   .foot {
     display: flex;
@@ -424,7 +572,7 @@
     inset: auto 0 0 0;
     z-index: 30;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--border);
     background: var(--surface);
@@ -476,7 +624,7 @@
     background: linear-gradient(180deg, var(--surface) 0%, var(--surface) 36%, var(--wash) 66%, var(--hem) 100%);
   }
   .drawer {
-    width: min(21rem, calc(100vw - 2.5rem));
+    width: min(44rem, calc(100vw - 1.5rem));
     max-width: none;
     height: 100dvh;
     max-height: none;
@@ -520,6 +668,17 @@
     justify-content: space-between;
     gap: var(--s3);
   }
+
+  /* 이름이 길어도 "닫기"가 한 글자씩 꺾이지 않게: 이름 쪽이 줄고 단추는 제 너비를 지킨다. */
+  .drawer-head > :global(:first-child) {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .drawer-close {
+    flex: none;
+    white-space: nowrap;
+  }
   @media (min-width: 64rem) {
     .shell {
       grid-template-columns: var(--side-w) minmax(0, 1fr);
@@ -544,17 +703,39 @@
     .side .brand {
       padding: 0 var(--s3);
     }
-    .top,
     .bottom {
       display: none;
     }
+    /* 넓은 화면의 윗막대: 띠가 아니라 본문 위의 한 줄(찾기 칸, 권한 모드, 확인할 것). 붙지 않고 흐른다(구역 건너뛰기 줄이 위에 붙는다). */
+    .top {
+      position: relative;
+      padding: var(--s3) var(--s5) 0;
+      border-bottom: 0;
+      background: transparent;
+      box-shadow: none;
+    }
+    .top-brand {
+      display: none;
+    }
+    .find {
+      flex: 0 1 22rem;
+    }
+    .find-text {
+      display: inline;
+      flex: 1 1 auto;
+      text-align: start;
+    }
+    kbd {
+      display: inline;
+    }
     main {
-      padding: var(--s5) var(--s5) var(--s6);
+      padding: var(--s4) var(--s5) var(--s6);
     }
   }
   /* 강제 색 모드에서는 배경색이 사라진다. 지금 화면의 표시가 남게 테두리를 두르고, 장식은 그리지 않는다. */
   @media (forced-colors: active) {
-    .link[aria-current='page'],
+    .link[aria-current],
+    .page[aria-current='page'],
     .bottom a[aria-current='page'] {
       outline: 2px solid Highlight;
       outline-offset: -2px;

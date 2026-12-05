@@ -91,6 +91,14 @@ export function render(data: PageData | StandaloneData, url = '/'): HTMLElement 
   return document.body;
 }
 
+/**
+ * 화면 하나를 탭으로 나누지 않고 통째로 그린다(결정 0083 전의 짜임). 화면 부품의 내용을 보는 시험이 쓴다.
+ * 탭이 어느 구역을 보이는지는 render(실제 짜임)와 tests/nav.test.ts·parity.test.ts가 본다.
+ */
+export function renderWhole(data: PageData | StandaloneData, url = '/'): HTMLElement {
+  return render(data.kind === 'page' ? ({ ...data, nav: null } as PageData) : data, url);
+}
+
 export function clear() {
   if (mounted) {
     void unmount(mounted.component);

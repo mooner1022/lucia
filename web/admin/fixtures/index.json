@@ -13,16 +13,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "healthy",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "healthy",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "healthy",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "healthy",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "healthy",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "healthy",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "healthy",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -41,6 +71,12 @@
       "set": "healthy",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "healthy",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -73,10 +109,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "healthy",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "healthy",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "healthy",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -106,25 +178,79 @@
       "name": "/settings",
       "set": "healthy",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "healthy",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "healthy",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "healthy",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "healthy",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "healthy",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "healthy",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "healthy",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "healthy",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "healthy",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "healthy",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "healthy",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "healthy",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -397,16 +523,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "fresh",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "fresh",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "fresh",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "fresh",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "fresh",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "fresh",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "fresh",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -425,6 +581,12 @@
       "set": "fresh",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "fresh",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -457,10 +619,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "fresh",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "fresh",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "fresh",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -490,25 +688,79 @@
       "name": "/settings",
       "set": "fresh",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "fresh",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "fresh",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "fresh",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "fresh",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "fresh",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "fresh",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "fresh",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "fresh",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "fresh",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "fresh",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "fresh",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "fresh",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -709,16 +961,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "troubled",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "troubled",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "troubled",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "troubled",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "troubled",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "troubled",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "troubled",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -737,6 +1019,12 @@
       "set": "troubled",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "troubled",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -769,10 +1057,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "troubled",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "troubled",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "troubled",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -802,25 +1126,79 @@
       "name": "/settings",
       "set": "troubled",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "troubled",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "troubled",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "troubled",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "troubled",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "troubled",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "troubled",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "troubled",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "troubled",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "troubled",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "troubled",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "troubled",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "troubled",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -1105,16 +1483,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "full",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "full",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "full",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "full",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "full",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "full",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "full",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -1133,6 +1541,12 @@
       "set": "full",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "full",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -1165,10 +1579,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "full",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "full",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "full",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -1198,25 +1648,79 @@
       "name": "/settings",
       "set": "full",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "full",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "full",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "full",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "full",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "full",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "full",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "full",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "full",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "full",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "full",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "full",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "full",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -1501,16 +2005,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "alt",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "alt",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "alt",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "alt",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "alt",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "alt",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "alt",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -1529,6 +2063,12 @@
       "set": "alt",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "alt",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -1561,10 +2101,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "alt",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "alt",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "alt",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -1594,25 +2170,79 @@
       "name": "/settings",
       "set": "alt",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "alt",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "alt",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "alt",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "alt",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "alt",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "alt",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "alt",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "alt",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "alt",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "alt",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "alt",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "alt",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -1897,16 +2527,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "open",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "open",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "open",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "open",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "open",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "open",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "open",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -1925,6 +2585,12 @@
       "set": "open",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "open",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -1957,10 +2623,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "open",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "open",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "open",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -1990,25 +2692,79 @@
       "name": "/settings",
       "set": "open",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "open",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "open",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "open",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "open",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "open",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "open",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "open",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "open",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "open",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "open",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "open",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "open",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",
@@ -2293,16 +3049,46 @@
       "url": "/work"
     },
     {
+      "name": "/work",
+      "set": "stress",
+      "status": 200,
+      "url": "/work/followups"
+    },
+    {
       "name": "/automation",
       "set": "stress",
       "status": 200,
       "url": "/automation"
     },
     {
+      "name": "/automation",
+      "set": "stress",
+      "status": 200,
+      "url": "/activity/programs"
+    },
+    {
       "name": "/activity",
       "set": "stress",
       "status": 200,
       "url": "/activity"
+    },
+    {
+      "name": "/activity",
+      "set": "stress",
+      "status": 200,
+      "url": "/activity/approvals"
+    },
+    {
+      "name": "/activity",
+      "set": "stress",
+      "status": 200,
+      "url": "/activity/alerts"
+    },
+    {
+      "name": "/activity",
+      "set": "stress",
+      "status": 200,
+      "url": "/activity/mail"
     },
     {
       "name": "/memory",
@@ -2321,6 +3107,12 @@
       "set": "stress",
       "status": 200,
       "url": "/character"
+    },
+    {
+      "name": "/character",
+      "set": "stress",
+      "status": 200,
+      "url": "/character/model"
     },
     {
       "name": "/agents",
@@ -2353,10 +3145,46 @@
       "url": "/autonomy"
     },
     {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/autonomy/agenda"
+    },
+    {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/autonomy/zones"
+    },
+    {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/autonomy/ledger"
+    },
+    {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/autonomy/settings"
+    },
+    {
+      "name": "/autonomy",
+      "set": "stress",
+      "status": 200,
+      "url": "/safety/frame"
+    },
+    {
       "name": "/dreams",
       "set": "stress",
       "status": 200,
       "url": "/dreams"
+    },
+    {
+      "name": "/dreams",
+      "set": "stress",
+      "status": 200,
+      "url": "/lessons"
     },
     {
       "name": "/connections",
@@ -2386,25 +3214,79 @@
       "name": "/settings",
       "set": "stress",
       "status": 200,
-      "url": "/settings"
+      "url": "/safety"
+    },
+    {
+      "name": "/settings",
+      "set": "stress",
+      "status": 200,
+      "url": "/safety/limits"
+    },
+    {
+      "name": "/settings",
+      "set": "stress",
+      "status": 200,
+      "url": "/safety/egress"
+    },
+    {
+      "name": "/settings",
+      "set": "stress",
+      "status": 200,
+      "url": "/safety/access"
+    },
+    {
+      "name": "/settings",
+      "set": "stress",
+      "status": 200,
+      "url": "/system/labs"
     },
     {
       "name": "/settings/notify",
       "set": "stress",
       "status": 200,
-      "url": "/settings/notify"
+      "url": "/connections/google"
     },
     {
       "name": "/settings/work",
       "set": "stress",
       "status": 200,
-      "url": "/settings/work"
+      "url": "/work/settings"
+    },
+    {
+      "name": "/settings/work",
+      "set": "stress",
+      "status": 200,
+      "url": "/files"
+    },
+    {
+      "name": "/settings/work",
+      "set": "stress",
+      "status": 200,
+      "url": "/system/archive"
     },
     {
       "name": "/system",
       "set": "stress",
       "status": 200,
       "url": "/system"
+    },
+    {
+      "name": "/system",
+      "set": "stress",
+      "status": 200,
+      "url": "/system/session"
+    },
+    {
+      "name": "/system",
+      "set": "stress",
+      "status": 200,
+      "url": "/system/usage"
+    },
+    {
+      "name": "/system",
+      "set": "stress",
+      "status": 200,
+      "url": "/system/routines"
     },
     {
       "name": "/start",

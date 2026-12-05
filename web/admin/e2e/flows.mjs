@@ -342,7 +342,7 @@ async function setMarker(ctx) {
 
 /** 이 세션의 CSRF 토큰(화면이 보내는 값과 같아야 한다). */
 async function csrfOf(ctx) {
-  const response = await ctx.context.request.get(`${ctx.base}/settings`, { headers: { Accept: 'application/json' } });
+  const response = await ctx.context.request.get(`${ctx.base}/system`, { headers: { Accept: 'application/json' } });
   ok(response.ok(), `CSRF를 읽을 화면 데이터를 못 받았다(HTTP ${response.status()})`);
   return (await response.json()).csrf;
 }
@@ -382,9 +382,10 @@ async function expectFlash(ctx, { tone, text }) {
   return flash;
 }
 
-/** 화면 폭에 맞는 메뉴로 이동한다. 휴대폰에서 아래 막대에 없는 화면은 "전체" 메뉴를 연다. */
-const QUICK = ['홈', '할 일', '활동', '기억'];
-const drawer = (ctx) => ctx.page.locator('dialog[aria-label="메뉴"]');
+/** 화면 폭에 맞는 메뉴로 이동한다(결정 0083). 넓은 화면은 주 메뉴(홈 + 카테고리, 지금 카테고리는 그 안의 화면까지), 휴대폰은 아래 막대의 홈이나 "전체" 메뉴. */
+const QUICK = ['홈'];
+const drawer = (ctx) => ctx.page.locator('dialog[aria-label="전체 메뉴"]');
+const MAP = 'nav[aria-label="전체 메뉴(카테고리와 화면)"]';
 async function openDrawer(ctx) {
   await ctx.page.locator('nav[aria-label="빠른 메뉴"]').getByRole('button', { name: '전체' }).click();
   await until(() => drawer(ctx).evaluate((d) => d.open), '"전체"를 눌러도 메뉴 창이 열리지 않는다');
@@ -397,35 +398,43 @@ async function clickNav(ctx, label) {
     await ctx.page.locator('nav[aria-label="빠른 메뉴"]').getByRole('link', { name }).click();
   } else {
     await openDrawer(ctx);
-    await drawer(ctx).locator('nav[aria-label="주 메뉴(좁은 화면)"]').getByRole('link', { name }).click();
+    await drawer(ctx).locator(MAP).getByRole('link', { name }).first().click();
   }
 }
 
-/** 메뉴 세 곳(사이드바·아래 막대·펼침 메뉴) 중 지금 화면이라고 표시된 링크들의 주소. */
+/** 메뉴(사이드바·아래 막대)에서 지금 자리라고 표시된 칸의 주소: 주 메뉴는 홈(aria-current="page")이나 지금 카테고리(aria-current="true"). */
 async function currentLinks(ctx) {
   return ctx.page.evaluate(() => {
     const out = {};
     for (const nav of document.querySelectorAll('nav[aria-label]')) {
       const label = nav.getAttribute('aria-label');
-      if (!['주 메뉴', '빠른 메뉴', '주 메뉴(좁은 화면)'].includes(label)) continue;
-      out[label] = [...nav.querySelectorAll('[aria-current="page"]')].map((a) => a.getAttribute('href'));
+      if (label === '주 메뉴') {
+        out[label] = [...nav.querySelectorAll('a[aria-current]')]
+          .filter((a) => a.getAttribute('aria-current') === 'true' || a.getAttribute('href') === '/')
+          .map((a) => a.getAttribute('href'));
+      } else if (label === '빠른 메뉴') {
+        out[label] = [...nav.querySelectorAll('[aria-current="page"]')].map((a) => a.getAttribute('href'));
+      }
     }
     return out;
   });
 }
 
-/** 설정 보조 탭에서 지금 화면이라고 표시된 것의 글(세 설정 화면은 제목이 모두 "설정"이라 탭으로 가른다). */
-const tabCurrent = (ctx) => ctx.page.locator('nav[aria-label="설정 구역"] [aria-current="page"]').innerText().then((t) => t.trim());
+/** 카테고리 안의 화면 목록: 넓은 화면은 사이드바의 펼친 카테고리, 좁은 화면은 제목 아래의 화면 줄(보이는 쪽을 쓴다). */
+const TABS = '[aria-label$="의 화면"]:visible';
+/** 그 목록에서 지금 화면이라고 표시된 것의 글(숫자 배지는 뺀다). */
+const tabCurrent = (ctx) => ctx.page.locator(`${TABS} [aria-current="page"] span`).first().innerText().then((t) => t.trim());
+/** 그 목록의 화면을 누른다. */
+const clickTab = (ctx, name) => ctx.page.locator(TABS).getByRole('link', { name: new RegExp(`^${name}`) }).click();
 
-/** 지금 화면이 href(메뉴 칸의 주소)로 표시되어 있다: 메뉴마다 그 링크만, 많아야 하나. */
+/** 지금 화면이 href(주 메뉴 칸: 홈이나 카테고리의 주소)로 표시되어 있다: 메뉴마다 그 링크만, 많아야 하나. */
 async function expectCurrent(ctx, href) {
   const current = await currentLinks(ctx);
-  const own = ctx.vp.mobile ? '주 메뉴(좁은 화면)' : '주 메뉴';
-  eq(JSON.stringify(current[own]), JSON.stringify([href]), `${own}의 aria-current`);
+  // 주 메뉴는 휴대폰에서도 DOM에 있다(사이드바가 숨을 뿐).
+  eq(JSON.stringify(current['주 메뉴']), JSON.stringify([href]), '주 메뉴의 aria-current');
   if (ctx.vp.mobile) {
     const quick = current['빠른 메뉴'];
-    const inQuick = ['/', '/work', '/activity', '/memory'].includes(href);
-    eq(JSON.stringify(quick), JSON.stringify(inQuick ? [href] : []), '빠른 메뉴의 aria-current');
+    eq(JSON.stringify(quick), JSON.stringify(href === '/' ? [href] : []), '빠른 메뉴의 aria-current');
   }
 }
 
@@ -552,35 +561,35 @@ async function runViewport(vp) {
         // 화면을 옮기면 초점이 본문(#main)으로 가고 문서 제목도 새 화면을 따른다.
         const focused = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName.toLowerCase());
         await until(async () => (await focused()) === 'main', `${label}으로 간 뒤 초점이 본문(#main)으로 오지 않는다(초점: ${await focused()})`);
-        // 설정의 탭들은 h1("설정")을 나눠 쓰고 문서 제목으로 가른다("설정 · 안전"). 그래서 제목은 h1로 시작하는지만 본다.
+        // 문서 제목은 화면 제목(h1)으로 시작한다: 개요는 "카테고리 · 이름", 다른 화면은 "화면 · 카테고리 · 이름".
         ok((await page.title()).startsWith(seen.at(-1)) && (await page.title()).endsWith(` · ${siteName}`), `${label}으로 간 뒤 문서 제목: ${await page.title()}`);
         if (ctx.vp.mobile) ok(!(await drawer(ctx).evaluate((d) => d.open)), `${label}을 고른 뒤 메뉴 창이 닫히지 않았다`);
       };
       await visit('할 일', '/work', '/work');
-      await visit('자동화', '/automation', '/automation');
-      await visit('설정', '/settings', '/settings');
-      const settingsTitle = seen.at(-1);
-      // 설정 안의 보조 탭: 메뉴의 "설정" 칸은 그대로 켜져 있다.
-      eq(await tabCurrent(ctx), '안전과 한도', '설정 보조 탭의 처음 표시');
-      await page.locator('nav[aria-label="설정 구역"]').getByRole('link', { name: '알림' }).click();
-      await until(async () => pathOf(ctx) === '/settings/notify' && (await tabCurrent(ctx)) === '알림', '설정 보조 탭 "알림"으로 가지지 않는다');
-      await expectCurrent(ctx, '/settings');
+      await visit('연결', '/connections', '/connections');
+      const connTitle = seen.at(-1);
+      // 카테고리 안의 화면: 주 메뉴의 "연결" 칸은 그대로 켜져 있다(결정 0083). 카테고리는 첫 화면(대화 채널)으로 간다.
+      eq(await tabCurrent(ctx), '대화 채널', '연결의 화면 목록의 처음 표시');
+      await clickTab(ctx, 'Google·알림');
+      await until(async () => pathOf(ctx) === '/connections/google' && (await tabCurrent(ctx)) === 'Google·알림', '탭 "Google·알림"으로 가지지 않는다');
+      await expectCurrent(ctx, '/connections');
       // 뒤로·앞으로.
       await page.goBack();
-      await until(async () => pathOf(ctx) === '/settings' && (await tabCurrent(ctx)) === '안전과 한도', '뒤로 가기가 /settings를 그리지 않는다');
-      eq(await h1Of(ctx), settingsTitle, '뒤로 간 /settings의 제목');
+      await until(async () => pathOf(ctx) === '/connections' && (await tabCurrent(ctx)) === '대화 채널', '뒤로 가기가 /connections를 그리지 않는다');
+      eq(await h1Of(ctx), connTitle, '뒤로 간 /connections의 제목');
       await page.goBack();
       // 뒤로 가기는 주소가 먼저 바뀌고 화면은 서버의 답을 받은 뒤에 바뀐다.
-      await until(async () => pathOf(ctx) === '/automation' && (await h1Of(ctx)) === seen[2], `뒤로 가기(두 번째)가 /automation을 그리지 않는다(주소 ${pathOf(ctx)}, 제목 ${await h1Of(ctx)})`);
+      await until(async () => pathOf(ctx) === '/work' && (await h1Of(ctx)) === seen[1], `뒤로 가기(두 번째)가 /work를 그리지 않는다(주소 ${pathOf(ctx)}, 제목 ${await h1Of(ctx)})`);
       await page.goForward();
-      await until(async () => pathOf(ctx) === '/settings', '앞으로 가기가 /settings로 가지 않는다');
+      await until(async () => pathOf(ctx) === '/connections', '앞으로 가기가 /connections로 가지 않는다');
       await page.goForward();
-      await until(async () => pathOf(ctx) === '/settings/notify' && (await tabCurrent(ctx)) === '알림', '앞으로 가기(두 번째)가 /settings/notify를 그리지 않는다');
+      await until(async () => pathOf(ctx) === '/connections/google' && (await tabCurrent(ctx)) === 'Google·알림', '앞으로 가기(두 번째)가 /connections/google을 그리지 않는다');
       await expectNoDocumentLoad(ctx, mark, marker, '메뉴 이동·뒤로·앞으로');
-      // 주소를 바로 여는 것(깊은 링크).
+      // 주소를 바로 여는 것(깊은 링크). 옛 주소(/settings/notify)는 새 탭으로 넘어간다.
       await open(ctx, '/settings/notify');
-      eq(await tabCurrent(ctx), '알림', '/settings/notify를 바로 열었을 때 설정 보조 탭');
-      eq(await h1Of(ctx), settingsTitle, '/settings/notify를 바로 열었을 때 제목');
+      await until(() => pathOf(ctx) === '/connections/google', `옛 주소 /settings/notify가 /connections/google로 넘어가지 않는다(${pathOf(ctx)})`);
+      eq(await tabCurrent(ctx), 'Google·알림', '/settings/notify를 바로 열었을 때 탭');
+      eq(await h1Of(ctx), 'Google·알림', '/settings/notify를 바로 열었을 때 제목');
       const api = await ctx.context.request.get(ctx.base + memoryEntryUrl, { headers: { Accept: 'application/json' } });
       const title = (await api.json()).extra.entry.title;
       await open(ctx, memoryEntryUrl);
@@ -620,10 +629,21 @@ async function runViewport(vp) {
       await drawer(ctx).getByRole('button', { name: '닫기' }).click();
       await until(async () => !(await state()).open, '"닫기" 단추로 메뉴 창이 닫히지 않는다');
       eq(pathOf(ctx), '/work', '메뉴를 닫았을 뿐인데 주소가 바뀌었다');
-      // 위 막대의 "메뉴" 단추도 같은 창을 연다.
-      await page.locator('header').getByRole('button', { name: '메뉴' }).click();
-      await until(async () => (await state()).open, '위 막대의 "메뉴" 단추가 메뉴 창을 열지 않는다');
+      // 아래 막대의 "찾기"는 찾기 창을 열고, 고르면 그 자리로 간다(결정 0083, 이동만).
+      const search = page.locator('dialog[aria-label="찾기"]');
+      await page.locator('nav[aria-label="빠른 메뉴"]').getByRole('button', { name: '찾기' }).click();
+      await until(() => search.evaluate((d) => d.open), '"찾기"를 눌러도 찾기 창이 열리지 않는다');
+      await page.keyboard.type('토큰');
+      await search.getByRole('option').first().waitFor();
+      await page.keyboard.press('Enter');
+      await until(() => search.evaluate((d) => !d.open), '찾은 것을 골라도 찾기 창이 닫히지 않는다');
+      await until(() => pathOf(ctx) !== '/work', '찾은 것을 골라도 화면이 바뀌지 않는다');
+      // 글을 친 뒤의 Esc 한 번으로 닫힌다(찾기 칸의 Esc를 브라우저가 글 지우기에 쓰지 않게).
+      await page.locator('nav[aria-label="빠른 메뉴"]').getByRole('button', { name: '찾기' }).click();
+      await until(() => search.evaluate((d) => d.open), '"찾기"를 다시 눌러도 찾기 창이 열리지 않는다');
+      await page.keyboard.type('예산');
       await page.keyboard.press('Escape');
+      await until(() => search.evaluate((d) => !d.open), '글을 친 뒤 Esc 한 번으로 찾기 창이 닫히지 않는다');
     });
 
     // ===== 2c·2d. 같은 화면 안 건너뛰기 링크(#구역) =====
@@ -631,7 +651,7 @@ async function runViewport(vp) {
     await step(ctx, '2c 화면 안 건너뛰기 링크는 화면을 다시 받지 않는다', { m: false }, async () => {
       await open(ctx, '/expressions');
       const marker = await setMarker(ctx);
-      const fold = page.locator('details', { hasText: 'Lucia에게 맡기기' });
+      const fold = page.locator('details', { hasText: '고치기' }).first();
       await fold.locator('summary').click();
       ok(await fold.evaluate((d) => d.open), '펼치기 시험 준비: 펼침이 열리지 않았다');
       const mark = ctx.reqs.length;
@@ -660,7 +680,7 @@ async function runViewport(vp) {
 
     // ===== 3. 일반 폼 =====
     await step(ctx, '3 일반 폼(자동 실행 한도, /autonomy/limits)', { m: false }, async () => {
-      await open(ctx, '/settings');
+      await open(ctx, '/safety/limits');
       const csrf = await csrfOf(ctx);
       const marker = await setMarker(ctx);
       const form = page.locator('form[action="/autonomy/limits"]');
@@ -671,7 +691,7 @@ async function runViewport(vp) {
       const body = bodyOf(post);
       eq(body.get('daily'), '3.5', '보낸 daily');
       eq(body.get('csrf'), csrf, '보낸 csrf');
-      eq(body.get('back'), '/settings', '보낸 back');
+      eq(body.get('back'), '/safety/limits', '보낸 back(지금 탭)');
       ok(body.has('weekly') && body.has('quiet') && body.has('routine_wakes'), `폼의 다른 칸이 같이 가지 않았다: ${[...body.keys()]}`);
       eq(post.contentType.split(';')[0], 'application/x-www-form-urlencoded', '일반 폼의 Content-Type');
       await expectFlash(ctx, { tone: 'ok', text: '저장했습니다. 다음 자동 실행부터 적용됩니다.' });
@@ -683,13 +703,13 @@ async function runViewport(vp) {
       await form.locator('input[name=daily]').fill('4');
       await form.getByRole('button', { name: '저장' }).click();
       await page.locator('main#main .flash').waitFor();
-      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^자동화/ }).click();
-      await until(() => pathOf(ctx) === '/automation', '자동화로 가지 않는다');
+      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^할 일/ }).click();
+      await until(() => pathOf(ctx) === '/work', '할 일로 가지 않는다');
       await settled(ctx);
       eq(await page.locator('main#main .flash').count(), 0, '다른 화면으로 갔는데 앞 화면의 안내가 남았다');
     });
     await step(ctx, '3b 키보드로 폼을 보낸 뒤 초점이 문서 맨 위로 날아가지 않는다', { m: false }, async () => {
-      await open(ctx, '/settings');
+      await open(ctx, '/safety/limits');
       const daily = page.locator('form[action="/autonomy/limits"] input[name=daily]');
       await daily.fill('3');
       const mark = ctx.reqs.length;
@@ -706,7 +726,7 @@ async function runViewport(vp) {
 
     // ===== 4. 서버가 거절하는 값 =====
     await step(ctx, '4 서버의 검증 오류(role=alert)', { m: false }, async () => {
-      await open(ctx, '/settings');
+      await open(ctx, '/safety/limits');
       const form = page.locator('form[action="/autonomy/limits"]');
       await form.locator('input[name=daily]').fill('abc');
       const mark = ctx.reqs.length;
@@ -720,7 +740,7 @@ async function runViewport(vp) {
 
     // ===== 5. 체크 상자 폼 =====
     for (const spec of [
-      { page: '/settings', action: '/quiet/calendar', field: 'on', label: '일정 중 조용히(/quiet/calendar)', off: '일정 기반 방해 금지를 껐습니다.', on: '일정 있는 동안도 조용히 합니다' },
+      { page: '/connections/google', action: '/quiet/calendar', field: 'on', label: '일정 중 조용히(/quiet/calendar)', off: '일정 기반 방해 금지를 껐습니다.', on: '일정 있는 동안도 조용히 합니다' },
       { page: '/connections', action: '/app/push-preview', field: 'preview', label: '푸시 미리보기(/app/push-preview)', off: '푸시에 고정 문구만 싣습니다.', on: '푸시에 글 앞부분을 싣습니다' },
     ]) {
       await step(ctx, `5 체크 상자 폼, ${spec.label}`, { m: false }, async () => {
@@ -756,7 +776,7 @@ async function runViewport(vp) {
 
     // ===== 6. 단추 하나짜리 폼 =====
     await step(ctx, '6 단추 하나짜리 폼(사전 체크, /run/precheck)', { m: false }, async () => {
-      await open(ctx, '/');
+      await open(ctx, '/system/routines');
       const csrf = await csrfOf(ctx);
       const form = page.locator('form[action="/run/precheck"]');
       const mark = ctx.reqs.length;
@@ -764,11 +784,11 @@ async function runViewport(vp) {
       const post = await exactlyOnePost(ctx, mark, '/run/precheck');
       const body = bodyOf(post);
       eq(body.get('csrf'), csrf, '보낸 csrf');
-      eq(body.get('back'), '/', '보낸 back');
+      eq(body.get('back'), '/system/routines', '보낸 back(지금 탭)');
       await expectFlash(ctx, { tone: 'info', text: '사전 체크을(를) 작업 큐에 넣었습니다' });
     });
     await step(ctx, '6b 빠르게 두 번 눌러도 한 번만 보낸다', { m: false }, async () => {
-      await open(ctx, '/');
+      await open(ctx, '/system/routines');
       const form = page.locator('form[action="/run/precheck"]');
       const mark = ctx.reqs.length;
       await form.getByRole('button').dblclick();
@@ -896,7 +916,7 @@ async function runViewport(vp) {
     await step(ctx, '8b 초기 설정: 처리기가 연결 화면으로 돌려보내도 이 화면에 남는다(stay)', { m: false }, async () => {
       await withSet('fresh', async () => {
         await open(ctx, '/start');
-        eq(await h1Of(ctx), '초기 설정', '제목');
+        eq(await h1Of(ctx), '초기 설정', '제목(시스템 › 초기 설정)');
         const marker = await setMarker(ctx);
         // 이름: 저장소만 쓰는 처리기. 성공해도 이 화면에 있다.
         const nameForm = page.locator('form[action="/profile/name"]');
@@ -1060,7 +1080,7 @@ async function runViewport(vp) {
     await step(ctx, '8f 애드온: 도구 등급 폼(select·체크 상자, /addons/toss/tool)', { m: false }, async () => {
       await withSet('full', async () => {
         await open(ctx, '/addons');
-        eq(await h1Of(ctx), '애드온', '제목');
+        eq(await h1Of(ctx), '서비스', '제목(연결 › 서비스)');
         const csrf = await csrfOf(ctx);
         // toss.orders는 확인 전인 도구다: 등급을 고르기 전에는 보내지지 않는다.
         const form = page.locator('form[action="/addons/toss/tool"]:has(input[name=tool][value="toss.orders"])');
@@ -1311,7 +1331,7 @@ async function runViewport(vp) {
       await withSet('live', async () => {
         let pick = null;
         try {
-          await open(ctx, '/autonomy');
+          await open(ctx, '/safety/frame');
           const csrf = await csrfOf(ctx);
           const bounds = page.locator('section#bounds');
           // 고를 수 있는 수준이 둘 이상인 첫 항목.
@@ -1338,10 +1358,10 @@ async function runViewport(vp) {
           eq(post.get('item'), pick.item, '보낸 item');
           eq(post.get('level'), target.value, '보낸 level');
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/autonomy', '보낸 back');
+          eq(post.get('back'), '/safety/frame', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: '바꿨습니다.' });
           // 문서를 새로 열어도 새 수준이다(저장소에 적혔다): 고르기 값과 줄의 "지금 수준"이 함께 바뀐다.
-          await open(ctx, '/autonomy');
+          await open(ctx, '/safety/frame');
           await show(formOf());
           eq(await formOf().locator('select[name=level]').inputValue(), target.value, '새로 연 뒤 고르기의 값');
           ok((await rowOf().innerText()).includes(target.label), `새로 연 뒤 줄에 새 수준 "${target.label}"이 없다`);
@@ -1352,7 +1372,7 @@ async function runViewport(vp) {
           post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/bounds'));
           eq(post.get('level'), original.value, '되돌리며 보낸 level');
           await expectFlash(ctx, { tone: 'ok', text: '바꿨습니다.' });
-          await open(ctx, '/autonomy');
+          await open(ctx, '/safety/frame');
           await show(formOf());
           eq(await formOf().locator('select[name=level]').inputValue(), original.value, '되돌린 뒤 고르기의 값');
           ok((await rowOf().innerText()).includes(original.label), `되돌린 뒤 줄에 원래 수준 "${original.label}"이 없다`);
@@ -1367,7 +1387,7 @@ async function runViewport(vp) {
         const A = '플로우 의제 가';
         const B = '플로우 의제 나';
         try {
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/agenda');
           const csrf = await csrfOf(ctx);
           const agenda = page.locator('section#agenda');
           // 열린 의제의 줄(닫힌 의제 상자 안의 줄은 뺀다)과 그 제목들.
@@ -1377,7 +1397,7 @@ async function runViewport(vp) {
           // 열린 의제는 타일이다: 자세한 글과 단추는 타일을 눌러 연 창 안에 있다.
           const openRow = (title) => show(rowOf(title).locator('dialog[data-tile] > .box > .body'));
           await show(agenda);
-          ok((await agenda.innerText()).includes('아직 의제가 없습니다. Lucia가 뒤에서 챙기기로 한 일이 여기에 쌓입니다.'), '빈 안내가 없다(저장소에 남은 의제가 있다)');
+          ok((await agenda.innerText()).includes('아직 의제가 없습니다.'), '빈 안내가 없다(저장소에 남은 의제가 있다)');
           ok((await agenda.innerText()).includes('0 / 30'), '머리말에 0 / 30이 없다');
           eq(await closedBox().count(), 0, '닫힌 의제 상자가 처음부터 있다');
           // 이름 없이는 보내지 못한다(필수 칸).
@@ -1396,7 +1416,7 @@ async function runViewport(vp) {
           eq(post.get('next_step'), '첫걸음을 정한다', '보낸 next_step');
           eq(post.get('why'), '흐름 시험이다', '보낸 why');
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/autonomy', '보낸 back');
+          eq(post.get('back'), '/autonomy/agenda', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: `의제에 넣었습니다: ${A}.` });
           // 줄이 서고(사용자가 넣음, 다음 걸음·까닭), 머리말이 1 / 30이 되고, 넣은 칸은 비워진다.
           await rowOf(A).waitFor();
@@ -1422,7 +1442,7 @@ async function runViewport(vp) {
           eq(await rowOf(B).getByRole('button', { name: '위로' }).count(), 1, '맨 아래 의제의 [위로] 수');
           eq(await rowOf(B).getByRole('button', { name: '아래로' }).count(), 0, '맨 아래 의제에 [아래로]가 있다');
           // 새로 열어도 둘 다 있다. 둘째를 위로 올린다.
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/agenda');
           eq(JSON.stringify(await titles()), JSON.stringify([A, B]), '새로 연 뒤의 차례');
           const moveAction = await rowOf(B).locator('form[action$="/move"]').first().getAttribute('action');
           await openRow(B);
@@ -1432,7 +1452,7 @@ async function runViewport(vp) {
           eq(post.get('dir'), 'up', '보낸 dir');
           await expectFlash(ctx, { tone: 'ok', text: '의제 순서를 바꿨습니다.' });
           await until(async () => JSON.stringify(await titles()) === JSON.stringify([B, A]), '올린 뒤 차례가 [나, 가]가 되지 않는다');
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/agenda');
           eq(JSON.stringify(await titles()), JSON.stringify([B, A]), '새로 연 뒤 올린 차례');
           // [끝]: 가를 끝으로 닫는다 → 열린 줄에서 사라지고 닫힌 의제 상자에 "끝"으로 선다.
           const doneAction = await rowOf(A).locator('form[action$="/done"]').getAttribute('action');
@@ -1460,7 +1480,7 @@ async function runViewport(vp) {
           ok((await closedBox().locator('li').filter({ hasText: B }).innerText()).includes('접음'), '닫힌 의제에 "접음"이 없다');
           ok((await agenda.innerText()).includes('아직 의제가 없습니다.'), '열린 의제가 없는데 빈 안내가 없다');
           // 새로 열어도 닫힌 의제는 최근에 닫은 것부터 있다.
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/agenda');
           await closedBox().locator('summary').click();
           eq(await closedBox().locator('li').count(), 2, '새로 연 뒤 닫힌 의제 수');
           // [지우기]: 둘을 지우면 상자가 사라진다.
@@ -1477,7 +1497,7 @@ async function runViewport(vp) {
             await until(async () => (await row.count()) === 0, `지운 "${title}"가 닫힌 의제에 남아 있다`);
           }
           await until(async () => (await closedBox().count()) === 0, '다 지웠는데 닫힌 의제 상자가 남아 있다');
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/agenda');
           ok((await agenda.innerText()).includes('0 / 30'), '다 지운 뒤 머리말이 0 / 30이 아니다');
           eq(await closedBox().count(), 0, '새로 연 뒤 닫힌 의제 상자가 있다');
         } finally {
@@ -1502,15 +1522,18 @@ async function runViewport(vp) {
         try {
           const before = await settingsOf();
           original = Object.fromEntries(KEYS.map((k) => [k, String(before[k])]));
-          await open(ctx, '/autonomy');
+          // 숙고의 상태는 자율 › 숙고·의제 탭, 설정 칸은 자율 › 설정 탭에 있다(결정 0083).
+          await open(ctx, '/autonomy/agenda');
           const csrf = await csrfOf(ctx);
           const ponder = page.locator('section#ponder');
-          const form = ponder.locator('form[action="/autonomy/ponder/settings"]');
+          const form = page.locator('section#ponder-settings form[action="/autonomy/ponder/settings"]');
           await show(ponder);
           // 켜짐·꺼짐 배지와 [지금 한 번 깨우기]는 데몬의 지금 상태와 같다. 이 단계는 모드를 건드리지 않는다(실제 턴을 깨우지 않는다).
           const on = (await liveGet('/autonomy')).extra.ponder.on;
           eq(await hasBadge(ponder, on ? '켜짐' : '꺼짐').count(), 1, '켜짐·꺼짐 배지 수');
           eq(await ponder.locator('form[action="/autonomy/ponder/wake"]').count(), on ? 1 : 0, '지금 한 번 깨우기 폼 수');
+          eq(await ponder.locator('form[action="/autonomy/ponder/settings"]').count(), 0, '숙고·의제 탭에는 설정 폼이 없다');
+          await open(ctx, '/autonomy/settings');
           // 처음 값이 폼에 채워져 있다.
           for (const k of KEYS) eq(await form.locator(`[name=${k}]`).inputValue(), original[k], `처음 ${k} 칸`);
           // 하루 턴 상한과 말 걸기 성향만 바꾼다.
@@ -1527,18 +1550,22 @@ async function runViewport(vp) {
           eq(post.get('talk'), talk, '보낸 talk');
           for (const k of KEYS.filter((k) => k !== 'daily_turns' && k !== 'talk')) eq(post.get(k), original[k], `고치지 않은 칸 ${k}이 함께 가야 한다`);
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/autonomy', '보낸 back');
+          eq(post.get('back'), '/autonomy/settings', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: '숙고 값을 저장했습니다. 다음 확인부터 씁니다.' });
+          eq(pathOf(ctx), '/autonomy/settings', '저장한 뒤에도 설정 탭에 있다');
           // 저장소에 적혔다: 데몬이 새 값을 내고, 문서를 새로 열어도 폼과 머리말과 "말 걸기" 이름표가 새 값이다.
           const saved = await settingsOf();
           eq(String(saved.daily_turns), turns, '저장소의 daily_turns');
           eq(saved.talk, talk, '저장소의 talk');
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=daily_turns]').inputValue(), turns, '새로 연 뒤 daily_turns 칸');
           eq(await form.locator('select[name=talk]').inputValue(), talk, '새로 연 뒤 talk 칸');
+          await open(ctx, '/autonomy/agenda');
           ok((await ponder.innerText()).includes(`/ ${turns}`), '새로 연 뒤 머리말에 새 하루 상한이 없다');
           ok((await ponder.innerText()).includes(saved.talk_label), '새로 연 뒤 "말 걸기" 이름표가 새 값이 아니다');
+          await open(ctx, '/autonomy/settings');
+          await show(form);
           // 원래 값으로 돌려 놓는다.
           await form.locator('input[name=daily_turns]').fill(original.daily_turns);
           await form.locator('select[name=talk]').selectOption(original.talk);
@@ -1548,7 +1575,7 @@ async function runViewport(vp) {
           eq(post.get('daily_turns'), original.daily_turns, '되돌리며 보낸 daily_turns');
           eq(post.get('talk'), original.talk, '되돌리며 보낸 talk');
           await expectFlash(ctx, { tone: 'ok', text: '숙고 값을 저장했습니다. 다음 확인부터 씁니다.' });
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=daily_turns]').inputValue(), original.daily_turns, '되돌린 뒤 daily_turns 칸');
           eq(await form.locator('select[name=talk]').inputValue(), original.talk, '되돌린 뒤 talk 칸');
@@ -1588,7 +1615,8 @@ async function runViewport(vp) {
         try {
           const before = await settingsOf();
           original = formOf(before);
-          await open(ctx, '/dreams');
+          // 꿈 설정은 자율 › 설정 탭에 있다(결정 0083).
+          await open(ctx, '/autonomy/settings');
           const csrf = await csrfOf(ctx);
           const form = page.locator('section#dream-settings form[action="/dreams/settings"]');
           await show(form);
@@ -1620,7 +1648,7 @@ async function runViewport(vp) {
           for (const k of Object.keys(original).filter((k) => !['reflect', 'evaluate', 'night_usd', 'max_ops'].includes(k))) eq(post.get(k), original[k], `고치지 않은 칸 ${k}이 함께 가야 한다`);
           for (const k of ['enabled', 'cleanup', 'consolidate']) eq(post.has(k), k in original, `보낸 ${k} 칸의 유무`);
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/dreams', '보낸 back');
+          eq(post.get('back'), '/autonomy/settings', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
           // 저장소에 적혔다: 고친 것만 바뀌고(숨은 칸이 있어도 되새김 말고는 그대로), 문서를 새로 열어도 폼이 새 값이다.
           const saved = await settingsOf();
@@ -1629,7 +1657,7 @@ async function runViewport(vp) {
           eq(saved.evaluate, !before.evaluate, '저장소의 evaluate');
           eq(String(saved.night_usd), usd, '저장소의 night_usd');
           eq(String(saved.max_ops), ops, '저장소의 max_ops');
-          await open(ctx, '/dreams');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=reflect]').isChecked(), !before.reflect, '새로 연 뒤 reflect 칸');
           eq(await form.locator('input[name=evaluate]').isChecked(), !before.evaluate, '새로 연 뒤 evaluate 칸');
@@ -1650,7 +1678,7 @@ async function runViewport(vp) {
           eq(post.get('max_ops'), String(before.max_ops), '되돌리며 보낸 max_ops');
           await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
           eq(summaryOf(await settingsOf()), summaryOf(before), '되돌린 뒤의 저장소');
-          await open(ctx, '/dreams');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=reflect]').isChecked(), before.reflect, '되돌린 뒤 reflect 칸');
           eq(await form.locator('input[name=evaluate]').isChecked(), before.evaluate, '되돌린 뒤 evaluate 칸');
@@ -1742,7 +1770,7 @@ async function runViewport(vp) {
       const plain = x.lessons.find((l) => !l.pinned && l.runs.length > 0);
       const retired = x.lessons_retired[0];
       ok(pinned && plain && retired, '시험 데이터에 고정한 교훈, 고정하지 않은 교훈, 내린 교훈이 모두 있어야 한다');
-      await open(ctx, '/dreams');
+      await open(ctx, '/lessons');
       const csrf = await csrfOf(ctx);
       const lessons = page.locator('section#dream-lessons');
       const rowOf = (action) => lessons.locator('li').filter({ has: page.locator(`form[action="${action}"]`) }).first();
@@ -1760,7 +1788,7 @@ async function runViewport(vp) {
         await form.getByRole('button', { name, exact: true }).click();
         const body = bodyOf(await exactlyOnePost(ctx, mark, action));
         eq(body.get('csrf'), csrf, `${action}로 보낸 csrf`);
-        eq(body.get('back'), '/dreams', `${action}로 보낸 back`);
+        eq(body.get('back'), '/lessons', `${action}로 보낸 back(지금 탭)`);
         await expectFlash(ctx, { tone: 'bad', text });
         return body;
       };
@@ -2230,15 +2258,17 @@ async function runViewport(vp) {
         await open(ctx, '/');
         const marker = await setMarker(ctx);
         let mark = ctx.reqs.length;
-        await clickNav(ctx, '대화');
-        await until(async () => pathOf(ctx) === '/rooms' && (await h1Of(ctx)) === '대화', '메뉴의 "대화"를 눌러도 /rooms가 그려지지 않는다');
-        await expectCurrent(ctx, '/rooms');
+        await clickNav(ctx, '에이전트');
+        await until(async () => pathOf(ctx) === '/agents', '메뉴의 "에이전트"를 눌러도 /agents가 그려지지 않는다');
+        await clickTab(ctx, '대화방');
+        await until(async () => pathOf(ctx) === '/rooms' && (await tabCurrent(ctx)) === '대화방', '탭 "대화방"을 눌러도 /rooms가 그려지지 않는다');
+        await expectCurrent(ctx, '/agents');
         const open1 = listed.extra.rooms.find((r) => r.open);
         const closed = listed.extra.rooms.find((r) => !r.open);
         await page.locator('section#room-list a[href="' + open1.href + '"]').click();
         await until(() => pathOf(ctx) === open1.href, '방 줄을 눌러도 세부로 가지 않는다(주소 ' + pathOf(ctx) + ')');
         await settled(ctx);
-        await expectCurrent(ctx, '/rooms');
+        await expectCurrent(ctx, '/agents'); // 대화방 세부도 주 메뉴는 카테고리(에이전트)다(결정 0083)
         await expectNoDocumentLoad(ctx, mark, marker, '대화 메뉴·방 줄');
         const detail = await (await ctx.context.request.get(ctx.base + open1.href, { headers: { Accept: 'application/json', 'x-fixture-set': 'full' } })).json();
         const stopUrl = detail.extra.actions.stop_url;
@@ -2292,7 +2322,9 @@ async function runViewport(vp) {
           await open(ctx, '/autonomy');
           const csrf = await csrfOf(ctx);
           const own = page.locator('section#asks');
-          const form = own.locator('form[action="/autonomy/asks/budget"]');
+          // 기다리는 묻기는 자율 › 개요의 묻기 구역, 카드 예산 폼은 자율 › 설정의 묻기 카드 예산 구역에 있다(결정 0083).
+          const setting = page.locator('section#asks-settings');
+          const form = setting.locator('form[action="/autonomy/asks/budget"]');
           await show(own);
           // 머리말은 데몬의 오늘 글이고, 기다리는 묻기마다 [이번만]·[안 됨](와 always인 줄의 셋째 단추)이 있다.
           ok((await own.innerText()).includes(before.today_label), '머리말에 오늘 올린 카드 수 글이 없다');
@@ -2301,6 +2333,8 @@ async function runViewport(vp) {
           eq(await own.locator('form[action$="/always"]').count(), before.pending.filter((r) => r.always).length, '셋째 단추 폼 수');
           eq(await own.locator('form[action*="/asks/refusals/"]').count(), before.refusals.filter((r) => r.can_clear).length, '[지우기] 폼 수');
           // 처음 값이 폼에 채워져 있다.
+          eq(await own.locator('form[action="/autonomy/asks/budget"]').count(), 0, '개요의 묻기 구역에는 예산 폼이 없다');
+          await open(ctx, '/autonomy/settings');
           eq(await form.locator('input[name=per_run]').inputValue(), original.per_run, '처음 per_run 칸');
           eq(await form.locator('input[name=per_day]').inputValue(), original.per_day, '처음 per_day 칸');
           // 두 칸을 모두 다른 값으로 바꾼다(범위 안: 실행 1~20, 하루 1~50).
@@ -2315,17 +2349,17 @@ async function runViewport(vp) {
           eq(post.get('per_run'), run, '보낸 per_run');
           eq(post.get('per_day'), day, '보낸 per_day');
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/autonomy', '보낸 back');
+          eq(post.get('back'), '/autonomy/settings', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: `카드 예산을 실행 하나에 ${run}장, 하루 ${day}장으로 정했습니다.` });
           // 저장소에 적혔다: 데몬이 새 값을 내고, 문서를 새로 열어도 폼이 새 값이다.
           const saved = await asksOf();
           eq(String(saved.form.per_run), run, '저장소의 per_run');
           eq(String(saved.form.per_day), day, '저장소의 per_day');
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=per_run]').inputValue(), run, '새로 연 뒤 per_run 칸');
           eq(await form.locator('input[name=per_day]').inputValue(), day, '새로 연 뒤 per_day 칸');
-          ok((await own.innerText()).includes(saved.today_label), '새로 연 뒤 머리말의 오늘 글이 데몬 글과 다르다');
+          ok((await setting.innerText()).includes(saved.today_label), '새로 연 뒤 머리말의 오늘 글이 데몬 글과 다르다');
           // 원래 값으로 돌려 놓는다.
           await form.locator('input[name=per_run]').fill(original.per_run);
           await form.locator('input[name=per_day]').fill(original.per_day);
@@ -2334,7 +2368,7 @@ async function runViewport(vp) {
           post = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/asks/budget'));
           eq(post.get('per_run'), original.per_run, '되돌리며 보낸 per_run');
           eq(post.get('per_day'), original.per_day, '되돌리며 보낸 per_day');
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=per_run]').inputValue(), original.per_run, '되돌린 뒤 per_run 칸');
           eq(await form.locator('input[name=per_day]').inputValue(), original.per_day, '되돌린 뒤 per_day 칸');
@@ -2358,7 +2392,7 @@ async function runViewport(vp) {
         const x = (await response.json()).extra;
         const zone = x.zones.items.find((z) => z.override_form.length > 0);
         ok(zone, '시험 데이터에 덮어쓰기를 고칠 수 있는 구역이 있어야 한다');
-        await open(ctx, '/autonomy');
+        await open(ctx, '/autonomy/zones');
         const csrf = await csrfOf(ctx);
         const own = page.locator('section#zones');
         await show(own);
@@ -2383,7 +2417,7 @@ async function runViewport(vp) {
           ['review', '지금 점검', '점검', zone.review_question],
           ['close', '그만 맡기기', '그만 맡기기', zone.close_question],
         ]) {
-          await open(ctx, '/autonomy');
+          await open(ctx, '/autonomy/zones');
           const send = page.locator(`form[action="/autonomy/zones/${zone.id}/${verb}"]`);
           eq(await send.count(), 1, `[${label}] 폼 수`);
           const dialog = send.locator('xpath=ancestor::dialog[1]');
@@ -2397,7 +2431,7 @@ async function runViewport(vp) {
           eq(body.get('csrf'), csrf, `[${label}]가 보낸 csrf`);
         }
         // 구역 맡기기: 이름·목적·관심사·점검 주기.
-        await open(ctx, '/autonomy');
+        await open(ctx, '/autonomy/zones');
         const create = page.locator('form[action="/autonomy/zones"]');
         await show(create);
         eq(await create.locator('input[name=review_every_hours]').inputValue(), String(x.zones.create.review_default), '점검 주기 칸의 기본값');
@@ -2409,7 +2443,7 @@ async function runViewport(vp) {
         body = bodyOf(await exactlyOnePost(ctx, mark, '/autonomy/zones'));
         eq([body.get('title'), body.get('purpose'), body.get('interests').replace(/\r/g, ''), body.get('review_every_hours'), body.get('csrf')].join('|'), `qz 시험 구역|qz 목적|qz 하나\nqz 둘|${x.zones.create.review_default}|${csrf}`, '구역 맡기기가 보낸 값');
         // 자동 좁히기: 지금 값이 채워져 있고 그대로 보낸다.
-        await open(ctx, '/autonomy');
+        await open(ctx, '/safety/frame');
         const narrow = page.locator('form[action="/autonomy/narrow"]');
         await show(narrow);
         mark = ctx.reqs.length;
@@ -2446,7 +2480,8 @@ async function runViewport(vp) {
           const before = await settingsOf();
           original = formOf(before);
           ok(typeof before.tomorrow === 'boolean' && typeof before.compact === 'boolean', '꿈 자료에 tomorrow·compact 칸이 없다');
-          await open(ctx, '/dreams');
+          // 꿈 설정은 자율 › 설정 탭에 있다(결정 0083).
+          await open(ctx, '/autonomy/settings');
           const csrf = await csrfOf(ctx);
           const form = page.locator('section#dream-settings form[action="/dreams/settings"]');
           await show(form);
@@ -2467,7 +2502,7 @@ async function runViewport(vp) {
           eq(post.get('tomorrow'), before.tomorrow ? null : 'on', '보낸 tomorrow(꺼진 칸은 오지 않는다)');
           eq(post.get('compact'), before.compact ? null : 'on', '보낸 compact(꺼진 칸은 오지 않는다)');
           eq(post.get('csrf'), csrf, '보낸 csrf');
-          eq(post.get('back'), '/dreams', '보낸 back');
+          eq(post.get('back'), '/autonomy/settings', '보낸 back(지금 탭)');
           await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
           // 저장소에 적혔다: 둘만 바뀌고 다른 스위치는 그대로, 문서를 새로 열어도 폼이 새 값이다.
           const saved = await settingsOf();
@@ -2475,7 +2510,7 @@ async function runViewport(vp) {
           eq(saved.compact, !before.compact, '저장소의 compact');
           eq(saved.evaluate, before.evaluate, '저장소의 evaluate(건드리지 않은 스위치)');
           eq(saved.reflect, before.reflect, '저장소의 reflect(건드리지 않은 스위치)');
-          await open(ctx, '/dreams');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=tomorrow]').isChecked(), !before.tomorrow, '새로 연 뒤 tomorrow 칸');
           eq(await form.locator('input[name=compact]').isChecked(), !before.compact, '새로 연 뒤 compact 칸');
@@ -2489,7 +2524,7 @@ async function runViewport(vp) {
           eq(post.get('compact'), before.compact ? 'on' : null, '되돌리며 보낸 compact');
           await expectFlash(ctx, { tone: 'ok', text: '꿈 설정을 저장했습니다. 다음 밤부터 적용됩니다.' });
           eq(JSON.stringify(formOf(await settingsOf())), JSON.stringify(original), '되돌린 뒤의 저장소');
-          await open(ctx, '/dreams');
+          await open(ctx, '/autonomy/settings');
           await show(form);
           eq(await form.locator('input[name=tomorrow]').isChecked(), before.tomorrow, '되돌린 뒤 tomorrow 칸');
           eq(await form.locator('input[name=compact]').isChecked(), before.compact, '되돌린 뒤 compact 칸');
@@ -2669,30 +2704,33 @@ async function runViewport(vp) {
 
     // ===== 10. 저장하지 않은 변경 지킴 =====
     await step(ctx, '10 저장하지 않은 변경(메뉴 이동)', { m: false }, async () => {
-      await open(ctx, '/settings');
+      await open(ctx, '/safety/limits');
       const input = page.locator('form[action="/autonomy/limits"] input[name=daily]');
       await input.fill('9');
       const mark = ctx.reqs.length;
       const stay = expectDialog(ctx, 'dismiss');
-      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^자동화/ }).click();
+      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^할 일/ }).click();
       await until(() => stay.seen, '변경이 있는데 떠날 때 묻는 창(confirm)이 뜨지 않는다');
       eq(stay.seen.type, 'confirm', '묻는 창의 종류');
       ok(stay.seen.message.includes('저장하지 않은 변경'), `묻는 창의 글: ${stay.seen.message}`);
       await sleep(400);
-      eq(pathOf(ctx), '/settings', '취소했는데 주소가 바뀌었다');
+      eq(pathOf(ctx), '/safety/limits', '취소했는데 주소가 바뀌었다');
       eq(await input.inputValue(), '9', '취소했는데 친 값이 사라졌다');
-      eq(ctx.reqs.slice(mark).filter((r) => r.path === '/automation').length, 0, '취소했는데 /automation을 물었다');
+      eq(ctx.reqs.slice(mark).filter((r) => r.path === '/work').length, 0, '취소했는데 /work를 물었다');
       const leave = expectDialog(ctx, 'accept');
-      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^자동화/ }).click();
-      await until(() => pathOf(ctx) === '/automation', '확인했는데 /automation으로 가지 않는다');
+      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^할 일/ }).click();
+      await until(() => pathOf(ctx) === '/work', '확인했는데 /work로 가지 않는다');
       ok(leave.seen, '두 번째에는 묻는 창이 뜨지 않았다');
       await settled(ctx);
-      eq(await h1Of(ctx), '자동화', '확인한 뒤 제목');
+      eq(await h1Of(ctx), '목표·작업', '확인한 뒤 제목');
     });
     await step(ctx, '10b 저장하지 않은 변경(뒤로 가기)', { m: false }, async () => {
       await open(ctx, '/');
-      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^설정/ }).click();
-      await until(() => pathOf(ctx) === '/settings', '설정으로 가지 않는다');
+      await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^안전/ }).click();
+      await until(() => pathOf(ctx) === '/safety', '안전으로 가지 않는다');
+      await settled(ctx);
+      await clickTab(ctx, '한도');
+      await until(() => pathOf(ctx) === '/safety/limits', '탭 "한도"로 가지 않는다');
       await settled(ctx);
       const input = page.locator('form[action="/autonomy/limits"] input[name=daily]');
       await input.fill('8');
@@ -2700,13 +2738,13 @@ async function runViewport(vp) {
       await page.goBack();
       await until(() => stay.seen, '변경이 있는데 뒤로 갈 때 묻는 창이 뜨지 않는다');
       await sleep(400);
-      eq(pathOf(ctx), '/settings', '취소했는데 주소가 /settings가 아니다');
+      eq(pathOf(ctx), '/safety/limits', '취소했는데 주소가 /safety/limits가 아니다');
       eq(await input.inputValue(), '8', '취소했는데 친 값이 사라졌다');
       const leave = expectDialog(ctx, 'accept');
       await page.goBack();
       // 뒤로 가기는 주소가 먼저 바뀌고 popstate에서 묻는다: 창이 뜬 것부터 확인한다.
       await until(() => leave.seen, '두 번째 뒤로 가기에는 묻는 창이 뜨지 않았다');
-      await until(async () => pathOf(ctx) === '/' && (await h1Of(ctx)) === '홈', `확인했는데 이전 화면으로 가지 않는다(${pathOf(ctx)})`);
+      await until(async () => pathOf(ctx) === '/safety' && (await tabCurrent(ctx)) === '권한 모드', `확인했는데 이전 탭으로 가지 않는다(${pathOf(ctx)})`);
     });
 
     // ===== 11. 원격 화면 누르기 [m] =====
@@ -2836,7 +2874,7 @@ async function runViewport(vp) {
     // ===== 12b. 두 단 배치: 접힌 것을 펼쳐도 구역이 옆 단으로 옮겨 가지 않는다 =====
     // 높이 맞추기를 브라우저에만 맡기면 내용이 늘 때마다 단을 다시 나눠, 쓰던 구역이 옆으로 튄다(Columns가 못 박는다).
     await step(ctx, '12b 접힌 것을 펼쳐도 구역이 옆 단으로 옮겨 가지 않는다', { m: false }, async () => {
-      for (const url of ['/connections', '/settings', '/settings/work', '/work', '/browser', '/character', '/expressions']) {
+      for (const url of ['/connections', '/connections/google', '/work/settings', '/work', '/browser', '/character', '/expressions', '/system/session']) {
         await open(ctx, url);
         const moved = await page.evaluate(async () => {
           const frame = () => new Promise((done) => requestAnimationFrame(() => done()));
@@ -2926,38 +2964,38 @@ async function runViewport(vp) {
 
     // ===== 16. 오류 경계 =====
     await step(ctx, '16 오류 경계(화면 하나가 깨져도 틀은 남는다)', { m: false, expect: { console: /./ } }, async (allowance) => {
-      // /settings의 화면 데이터에서 오늘 사용량(snapshot.today)을 비운다: 화면이 그 값을 읽다 던진다. 틀이 쓰는 값(overall·notices·pending·page)은 그대로다.
+      // /system의 화면 데이터에서 점검 목록(snapshot.checks)을 비운다: 화면(개요 탭의 점검 구역)이 그 값을 읽다 던진다. 틀이 쓰는 값(overall·notices·categories·page)은 그대로다.
       const handler = async (route) => {
         const request = route.request();
         if (!(request.headers().accept ?? '').includes('application/json')) return route.continue();
         const response = await route.fetch();
         const body = await response.json();
-        body.snapshot.today = null;
+        body.snapshot.checks = null;
         return route.fulfill({ response, json: body });
       };
-      const matcher = (url) => url.pathname === '/settings';
+      const matcher = (url) => url.pathname === '/system';
       await page.route(matcher, handler);
       try {
         await open(ctx, '/');
         const marker = await setMarker(ctx);
         const mark = ctx.reqs.length;
-        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^설정/ }).click();
+        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^시스템/ }).click();
         await page.getByText('이 화면을 그리지 못했습니다.').waitFor();
         ok(await page.getByRole('alert').filter({ hasText: '이 화면을 그리지 못했습니다.' }).isVisible(), '오류 안내가 role=alert가 아니다');
         ok(await page.locator('nav[aria-label="주 메뉴"]').isVisible(), '화면이 깨졌는데 메뉴가 사라졌다');
         ok(await page.getByRole('button', { name: '로그아웃' }).isVisible(), '화면이 깨졌는데 로그아웃 단추가 사라졌다');
         ok(allowance.seen >= 1, '오류 경계가 콘솔에 오류를 남기지 않았다(기대한 console.error가 없다)');
         // 다른 화면으로 갈 수 있다.
-        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^자동화/ }).click();
-        await until(async () => pathOf(ctx) === '/automation' && (await h1Of(ctx)) === '자동화', '깨진 화면에서 다른 화면(자동화)으로 가지지 않는다');
+        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^할 일/ }).click();
+        await until(async () => pathOf(ctx) === '/work' && (await h1Of(ctx)) === '목표·작업', '깨진 화면에서 다른 화면(할 일)으로 가지지 않는다');
         eq(await page.getByText('이 화면을 그리지 못했습니다.').count(), 0, '다른 화면으로 갔는데 오류 안내가 남았다');
         await expectNoDocumentLoad(ctx, mark, marker, '오류 경계 시험의 이동');
         // 다시 깨진 화면으로 가서, 서버가 고쳐진 뒤 "다시 불러오기"로 복구된다.
-        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^설정/ }).click();
+        await page.locator('nav[aria-label="주 메뉴"]').getByRole('link', { name: /^시스템/ }).click();
         await page.getByText('이 화면을 그리지 못했습니다.').waitFor();
         await page.unroute(matcher, handler);
         await page.getByRole('button', { name: '다시 불러오기' }).click();
-        await until(async () => pathOf(ctx) === '/settings' && (await page.getByText('이 화면을 그리지 못했습니다.').count()) === 0 && (await h1Of(ctx)) === '설정', '"다시 불러오기"가 화면을 되살리지 못한다');
+        await until(async () => pathOf(ctx) === '/system' && (await page.getByText('이 화면을 그리지 못했습니다.').count()) === 0 && (await h1Of(ctx)) === '시스템', '"다시 불러오기"가 화면을 되살리지 못한다');
       } finally {
         await page.unroute(matcher, handler).catch(() => {});
       }

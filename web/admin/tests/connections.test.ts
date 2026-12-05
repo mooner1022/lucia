@@ -38,7 +38,7 @@ describe('연결 화면: Discord DM의 파일 받기 범위', () => {
     const issue = body.querySelector('form[action="/clients/new"]');
     expect(issue?.querySelector('input[type="checkbox"][name="scope_owner_files"]')).not.toBeNull();
     expect(issue?.textContent).toContain('Discord DM의 파일 받기 허용');
-    expect(issue?.textContent).toContain('기본은 꺼짐. Discord DM의 파일도 받습니다(다른 앱 대화의 파일은 늘 받습니다).');
+    expect(issue?.textContent).toContain('Discord DM의 파일도 받습니다.');
     const forms = [...body.querySelectorAll('form')]
       .filter((f) => /^\/clients\/[^/]+\/scopes$/.test(f.getAttribute('action') ?? ''))
       // 브리지와 기기의 범위 폼(결정 0072·0073)은 앱의 범위 상자가 없다.
@@ -49,9 +49,7 @@ describe('연결 화면: Discord DM의 파일 받기 범위', () => {
     expect(box).not.toBeNull();
     expect(box!.checked).toBe(false);
     expect(forms[0].textContent).toContain('Discord DM의 파일 받기 허용');
-    expect(forms[0].textContent).toContain(
-      'Discord DM에서 오간 파일도 이 앱에서 받습니다(다른 앱 대화의 파일은 늘 받습니다). 토큰이 새면 그 파일을 모두 내려받을 수 있습니다.',
-    );
+    expect(forms[0].textContent).toContain('Discord DM의 파일도 받습니다. 토큰이 새면 그 파일을 모두 내려받을 수 있습니다.');
   });
 
   it('범위가 있으면 상자가 켜지고, 범위 이름이 목록에 적힌다', () => {
@@ -101,12 +99,11 @@ describe('연결 화면: 알림 받을 곳(앱 모두 또는 Discord DM)', () =>
     expect(notifySelect(render(alt.data, alt.url)).value).toBe('');
   });
 
-  it('도움말이 앱들이 한 대화를 나눈다고 알린다', () => {
+  it('고르기는 앱 모두가 사람이 있는 기기에서 울린다고, 도움말은 DM에서 한 대화의 답은 DM으로 온다고 알린다', () => {
     const p = page('full', '/connections');
     const form = render(p.data, p.url).querySelector('form[action="/app/notify"]');
-    expect(form?.textContent).toContain(
-      '앱 모두를 고르면 브리핑·알림·승인 카드가 모든 앱에 들어가고, 사람이 있는 기기에서 울립니다. 앱들은 기기가 여럿이어도 한 대화를 나눕니다. Discord DM에서 직접 한 대화의 답은 DM으로 옵니다.',
-    );
+    expect(form?.textContent).toContain('앱 모두(사람이 있는 기기에서 울림)');
+    expect(form?.textContent).toContain('Discord DM에서 직접 한 대화의 답은 DM으로 옵니다.');
   });
 
   it('"알림 받는 곳" 배지는 데몬의 표시(ui.is_notify_target)가 켜진 앱에만 붙는다', () => {
@@ -164,7 +161,7 @@ describe('연결 화면: 메신저 브리지와 안드로이드 기기', () => {
     expect(platform?.getAttribute('maxlength')).toBe('20');
     expect(forms[1].querySelector('input[name="owner"]')).not.toBeNull();
     expect(forms[1].querySelector('input[type="checkbox"][name="group_calls"]')).not.toBeNull();
-    expect(forms[1].textContent).toContain('대화 ID 앞머리. 영문 소문자로 시작하는 2~20자(예: kakao)');
+    expect(forms[1].textContent).toContain('대화 ID 앞머리. 영문 소문자로 시작하는 2~20자');
   });
 
   it('브리지 줄: 플랫폼, 주인 ID, 능력, 이름뿐인 ID 경고, 주인 ID 폼', () => {

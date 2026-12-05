@@ -31,7 +31,7 @@
       <Confirm
         action={`/memory/${entry.slug}/delete`}
         label="지우기"
-        question="이 항목을 지웁니다. 지운 내용은 변경 기록에 남지만, Lucia는 더 이상 이 항목을 보지 못합니다."
+        question="이 항목을 지웁니다. Lucia는 더 이상 이 항목을 보지 못합니다."
         confirmLabel="지우기"
         danger
       />
@@ -39,7 +39,7 @@
 
     <Section id="entry" title="내용" icon="memory">
       {#if entry.ui.archived}
-        <Callout tone="info" title="보관함에 있는 항목입니다">Lucia의 색인에 실리지 않습니다. Lucia가 찾거나 읽을 수는 있습니다.</Callout>
+        <Callout tone="info" title="보관함에 있는 항목입니다">Lucia의 색인에 실리지 않습니다.</Callout>
       {/if}
       <KV>
         <KVRow label="마지막 업데이트"><Time at={entry.updated_at} /></KVRow>
@@ -64,7 +64,6 @@
     </Section>
 
     <Section id="history" title="변경 기록" icon="clock">
-      {#snippet lead()}Lucia가 바꾼 것이 틀렸으면 대화에서 바로 고쳐 달라고 하거나, 여기서 예전 내용으로 되돌립니다.{/snippet}
       <Items>
         {#each found.history as r, i (r.id)}
           {#snippet restore()}
@@ -73,7 +72,7 @@
               <Confirm
                 action={`/memory/${entry.slug}/rev/${r.id}/restore`}
                 label="이 내용으로 되돌리기"
-                question="이 개정의 제목·요약·세부 정보로 항목을 되돌립니다. 지금 내용은 변경 기록에 남습니다."
+                question="이 개정의 제목·요약·세부 정보로 항목을 되돌립니다."
                 confirmLabel="되돌리기"
               />
             {/if}
@@ -96,7 +95,7 @@
 {:else}
   <Page title="기억 항목" {back}>
     <Section id="memory-missing" title="찾을 수 없음">
-      <Empty>없는 항목입니다. 지워졌거나 이름이 틀렸습니다.</Empty>
+      <Empty>없는 항목입니다.</Empty>
     </Section>
   </Page>
 {/if}

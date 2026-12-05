@@ -7,7 +7,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PageData } from '../src/lib/types';
 import type { ExtraAutonomyAutonomy } from '../src/lib/types.gen';
-import { clear, page, render } from './helpers';
+// 화면 부품의 내용을 보므로 탭으로 나누지 않고 통째로 그린다(결정 0083). 메뉴·탭은 renderTab으로 본다.
+import { clear, page, render as renderTab, renderWhole as render } from './helpers';
 
 afterEach(clear);
 
@@ -38,12 +39,15 @@ function sent(form: Element): Record<string, string> {
 const formsTo = (root: ParentNode, action: string) => [...root.querySelectorAll(`form[action="${action}"]`)];
 describe('자율 화면: 메뉴와 틀', () => {
   it('메뉴의 Lucia 묶음에 있고 지금 화면으로 표시된다', () => {
+    // 결정 0083: 주 메뉴의 "자율" 카테고리가 켜지고(그 아래 "개요"가 지금 화면), 개요의 제목은 카테고리 이름이다.
     const p = page('healthy', '/autonomy');
-    const body = render(p.data, p.url);
-    const link = [...body.querySelectorAll<HTMLAnchorElement>('nav a[href="/autonomy"]')].find((a) => a.textContent?.includes('자율'));
+    const body = renderTab(p.data, p.url);
+    const link = [...body.querySelectorAll<HTMLAnchorElement>('nav[aria-label="주 메뉴"] a[href="/autonomy"]')].find((a) => a.textContent?.includes('자율'));
     expect(link).toBeDefined();
-    expect(link!.getAttribute('aria-current')).toBe('page');
+    expect(link!.getAttribute('aria-current')).toBe('true');
     expect(body.querySelector('h1')?.textContent).toContain('자율');
+    const tab = body.querySelector('nav[aria-label="자율의 화면"] a[aria-current="page"]');
+    expect(tab?.getAttribute('href')).toBe('/autonomy');
   });
 
   it('틀의 항목마다 영역·동작·지금 수준·지금 하는 방식·균형 기본값·가장 넓은 수준·성질을 보인다', () => {
@@ -108,7 +112,7 @@ describe('자율 화면: 메뉴와 틀', () => {
     expect(bounds.textContent).toContain('틀 설정을 읽지 못했습니다');
     expect(bounds.textContent).toContain('권한 모드가 엄격이라');
     expect(rowsOf(bounds)[0].textContent).toContain('엄격 모드로 내려감');
-    expect(bounds.querySelector('a[href="/settings"]')).not.toBeNull();
+    expect(bounds.querySelector('a[href="/safety"]')).not.toBeNull();
   });
 });
 
@@ -259,7 +263,7 @@ describe('자율 화면: 고치기', () => {
     const held = section(render(off.data, off.url), 'pause');
     expect(held.textContent).toContain('자율이 멈춰 있습니다');
     const text = squash(held.textContent);
-    for (const part of ['스스로 시작하는 일과 그 실행의 쓰기를 하지 않습니다', '자율로 둔 애드온 도구는 카드로 돌아갑니다', '채팅, 브리핑, 후속 조치, 맡긴 작업, 말 걸기는 그대로 돕니다']) {
+    for (const part of ['스스로 시작하는 일과 그 실행의 쓰기를 하지 않습니다', '자율로 둔 애드온 도구는 카드로 돌아갑니다']) {
       expect(text).toContain(part);
     }
     const resume = formsTo(held, '/autonomy/pause');
@@ -273,7 +277,9 @@ describe('자율 화면: 고치기', () => {
     const budget = section(render(p.data, p.url), 'budget');
     expect(budget.textContent).toContain(`${x.budget.spent} / ${x.budget.cap}`);
     expect(budget.textContent).not.toContain('오늘 예산을 다 썼습니다');
-    const forms = formsTo(budget, '/autonomy/budget');
+    // 고치는 칸은 자율 › 설정 탭의 구역(결정 0083).
+    expect(formsTo(budget, '/autonomy/budget').length).toBe(0);
+    const forms = formsTo(section(document.body, 'budget-settings'), '/autonomy/budget');
     expect(forms.map(sent)).toEqual([{ daily_usd: x.budget.cap_value }]);
     expect(forms[0].querySelector('input[name="daily_usd"]')?.getAttribute('inputmode')).toBe('decimal');
     expect(squash(forms[0].textContent)).toContain(`0이면 상한 없음, 비우면 기본값(${x.budget.default})입니다.`);
@@ -284,7 +290,7 @@ describe('자율 화면: 고치기', () => {
     expect(extraOf(spent.data).budget.left).toBe(false);
     const empty = section(render(spent.data, spent.url), 'budget');
     expect(empty.textContent).toContain('오늘 예산을 다 썼습니다');
-    expect(formsTo(empty, '/autonomy/budget').length).toBe(1);
+    expect(formsTo(section(document.body, 'budget-settings'), '/autonomy/budget').length).toBe(1);
   });
 
   it('장부는 되돌릴 수 있는 줄에만 [되돌리기]를 두고 그 줄의 번호로 보낸다', () => {
@@ -399,9 +405,7 @@ describe('자율 화면: 의제', () => {
     expect(agenda.textContent).toContain(`${x.agenda.count} / ${x.agenda.limit}`);
     const text = squash(agenda.textContent);
     for (const part of [
-      'Lucia가 뒤에서 챙기기로 한 일, 나중에 이어서 할 일의 목록입니다.',
-      'Lucia가 대화나 사람 없는 실행에서 스스로 넣고 닫습니다.',
-      '여기서 직접 넣거나 순서를 바꾸고 닫을 수 있습니다.',
+      'Lucia가 뒤에서 챙기기로 한 일의 목록입니다.',
     ]) {
       expect(text).toContain(part);
     }
@@ -413,7 +417,7 @@ describe('자율 화면: 의제', () => {
     expect(x.agenda.open.length).toBe(0);
     expect(x.agenda.closed.length).toBe(0);
     const agenda = section(render(p.data, p.url), 'agenda');
-    expect(agenda.textContent).toContain('아직 의제가 없습니다. Lucia가 뒤에서 챙기기로 한 일이 여기에 쌓입니다.');
+    expect(agenda.textContent).toContain('아직 의제가 없습니다.');
     expect(agenda.textContent).toContain(`0 / ${x.agenda.limit}`);
     expect(agenda.querySelectorAll('li').length).toBe(0);
     expect(disclosure(agenda, '닫힌 의제')).toBeNull();
@@ -543,7 +547,7 @@ describe('자율 화면: 의제', () => {
     expect(x.agenda.open.length).toBe(0);
     expect(x.agenda.closed.length).toBeGreaterThan(0);
     const agenda = section(render(p.data, p.url), 'agenda');
-    expect(agenda.textContent).toContain('아직 의제가 없습니다. Lucia가 뒤에서 챙기기로 한 일이 여기에 쌓입니다.');
+    expect(agenda.textContent).toContain('아직 의제가 없습니다.');
     const box = disclosure(agenda, '닫힌 의제');
     expect(box).not.toBeNull();
     expect([...box!.querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual(x.agenda.closed.map((c) => `/autonomy/agenda/${c.id}/delete`));
@@ -646,8 +650,7 @@ describe('자율 화면: 스스로 만든 작업', () => {
     const own = section(render(p.data, p.url), 'self-tasks');
     const text = squash(own.textContent);
     for (const part of [
-      'Lucia가 스스로 만들어 뒤에서 조용히 돌리는 작업입니다.',
-      '스레드·진행 알림·완료 카드 없이 돌고, 결과는 Lucia의 다음 대화와 브리핑의 맥락으로 돌아옵니다.',
+      'Lucia가 스스로 만들어 조용히 돌리는 작업입니다.',
       `한 작업은 ${limits.minutes}·${limits.usd}까지, 동시에 ${limits.open}까지입니다.`,
       '사용자가 맡긴 작업은 "맡은 작업"에 있습니다.',
     ]) {
@@ -865,7 +868,6 @@ describe('자율 화면: 숙고', () => {
     const text = squash(own.textContent);
     for (const part of [
       'Lucia가 스스로 깨어 생각하는 턴입니다.',
-      '의제를 고치고, 작은 일을 하고, 조용한 작업을 시작하고, 먼저 말을 걸고, 다음에 깰 때를 정합니다.',
       '생각 틱의 문지기',
       '하루의 마디',
       'Lucia가 스스로 정한 때가 깨웁니다.',
@@ -901,7 +903,7 @@ describe('자율 화면: 숙고', () => {
     expect(callout!.textContent).toContain(po.settings.mode_label);
     expect(formsTo(own, '/autonomy/ponder/wake').length).toBe(0);
     expect(own.textContent).toContain('숙고가 꺼져 있어 깨울 수 없습니다.');
-    const form = ponderSettingsForm(own);
+    const form = ponderSettingsForm(section(document.body, 'ponder-settings'));
     expect(form).toBeDefined();
     expect(form.querySelector<HTMLSelectElement>('select[name="mode"]')!.value).toBe('off');
   });
@@ -1107,7 +1109,7 @@ describe('자율 화면: 숙고', () => {
   it('설정 폼은 /autonomy/ponder/settings로 아홉 칸 모두를 지금 값으로 채워 보낸다', () => {
     const p = page('healthy', '/autonomy');
     const s = ponderOf(p.data).settings;
-    const own = section(render(p.data, p.url), 'ponder');
+    const own = section(render(p.data, p.url), 'ponder-settings');
     const forms = formsTo(own, '/autonomy/ponder/settings');
     expect(forms.length).toBe(1);
     const form = forms[0];
@@ -1142,7 +1144,7 @@ describe('자율 화면: 숙고', () => {
     for (const set of ['healthy', 'fresh']) {
       const p = page(set, '/autonomy');
       const s = ponderOf(p.data).settings;
-      const form = ponderSettingsForm(section(render(p.data, p.url), 'ponder'));
+      const form = ponderSettingsForm(section(render(p.data, p.url), 'ponder-settings'));
       for (const name of ['mode', 'session', 'talk'] as const) {
         const select = form.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
         expect([...select.options].map((o) => [o.value, squash(o.textContent)]), `${set} ${name}`).toEqual(s.choices[name].map((c) => [c[0], c[1]]));
@@ -1155,7 +1157,7 @@ describe('자율 화면: 숙고', () => {
   it('숫자 칸의 범위는 데몬이 준 값이고, 모두 필수다. 한 턴 비용에는 소수를 넣을 수 있다', () => {
     const p = page('healthy', '/autonomy');
     const s = ponderOf(p.data).settings;
-    const form = ponderSettingsForm(section(render(p.data, p.url), 'ponder'));
+    const form = ponderSettingsForm(section(render(p.data, p.url), 'ponder-settings'));
     const at = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
     for (const name of ['daily_turns', 'turn_usd', 'batch_minutes', 'gap_minutes'] as const) {
       expect(at(name).type, name).toBe('number');
@@ -1178,7 +1180,7 @@ describe('자율 화면: 숙고', () => {
     ponderOf(data).settings.model = 'claude-haiku-4-5';
     ponderOf(data).settings.model_label = 'claude-haiku-4-5';
     const own = section(render(data, p.url), 'ponder');
-    expect(ponderSettingsForm(own).querySelector<HTMLInputElement>('input[name="model"]')!.value).toBe('claude-haiku-4-5');
+    expect(ponderSettingsForm(section(document.body, 'ponder-settings')).querySelector<HTMLInputElement>('input[name="model"]')!.value).toBe('claude-haiku-4-5');
     expect(own.textContent).toContain('claude-haiku-4-5');
   });
 
@@ -1222,7 +1224,7 @@ describe('자율 화면: 숙고', () => {
     expect(body.textContent).not.toContain('이 화면을 그리지 못했습니다');
     const own = section(body, 'ponder');
     expect(turnRows(own).length).toBe(po.turns.length);
-    expect(own.querySelectorAll('form[action="/autonomy/ponder/settings"] select').length).toBe(3);
+    expect(section(body, 'ponder-settings').querySelectorAll('form[action="/autonomy/ponder/settings"] select').length).toBe(3);
   });
 
   it('바깥 글(깨움 글·요약·메모·건 말·다음 때의 까닭)은 글로만 넣는다', () => {
@@ -1250,9 +1252,11 @@ describe('자율 화면: 숙고', () => {
     const own = section(render(p.data, p.url), 'ponder');
     const actions = [...own.querySelectorAll('form')].map((f) => f.getAttribute('action'));
     const labels = po.turns.filter((t) => t.can_label).flatMap((t) => po.labels.map(() => `/autonomy/ponder/${t.id}/label`));
-    expect(actions.filter((a) => !a!.endsWith('/label')).sort()).toEqual(['/autonomy/ponder/settings', '/autonomy/ponder/wake']);
+    expect(actions.filter((a) => !a!.endsWith('/label')).sort()).toEqual(['/autonomy/ponder/wake']);
     expect(actions.filter((a) => a!.endsWith('/label')).sort()).toEqual(labels.sort());
-    expect(actions.length).toBe(2 + labels.length);
+    expect(actions.length).toBe(1 + labels.length);
+    // 설정 저장은 자율 › 설정 탭의 구역에 하나(결정 0083).
+    expect([...section(document.body, 'ponder-settings').querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual(['/autonomy/ponder/settings']);
   });
 });
 
@@ -1377,7 +1381,8 @@ describe('자율 화면: 묻기', () => {
     expect(own.textContent).toContain('기다리는 묻기가 없습니다.');
     expect(own.textContent).toContain('거절한 일이 없습니다.');
     expect(own.querySelectorAll('li').length).toBe(0);
-    expect([...own.querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual([ASK_BUDGET]);
+    expect([...own.querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual([]);
+    expect(formsTo(section(document.body, 'asks-settings'), ASK_BUDGET).length).toBe(1);
     expect(squash(own.querySelector('h2')?.parentElement?.textContent)).toContain(a.today_label);
   });
 
@@ -1406,7 +1411,7 @@ describe('자율 화면: 묻기', () => {
   it('카드 예산 폼은 per_run·per_day를 지금 값으로 채우고 범위와 도움말은 데몬이 준 것이다', () => {
     const p = page('healthy', '/autonomy');
     const a = asksOf(p.data);
-    const own = section(render(p.data, p.url), 'asks');
+    const own = section(render(p.data, p.url), 'asks-settings');
     const forms = formsTo(own, ASK_BUDGET);
     expect(forms.length).toBe(1);
     expect(sent(forms[0])).toEqual({ per_run: a.form.per_run, per_day: a.form.per_day });
@@ -1477,9 +1482,9 @@ describe('자율 화면: 묻기', () => {
     const expected = [
       ...a.pending.flatMap((r) => [`/autonomy/asks/${r.id}/once`, ...(r.always ? [`/autonomy/asks/${r.id}/always`] : []), `/autonomy/asks/${r.id}/deny`]),
       ...a.refusals.filter((r) => r.can_clear).map((r) => `/autonomy/asks/refusals/${r.id}/clear`),
-      ASK_BUDGET,
     ];
     expect(actions.sort()).toEqual(expected.sort());
+    expect([...section(document.body, 'asks-settings').querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual([ASK_BUDGET]);
   });
 });
 

@@ -326,7 +326,7 @@
   </Tile>
 {/snippet}
 
-<Page title="자율" desc="Lucia가 사람 없이 돌 때 묻지 않고 해도 되는 일의 틀과, 그렇게 한 일의 기록을 봅니다.">
+<Page title="자율" desc="사람 없이 돌 때 묻지 않고 해도 되는 일의 틀과 기록입니다.">
   <Jump
     items={[
       { id: 'asks', label: '묻기', count: asks.pending.length },
@@ -344,36 +344,23 @@
       {#if x.paused}
         <Callout tone="warn" title="자율이 멈춰 있습니다">
           스스로 시작하는 일과 그 실행의 쓰기를 하지 않습니다. 자율로 둔 애드온 도구는 카드로 돌아갑니다.
-          채팅, 브리핑, 후속 조치, 맡긴 작업, 말 걸기는 그대로 돕니다.
         </Callout>
         <PostButton action="/autonomy/pause" fields={{ on: '0' }} variant="primary" size="md">다시 켜기</PostButton>
       {:else}
         <Text block>
-          Lucia가 스스로 시작하는 일과 그 실행의 쓰기를 한꺼번에 세웁니다. 채팅, 브리핑, 후속 조치, 맡긴 작업, 말 걸기는 그대로 돕니다.
-          언제든 다시 켤 수 있습니다.
+          스스로 시작하는 일과 그 실행의 쓰기를 한꺼번에 세웁니다. 채팅, 브리핑, 후속 조치, 맡긴 작업, 말 걸기는 그대로 돕니다.
         </Text>
         <PostButton action="/autonomy/pause" fields={{ on: '1' }} size="md">자율 멈춤</PostButton>
       {/if}
     </Section>
 
     <Section id="budget" title="하루 자율 예산" icon="sliders" hint={`${x.budget.spent} / ${x.budget.cap}`}>
-      {#snippet lead()}Lucia가 스스로 시작한 일에 오늘 쓴 비용을 셉니다. 사용자가 시킨 일은 세지 않습니다. 자정에 다시 셉니다.{/snippet}
+      {#snippet lead()}스스로 시작한 일에 오늘 쓴 비용을 셉니다. 자정에 다시 셉니다.{/snippet}
       {#if !x.budget.left}
         <Callout tone="warn" title="오늘 예산을 다 썼습니다">
           스스로 시작하는 일은 오늘 더 하지 않습니다. 사용자가 시킨 일은 그대로 돕니다.
         </Callout>
       {/if}
-      <ActionForm action="/autonomy/budget">
-        <TextField
-          label="하루 상한(달러)"
-          name="daily_usd"
-          inputmode="decimal"
-          value={x.budget.cap_value}
-          width="sm"
-          help={`0이면 상한 없음, 비우면 기본값(${x.budget.default})입니다.`}
-        />
-        <Button type="submit" variant="primary">저장</Button>
-      </ActionForm>
     </Section>
 
   <Section id="counts" title="항목별 건수" icon="activity" hint={`최근 ${x.count_days}일`}>
@@ -394,11 +381,10 @@
   </Columns>
 
   <Section id="asks" title="묻기" icon="bell" hint={asks.today_label}>
-    {#snippet lead()}틀에서 "묻기"로 둔 일을 사람 없는 실행이 하려 할 때 올리는 확인 카드입니다. 카드는 하루와 실행마다 올릴 수 있는 수가 정해져 있어, 넘으면 미뤘다가 다음 날 오래된 것부터 올립니다. 여기서도 카드와 같이 답할 수 있습니다.{/snippet}
+    {#snippet lead()}틀에서 "묻기"로 둔 일을 사람 없는 실행이 하려 할 때 올리는 확인 카드입니다.{/snippet}
     {#if !asks.left}
       <Callout tone="warn" title="오늘 올릴 수 있는 카드를 다 썼습니다">
         {asks.deferred_count > 0 ? `새로 묻는 일은 미뤄 두었다가 다음 날 오래된 것부터 올립니다. 지금 미뤄 둔 묻기가 ${asks.deferred_count}건 있습니다.` : '새로 묻는 일은 미뤄 두었다가 다음 날 오래된 것부터 올립니다.'}
-        미룬 일도 아래에서 바로 답할 수 있습니다.
       </Callout>
     {/if}
     <h3>기다리는 묻기</h3>
@@ -412,7 +398,7 @@
       </Board>
     {/if}
     <h3>거절한 것</h3>
-    <Text block>{`거절한 일은 ${asks.refusal_days}일 동안 같은 일을 카드 없이 거절합니다. 지우면 다시 물어도 됩니다.`}</Text>
+    <Text block>{`거절한 일은 ${asks.refusal_days}일 동안 같은 일을 카드 없이 거절합니다.`}</Text>
     {#if asks.refusals.length === 0}
       <Empty icon="shield">거절한 일이 없습니다.</Empty>
     {:else}
@@ -422,41 +408,15 @@
         {/each}
       </Board>
     {/if}
-    <h3>카드 예산</h3>
-    {#if budget}
-      <ActionForm action="/autonomy/asks/budget">
-        <Grid min="sm" gap={3}>
-          <TextField
-            label="실행 하나에 올릴 카드 수"
-            type="number"
-            name="per_run"
-            min={budget.per_run_min}
-            max={budget.per_run_max}
-            value={budget.per_run}
-            help={budget.per_run_help}
-          />
-          <TextField
-            label="하루에 올릴 카드 수"
-            type="number"
-            name="per_day"
-            min={budget.per_day_min}
-            max={budget.per_day_max}
-            value={budget.per_day}
-            help={budget.per_day_help}
-          />
-        </Grid>
-        <Button type="submit" variant="primary">저장</Button>
-      </ActionForm>
-    {/if}
   </Section>
 
   <Section id="agenda" title="의제" icon="list" hint={`${agenda.count} / ${agenda.limit}`}>
-    {#snippet lead()}Lucia가 뒤에서 챙기기로 한 일, 나중에 이어서 할 일의 목록입니다. Lucia가 대화나 사람 없는 실행에서 스스로 넣고 닫습니다. 여기서 직접 넣거나 순서를 바꾸고 닫을 수 있습니다.{/snippet}
+    {#snippet lead()}Lucia가 뒤에서 챙기기로 한 일의 목록입니다.{/snippet}
     {#if agenda.count >= agenda.limit}
       <Callout tone="warn">{`의제가 가득 찼습니다(${agenda.limit}개). 끝난 것을 닫거나 접어야 새로 넣을 수 있습니다.`}</Callout>
     {/if}
     {#if agenda.open.length === 0}
-      <Empty icon="list">아직 의제가 없습니다. Lucia가 뒤에서 챙기기로 한 일이 여기에 쌓입니다.</Empty>
+      <Empty icon="list">아직 의제가 없습니다.</Empty>
     {:else}
       <Board min="lg">
         {#each agenda.open as i (i.id)}
@@ -529,7 +489,7 @@
   </Section>
 
   <Section id="self-tasks" title="스스로 만든 작업" icon="tasks" hint={`오늘 ${selfTasks.today}개 / 하루 ${selfTasks.limits.daily}`}>
-    {#snippet lead()}Lucia가 스스로 만들어 뒤에서 조용히 돌리는 작업입니다. 스레드·진행 알림·완료 카드 없이 돌고, 결과는 Lucia의 다음 대화와 브리핑의 맥락으로 돌아옵니다. 한 작업은 {selfTasks.limits.minutes}·{selfTasks.limits.usd}까지, 동시에 {selfTasks.limits.open}까지입니다. 사용자가 맡긴 작업은 "<a href={`${pathOf('work')}#tasks`}>맡은 작업</a>"에 있습니다.{/snippet}
+    {#snippet lead()}Lucia가 스스로 만들어 조용히 돌리는 작업입니다. 한 작업은 {selfTasks.limits.minutes}·{selfTasks.limits.usd}까지, 동시에 {selfTasks.limits.open}까지입니다. 사용자가 맡긴 작업은 "<a href={`${pathOf('work')}#tasks`}>맡은 작업</a>"에 있습니다.{/snippet}
     {#if selfTasks.open.length === 0 && selfTasks.recent.length === 0}
       <Empty icon="tasks">아직 스스로 만든 작업이 없습니다.</Empty>
     {/if}
@@ -552,9 +512,9 @@
 
   <Section id="ponder" title="숙고" icon="bulb" hint={`오늘 ${ponder.today.turns} / ${ponder.today.turn_limit}`}>
     {#snippet end()}<Badge tone={ponder.on ? 'ok' : 'muted'}>{ponder.on ? '켜짐' : '꺼짐'}</Badge>{/snippet}
-    {#snippet lead()}Lucia가 스스로 깨어 생각하는 턴입니다. 의제를 고치고, 작은 일을 하고, 조용한 작업을 시작하고, 먼저 말을 걸고, 다음에 깰 때를 정합니다. 생각 틱의 문지기(<a href={pathOf('thinking')}>생각</a> 화면)와 하루의 마디, Lucia가 스스로 정한 때가 깨웁니다.{/snippet}
+    {#snippet lead()}Lucia가 스스로 깨어 생각하는 턴입니다. 생각 틱의 문지기(<a href={pathOf('thinking')}>생각</a> 화면)와 하루의 마디, Lucia가 스스로 정한 때가 깨웁니다.{/snippet}
     {#if !ponder.on}
-      <Callout tone="info" title="숙고가 꺼져 있습니다">{ps.mode_label}{'. 아래 설정에서 모드를 켜면 깨울 일이 생길 때 깨어납니다.'}</Callout>
+      <Callout tone="info" title="숙고가 꺼져 있습니다">{ps.mode_label}{'. 아래 설정에서 모드를 켜면 깨어납니다.'}</Callout>
     {/if}
     <Grid min="xs" gap={3} stretch>
       <Stat label="오늘 턴" value={`${ponder.today.turns} / ${ponder.today.turn_limit}`} />
@@ -582,9 +542,9 @@
     <Cluster>
       {#if ponder.on}
         <PostButton action="/autonomy/ponder/wake" icon="bell">지금 한 번 깨우기</PostButton>
-        <Text size="sm" tone="muted">직접 깨움 하나를 넣습니다. 1분 안에 한 턴을 돕니다.</Text>
+        <Text size="sm" tone="muted">1분 안에 한 턴을 돕니다.</Text>
       {:else}
-        <Text size="sm" tone="muted">숙고가 꺼져 있어 깨울 수 없습니다. 아래 설정에서 모드를 켠 뒤에 누릅니다.</Text>
+        <Text size="sm" tone="muted">숙고가 꺼져 있어 깨울 수 없습니다.</Text>
       {/if}
     </Cluster>
 
@@ -610,88 +570,16 @@
       </Board>
     {/if}
 
-    <h3>숙고 설정</h3>
-    <ActionForm action="/autonomy/ponder/settings">
-      <Grid min="sm" gap={3}>
-        <SelectField label="모드" name="mode" options={pairOptions(ps.choices.mode)} value={ps.mode} help="꺼져 있으면 깨움을 쌓지도, 턴을 돌지도 않습니다." />
-        <SelectField label="세션" name="session" options={pairOptions(ps.choices.session)} value={ps.session} />
-        <SelectField label="말 걸기 성향" name="talk" options={pairOptions(ps.choices.talk)} value={ps.talk} help="하루에 먼저 거는 말의 횟수를 정합니다." />
-      </Grid>
-      <FieldSet legend="한도와 간격">
-        <Grid min="xs" gap={3}>
-          <TextField
-            label="하루 턴 상한"
-            type="number"
-            name="daily_turns"
-            min={ps.ranges.daily_turns[0]}
-            max={ps.ranges.daily_turns[1]}
-            required
-            value={ps.daily_turns}
-            help="하루에 도는 턴의 상한입니다."
-          />
-          <TextField
-            label="한 턴 비용(달러)"
-            type="number"
-            name="turn_usd"
-            min={ps.ranges.turn_usd[0]}
-            max={ps.ranges.turn_usd[1]}
-            step="0.01"
-            required
-            value={ps.turn_usd}
-            help="한 턴이 쓸 수 있는 비용의 상한입니다."
-          />
-          <TextField
-            label="모으는 시간(분)"
-            type="number"
-            name="batch_minutes"
-            min={ps.ranges.batch_minutes[0]}
-            max={ps.ranges.batch_minutes[1]}
-            required
-            value={ps.batch_minutes}
-            help="급하지 않은 계기를 이만큼 모았다가 한 번에 깨웁니다."
-          />
-          <TextField
-            label="말 사이(분)"
-            type="number"
-            name="gap_minutes"
-            min={ps.ranges.gap_minutes[0]}
-            max={ps.ranges.gap_minutes[1]}
-            required
-            value={ps.gap_minutes}
-            help="먼저 건 말과 말 사이의 간격입니다."
-          />
-        </Grid>
-      </FieldSet>
-      <Grid min="sm" gap={3}>
-        <TextField
-          label="오후의 마디"
-          name="afternoon"
-          placeholder="예: 14:00"
-          inputmode="numeric"
-          required
-          value={ps.afternoon}
-          help="하루의 오후 마디가 도는 때입니다(HH:MM). 17시 뒤에는 건너뜁니다."
-        />
-        <TextField
-          label="숙고에 쓸 모델"
-          name="model"
-          placeholder="비우면 주 모델"
-          value={ps.model}
-          help="비우면 주 모델(대화와 같음)을 씁니다. 영문·숫자와 - _ . : [ ]만 쓸 수 있습니다."
-        />
-      </Grid>
-      <Button type="submit" variant="primary">저장</Button>
-    </ActionForm>
   </Section>
 
   <Section id="bounds" title="틀" icon="shield" hint={`묶음: ${x.preset}`}>
-    {#snippet lead()}사람이 대화 중일 때는 틀이 아니라 지금 규칙(등급, 권한 모드, 승인 카드)을 따릅니다. 묶음을 고르면 한꺼번에, 항목마다 고르면 그 항목만 바뀝니다.{/snippet}
+    {#snippet lead()}사람이 대화 중일 때는 틀이 아니라 지금 규칙(등급, 권한 모드, 승인 카드)을 따릅니다.{/snippet}
     {#if x.broken}
       <Callout tone="warn" title="틀 설정을 읽지 못했습니다">모든 항목을 묻기로 다룹니다. 아래에서 묶음을 다시 고르면 항목마다 고칠 수 있습니다.</Callout>
     {/if}
     {#if x.strict}
       <Callout tone="info">
-        권한 모드가 엄격이라 모든 항목이 묻기 이하로 내려가 있습니다. 모드는 <a href={pathOf('safety')}>설정</a>에서 바꿉니다.
+        권한 모드가 엄격이라 모든 항목이 묻기 이하로 내려가 있습니다. 모드는 <a href={pathOf('safety')}>안전</a>에서 바꿉니다.
       </Callout>
     {/if}
     <h3>묶음 고르기</h3>
@@ -772,7 +660,7 @@
   </Section>
 
   <Section id="ledger" title="자율 장부" icon="list" hint={`최근 ${x.ledger.length}건`}>
-    {#snippet lead()}사람 없는 실행(브리핑, 후속 조치, 루틴, 맡긴 작업)이 묻지 않고 한 쓰기입니다. 카드로 물은 일은 활동의 발송 기록에 남습니다.{/snippet}
+    {#snippet lead()}사람 없는 실행이 묻지 않고 한 쓰기입니다.{/snippet}
     {#if x.ledger.length === 0}
       <Empty icon="list">아직 사람 없이 한 쓰기가 없습니다.</Empty>
     {:else}
@@ -802,4 +690,118 @@
     {/if}
   </Section>
 
+  <!-- 설정 탭(결정 0083): 위 구역의 고치는 칸. 상태는 개요·숙고 탭에, 칸은 자율 › 설정에 둔다. -->
+  <Section id="budget-settings" title="하루 자율 예산" icon="sliders" hint={`${x.budget.spent} / ${x.budget.cap}`}>
+    <ActionForm action="/autonomy/budget">
+      <TextField
+        label="하루 상한(달러)"
+        name="daily_usd"
+        inputmode="decimal"
+        value={x.budget.cap_value}
+        width="sm"
+        help={`0이면 상한 없음, 비우면 기본값(${x.budget.default})입니다.`}
+      />
+      <Button type="submit" variant="primary">저장</Button>
+    </ActionForm>
+  </Section>
+
+  <Section id="asks-settings" title="묻기 카드 예산" icon="bell" hint={asks.today_label}>
+    {#if budget}
+      <ActionForm action="/autonomy/asks/budget">
+        <Grid min="sm" gap={3}>
+          <TextField
+            label="실행 하나에 올릴 카드 수"
+            type="number"
+            name="per_run"
+            min={budget.per_run_min}
+            max={budget.per_run_max}
+            value={budget.per_run}
+            help={budget.per_run_help}
+          />
+          <TextField
+            label="하루에 올릴 카드 수"
+            type="number"
+            name="per_day"
+            min={budget.per_day_min}
+            max={budget.per_day_max}
+            value={budget.per_day}
+            help={budget.per_day_help}
+          />
+        </Grid>
+        <Button type="submit" variant="primary">저장</Button>
+      </ActionForm>
+    {/if}
+  </Section>
+
+  <Section id="ponder-settings" title="숙고 설정" icon="bulb">
+    {#snippet end()}<Badge tone={ponder.on ? 'ok' : 'muted'}>{ponder.on ? '켜짐' : '꺼짐'}</Badge>{/snippet}
+    <ActionForm action="/autonomy/ponder/settings">
+      <Grid min="sm" gap={3}>
+        <SelectField label="모드" name="mode" options={pairOptions(ps.choices.mode)} value={ps.mode} help="꺼져 있으면 깨움을 쌓지도, 턴을 돌지도 않습니다." />
+        <SelectField label="세션" name="session" options={pairOptions(ps.choices.session)} value={ps.session} />
+        <SelectField label="말 걸기 성향" name="talk" options={pairOptions(ps.choices.talk)} value={ps.talk} />
+      </Grid>
+      <FieldSet legend="한도와 간격">
+        <Grid min="xs" gap={3}>
+          <TextField
+            label="하루 턴 상한"
+            type="number"
+            name="daily_turns"
+            min={ps.ranges.daily_turns[0]}
+            max={ps.ranges.daily_turns[1]}
+            required
+            value={ps.daily_turns}
+          />
+          <TextField
+            label="한 턴 비용(달러)"
+            type="number"
+            name="turn_usd"
+            min={ps.ranges.turn_usd[0]}
+            max={ps.ranges.turn_usd[1]}
+            step="0.01"
+            required
+            value={ps.turn_usd}
+          />
+          <TextField
+            label="모으는 시간(분)"
+            type="number"
+            name="batch_minutes"
+            min={ps.ranges.batch_minutes[0]}
+            max={ps.ranges.batch_minutes[1]}
+            required
+            value={ps.batch_minutes}
+            help="급하지 않은 계기를 이만큼 모았다가 한 번에 깨웁니다."
+          />
+          <TextField
+            label="말 사이(분)"
+            type="number"
+            name="gap_minutes"
+            min={ps.ranges.gap_minutes[0]}
+            max={ps.ranges.gap_minutes[1]}
+            required
+            value={ps.gap_minutes}
+          />
+        </Grid>
+      </FieldSet>
+      <Grid min="sm" gap={3}>
+        <TextField
+          label="오후의 마디"
+          name="afternoon"
+          placeholder="예: 14:00"
+          inputmode="numeric"
+          required
+          value={ps.afternoon}
+          help="HH:MM 형식입니다. 17시 뒤에는 건너뜁니다."
+        />
+        <TextField
+          label="숙고에 쓸 모델"
+          name="model"
+          placeholder="비우면 주 모델"
+          value={ps.model}
+          help="비우면 주 모델을 씁니다. 영문·숫자와 - _ . : [ ]만 쓸 수 있습니다."
+        />
+      </Grid>
+      <Button type="submit" variant="primary">저장</Button>
+    </ActionForm>
+  </Section>
 </Page>

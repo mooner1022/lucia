@@ -33,16 +33,16 @@
   // 꿈(결정 0079): 밤의 정리. 확인이 필요한 것(통합이 보류한 연산과 물어볼 것, B3-나의 열린 제안), 꿈 일기(밤마다 한 줄과 단계), 교훈(B3: 쓰는 교훈,
   // 직접 쓰기·고치기·고정·내리기·되살리기, 내린 교훈, 밤마다 바뀐 교훈과 정정), 밤마다의 연산(B2),
   // 정해진 제안(B3-나, 접어 둔 목록), 돌아볼 것(지우지 않고 모은 것), 설정(켜기, 청소, 기한, 되새김·통합·자기 평가, 내일 준비·꿈 끝의 압축(B4)).
-  // 단계 여덟의 하는 일 글(stage_rules)은 일기 구역에 접어 둔 목록으로, 제안 종류 셋(틀 넓히기·깨우는 문턱 조정·맡은 구역 제안, B4)의 이름표와 글은 기존 제안 줄·종류 목록이 그대로 그린다.
+  // 제안 종류 셋(틀 넓히기·깨우는 문턱 조정·맡은 구역 제안, B4)의 이름표와 글은 기존 제안 줄·종류 목록이 그대로 그린다.
   // 단계·연산·표·돌아볼 것의 이름과 갈 곳은 모두 서버가 준다. 연산의 되돌리기·적용 주소가 모든 연산에 채워져 있으므로
   // 단추는 주소가 아니라 서버가 정한 칸(undoable, can_undo, apply_action)으로 가린다.
   let { data }: { data: PageData<ExtraDreamsDreams> } = $props();
   const x = $derived(data.extra);
   const daysHelp = $derived(`0이면 지우지 않습니다. 그 밖에는 ${x.limits.days[0]}~${x.limits.days[1]}일입니다.`);
   const usdHelp = $derived(
-    `${x.limits.night_usd[0]}~${x.limits.night_usd[1]}달러입니다. 그 밤의 되새김·통합이 쓸 돈의 상한이고, 자율 예산에는 세지 않습니다.`,
+    `${x.limits.night_usd[0]}~${x.limits.night_usd[1]}달러입니다. 되새김·통합이 쓸 돈의 상한입니다.`,
   );
-  const opsHelp = $derived(`${x.limits.max_ops[0]}~${x.limits.max_ops[1]}개입니다. 통합이 한 밤에 낼 수 있는 연산의 상한입니다.`);
+  const opsHelp = $derived(`${x.limits.max_ops[0]}~${x.limits.max_ops[1]}개입니다.`);
   const modelHelp = $derived(
     `비우면 주 모델을 씁니다. 지금은 ${x.model_label}입니다. 영문·숫자와 - _ . : [ ]만, ${x.limits.model}자까지 쓸 수 있습니다.`,
   );
@@ -121,7 +121,7 @@
   <span>{c.text}</span>
 {/snippet}
 
-<Page title="꿈" desc="밤마다 Lucia가 하는 정리입니다. 기한이 지난 기록을 지우고, 돌아볼 것을 모으고, 하루를 되새겨 기억을 다듬고, 한 일을 일기로 남깁니다.">
+<Page title="꿈" desc="밤마다 Lucia가 하는 정리입니다.">
   <Jump
     items={[
       ...(x.waiting_total > 0 ? [{ id: 'dream-waiting', label: '확인이 필요한 것', count: x.waiting_total }] : []),
@@ -191,7 +191,7 @@
 
   <Section id="dream-diary" title="꿈 일기" icon="moon" hint={x.schedule}>
     {#snippet end()}<PostButton action="/dreams/run" icon="refresh">지금 꾸기</PostButton>{/snippet}
-    {#snippet lead()}청소와 돌아볼 것은 모델을 쓰지 않고, 되새김과 기억 통합은 밤 예산 안에서 모델을 씁니다. "지금 꾸기"는 꺼져 있어도, 이 밤에 이미 꾸었어도 한 번 더 돕니다.{/snippet}
+    {#snippet lead()}되새김과 기억 통합은 밤 예산 안에서 모델을 씁니다. "지금 꾸기"는 꺼져 있어도, 이 밤에 이미 꾸었어도 한 번 더 돕니다.{/snippet}
     {#if !x.enabled}
       <Callout tone="info">꿈이 꺼져 있습니다. 밤에는 돌지 않습니다.</Callout>
     {/if}
@@ -223,11 +223,6 @@
         {/each}
       </Table>
     {/if}
-    <Disclosure summary="단계마다 하는 일">
-      <ul>
-        {#each x.stage_rules as r (r.key)}<li><strong>{r.label}</strong>{': '}{r.text}</li>{/each}
-      </ul>
-    </Disclosure>
   </Section>
 
   <Section id="dream-lessons" title="교훈" icon="spark" hint={x.lessons_count}>
@@ -315,18 +310,13 @@
             </Items>
           {/if}
         {/each}
-        <Text size="sm" tone="muted" block>이 밤의 교훈을 되돌리려면 아래 "밤마다의 연산"의 "이 밤을 통째로 되돌리기"를 씁니다. 기억과 교훈이 함께 돌아갑니다.</Text>
+        <Text size="sm" tone="muted" block>이 밤의 교훈을 되돌리려면 아래 "밤마다의 연산"의 "이 밤을 통째로 되돌리기"를 씁니다.</Text>
       {/if}
-    </Disclosure>
-    <Disclosure summary="교훈의 상태와 규칙">
-      <ul>
-        {#each x.lesson_rules as r}<li><strong>{r[0]}</strong>{': '}{r[1]}</li>{/each}
-      </ul>
     </Disclosure>
   </Section>
 
   <Section id="dream-ops" title="밤마다의 연산" icon="memory">
-    {#snippet lead()}기억 통합이 밤마다 낸 연산입니다. 적용한 것은 그 뒤에 아무도 고치지 않았을 때만 되돌릴 수 있습니다.{/snippet}
+    {#snippet lead()}적용한 것은 그 뒤에 아무도 고치지 않았을 때만 되돌릴 수 있습니다.{/snippet}
     {#if opNights.length === 0}
       <Empty icon="memory">통합이 낸 연산이 아직 없습니다.</Empty>
     {:else}
@@ -359,7 +349,7 @@
   </Section>
 
   <Section id="dream-suggestions-decided" title="정해진 제안" icon="check">
-    {#snippet lead()}최근 30일에 진행하거나 넘기거나 기한이 지난 제안입니다. 결과는 다음 밤의 자기 평가가 읽습니다.{/snippet}
+    {#snippet lead()}최근 30일에 진행하거나 넘기거나 기한이 지난 제안입니다.{/snippet}
     <Disclosure summary={`정해진 제안 ${x.suggestions_decided.length}개`}>
       {#if x.suggestions_decided.length === 0}
         <Empty>정해진 제안이 없습니다.</Empty>
@@ -382,7 +372,7 @@
   </Section>
 
   <Section id="dream-review" title="돌아볼 것" icon="search" hint={x.review_night ? `${x.review_night} 밤` : undefined}>
-    {#snippet lead()}오래 그대로인 것을 밤마다 모읍니다. 지우지 않습니다. 정리할지는 가서 보고 정합니다.{/snippet}
+    {#snippet lead()}오래 그대로인 것을 밤마다 모읍니다. 지우지 않습니다.{/snippet}
     {#if x.review.length === 0}
       <Empty>돌아볼 것이 없습니다.</Empty>
     {:else}
@@ -392,11 +382,6 @@
         {/each}
       </Items>
     {/if}
-    <Disclosure summary="무엇을 모으나">
-      <ul>
-        {#each x.review_rules as r}<li><strong>{r[0]}</strong>{': '}{r[1]}</li>{/each}
-      </ul>
-    </Disclosure>
   </Section>
 
   <Section id="dream-settings" title="설정" icon="sliders">
@@ -424,13 +409,11 @@
         <CheckField
           name="reflect"
           label="되새김(하루 정리를 옮긴 것)"
-          help="끄면 되새김 단계를 건너뜁니다."
           checked={x.reflect}
         />
         <CheckField
           name="consolidate"
           label="기억 통합"
-          help="끄면 통합 단계를 건너뛰고 연산을 내지 않습니다."
           checked={x.consolidate}
         />
         <Grid min="sm" gap={3}>
@@ -465,11 +448,6 @@
             help={modelHelp}
           />
         </Grid>
-        <Disclosure summary="모델 단계의 규칙">
-          <ul>
-            {#each x.model_rules as r}<li><strong>{r[0]}</strong>{': '}{r[1]}</li>{/each}
-          </ul>
-        </Disclosure>
       </FieldSet>
       <FieldSet legend="자기 평가">
         <!-- 체크 칸은 꺼지면 오지 않는다. 이 숨은 칸이 있을 때만 오지 않은 자기 평가를 끈 것으로 읽는다(model_stages와 따로). -->
@@ -478,7 +456,7 @@
           name="evaluate"
           value="on"
           label="자기 평가(교훈 얻기)"
-          help="끄면 평가 단계를 건너뛰고 새 교훈을 내지 않습니다. 가설의 기한 내리기와 굳히기는 모델 없이 그대로 합니다. 평가도 위의 밤 예산 안에서, 통합에 쓸 모델로 돕니다."
+          help="끄면 새 교훈을 내지 않습니다. 평가도 위의 밤 예산 안에서, 통합에 쓸 모델로 돕니다."
           checked={x.evaluate}
         />
       </FieldSet>

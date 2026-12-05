@@ -249,7 +249,7 @@ pub fn extra(d: &ZonesData, bounds: &Bounds, strict: bool, tz: Tz) -> Value {
         // 목표와 구역은 함께 센다.
         "can_create": d.open_goals < lucia_store::MAX_OPEN_GOALS,
         "inactive": inactive(d, bounds, strict),
-        "about": "맡은 구역은 끝이 없는 목표입니다(예: 집 관리, 건강 챙기기). Lucia가 점검 주기마다 챙기고, 이 구역 안의 실행에서만 아래 덮어쓰기만큼 틀이 넓어집니다. 덮어쓰기는 넓히기만 하고, 남에게 닿는 일·돈은 넓어지지 않습니다.",
+        "about": "맡은 구역은 끝이 없는 목표입니다(예: 집 관리, 건강 챙기기). 이 구역 안의 실행에서만 덮어쓰기만큼 틀이 넓어지고, 남에게 닿는 일·돈은 넓어지지 않습니다.",
         "create": {
             "review_default": crate::goals::REVIEW_EVERY_DEFAULT,
             "review_min": *crate::goals::REVIEW_EVERY_RANGE.start(),
@@ -269,7 +269,7 @@ pub fn narrow_extra(d: &ZonesData) -> Value {
         "undos_max": narrow::UNDOS_RANGE.1,
         "days_min": narrow::DAYS_RANGE.0,
         "days_max": narrow::DAYS_RANGE.1,
-        "about": "사용자가 같은 항목의 묻지 않고 한 쓰기를 정한 기간 안에 정한 번 되돌리면 그 항목을 한 단계 좁히고(조용히 → 하고 알림 → 묻기) 알립니다. 구역에서 넓혀 둔 것이면 그 덮어쓰기부터 지웁니다. 다시 올리는 것은 사용자만 합니다.",
+        "about": "묻지 않고 한 쓰기를 정한 기간 안에 정한 번 되돌리면 그 항목을 한 단계 좁힙니다(조용히 → 하고 알림 → 묻기). 다시 올리는 것은 사용자만 합니다.",
     })
 }
 

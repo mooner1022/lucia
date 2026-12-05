@@ -160,7 +160,7 @@
   </Disclosure>
 {/snippet}
 
-<Page title="자동화" desc="정해진 때나 변화가 있을 때 Lucia가 스스로 하는 일입니다. 반복 루틴과 페이지 감시를 켜고 끄고 고칩니다.">
+<Page title="자동화">
   {#snippet tabs()}
     <Jump
       items={[
@@ -172,9 +172,8 @@
   {/snippet}
 
   <Section id="routines" title="반복 루틴" icon="repeat" hint={`${s.routines.length}개`}>
-    {#snippet lead()}Lucia에게 반복해서 해 달라고 하면 만드는 루틴입니다. 스크립트가 있으면 모델 없이 그것부터 돌고, 판단이 필요할 때만 Lucia를 깨웁니다.{/snippet}
     {#if s.routines.length === 0}
-      <Empty>루틴이 없습니다. “평일 아침마다 …”, “새 메일 오면 …”처럼 맡기면 Lucia가 만듭니다.</Empty>
+      <Empty>루틴이 없습니다.</Empty>
     {:else}
       <Items>
         {#each s.routines as v (v.routine.id)}
@@ -210,25 +209,18 @@
       {#if s.scripts_sandbox !== null}
         스크립트 샌드박스: <code>{s.scripts_sandbox}</code>
       {:else}
-        스크립트 샌드박스가 꺼져 있습니다(설정 [scripts]). 스크립트 없는 루틴만 돕니다.
+        스크립트 샌드박스가 꺼져 있습니다(설정 [scripts]).
       {/if}
     </Text>
-    <Disclosure summary="루틴은 어떻게 도나">
-      <p>
-        스크립트는 네트워크 없는 샌드박스에서 읽기 도구만 씁니다. 알릴 것만 알리고, 판단이 필요할 때만 Lucia를 깨웁니다. 세 번 이어 실패하면
-        멈추고 알립니다.
-      </p>
-    </Disclosure>
   </Section>
 
   <!-- 페이지 감시(결정 0019·0036) -->
   <Section id="watches" title="페이지 감시" icon="search" hint={`${s.watches.length}개`}>
-    {#snippet lead()}Lucia가 제안하고 Discord 카드에서 승인한 페이지입니다. 데몬이 모델 없이 정해진 간격으로 확인합니다.{/snippet}
     {#if s.ui.browser_watches > 0}
       <Callout tone="info">브라우저 상시 켜짐: 브라우저로 읽는 감시 {s.ui.browser_watches}개가 켜져 있어 브라우저 샌드박스(메모리 약 2 GB)를 닫지 않습니다.</Callout>
     {/if}
     {#if watches.length === 0}
-      <Empty>감시가 없습니다. 같은 페이지 확인을 되풀이해 맡기면 Lucia가 감시를 제안합니다.</Empty>
+      <Empty>감시가 없습니다.</Empty>
     {:else}
       <Items>
         {#each watches as pair (pair[0].id)}
@@ -291,27 +283,13 @@
         {#snippet action()}<Button type="submit">저장</Button>{/snippet}
       </TextField>
     </ActionForm>
-    <Disclosure summary="감시는 어떻게 읽나">
-      <p>
-        로그인 게시판은 로그인된 브라우저의 세션(쿠키)을 빌려 HTTP로 읽거나, 브라우저 감시 탭에서 읽습니다(로그인이 풀리면 위임된 로그인으로 다시
-        들어가고, 안 되면 멈춘 뒤 로그인되면 스스로 다시 켭니다).
-      </p>
-      <p>
-        게시판 감시는 처음 보는 글을 찾아 키워드에 맞는 것만 알리고, 구간 감시는 정한 구간이 바뀌었을 때 알립니다(세 번 이어 바뀌면 잡음으로 보고
-        멈춤).
-      </p>
-      <p>
-        같은 사이트는 {watchConsts.host_gap_minutes}분에 한 번까지 가져오고, 실패하면 간격을 늘려 가며 다시 해 봅니다. 감시에 반복
-        루틴(on_change)을 붙이면 감시는 알리지 않고 루틴의 스크립트가 정합니다.
-      </p>
-    </Disclosure>
   </Section>
   <!-- Code mode 프로그램(결정 0070): Lucia가 대화 중에 돌린 프로그램의 기록. 켜고 끄는 곳은 설정이다. -->
   <Section id="programs" title="Code mode 프로그램" icon="list" hint={`${s.code_mode.programs.length}개`}>
     {#snippet end()}<Badge tone={s.code_mode.ui.tone}>Code mode {s.code_mode.ui.status_label}</Badge>{/snippet}
-    {#snippet lead()}Lucia가 Code mode에서 돌린 JavaScript 프로그램의 최근 기록입니다. Code mode는 <a href={pathOf('safety')}>설정</a>에서 켜고 끕니다.{/snippet}
+    {#snippet lead()}Code mode는 <a href={pathOf('safety')}>설정</a>에서 켜고 끕니다.{/snippet}
     {#if s.code_mode.programs.length === 0}
-      <Empty>돌린 프로그램이 없습니다. Code mode를 켜면 Lucia가 여러 도구 호출을 프로그램 하나로 묶어 돌릴 수 있습니다.</Empty>
+      <Empty>돌린 프로그램이 없습니다.</Empty>
     {:else}
       <Items>
         {#each s.code_mode.programs as p (p.id)}

@@ -562,6 +562,18 @@ export interface Snapshot {
       tone: Tone;
     };
   };
+  hub: {
+    agents: number;
+    asks_pending: number;
+    autonomy_cap: number | null;
+    autonomy_paused: boolean;
+    autonomy_spent: number;
+    dream_waiting: number;
+    lessons_active: number;
+    rooms_open: number;
+    skills: number;
+    suggestions_open: number;
+  };
   images: {
     daily_cap: number;
     key_set: boolean;
@@ -1020,6 +1032,21 @@ export interface Consts {
     }>;
     handover_max_secs: number;
   };
+  categories: Array<{
+    icon: string;
+    key: string;
+    label: string;
+    path: string;
+    tabs: Array<{
+      icon: string;
+      key: string;
+      label: string;
+      object: string | null;
+      overview: boolean;
+      page: string;
+      path: string;
+    }>;
+  }>;
   code_mode: {
     confirm_question: string;
     points: Array<string>;
@@ -1103,7 +1130,6 @@ export interface Consts {
       summary: string;
     }>;
   };
-  settings_tabs: Array<string>;
   signals: {
     daily_range: Array<number>;
     poll_minutes_range: Array<number>;
@@ -1714,6 +1740,394 @@ export interface ExtraAutonomyAutonomy {
     undos_min: number;
   };
   outside: Array<Array<string>>;
+  parts?: {
+    dreams: {
+      broken: boolean;
+      bundle_note: string;
+      cleanup: boolean;
+      compact: boolean;
+      compact_note: string;
+      consolidate: boolean;
+      enabled: boolean;
+      evaluate: boolean;
+      first_backup: string | null;
+      keep_revisions: number;
+      kept: Array<{
+        days: number;
+        default: number;
+        id: string;
+        label: string;
+        name: string;
+        note: string;
+      }>;
+      last_dream: {
+        at: string;
+        ok: boolean;
+        text: string;
+      } | null;
+      lesson_add_action: string;
+      lesson_limits: {
+        active: number;
+        text: number;
+        word: number;
+        words: number;
+      };
+      lesson_runs: Array<{
+        label: string;
+        name: string;
+        value: string;
+      }>;
+      lessons: Array<{
+        created: string;
+        edit_action: string;
+        evidence_count: number;
+        evidence_latest: string;
+        id: number;
+        locked_note: string;
+        negative_count: number;
+        origin: string;
+        origin_label: string;
+        pin_action: string;
+        pin_label: string;
+        pinned: boolean;
+        pinned_label: string;
+        retire_action: string;
+        runs: Array<string>;
+        scope_label: string;
+        shown_count: number;
+        shown_label: string;
+        status: string;
+        status_label: string;
+        supported: string;
+        text: string;
+        tone: Tone;
+        words_value: string;
+      }>;
+      lessons_count: string;
+      lessons_note: string;
+      lessons_retired: Array<{
+        id: number;
+        origin_label: string;
+        restore_action: string;
+        retire_reason: string;
+        retired_on: string;
+        scope_label: string;
+        status_label: string;
+        text: string;
+      }>;
+      limits: {
+        days: Array<number>;
+        keep_revisions: Array<number>;
+        max_ops: Array<number>;
+        model: number;
+        night_usd: Array<number>;
+      };
+      max_ops: number;
+      model: string;
+      model_label: string;
+      night_usd: number;
+      nights: Array<{
+        can_undo: boolean;
+        corrections: Array<string>;
+        cost: string;
+        cost_usd: number;
+        lesson_changes: Array<{
+          action: string;
+          action_label: string;
+          id: number;
+          status_label: string;
+          text: string;
+          tone: Tone;
+        }>;
+        lessons_line: string;
+        night: string;
+        note: string;
+        ok: boolean;
+        ops: Array<{
+          at: string;
+          decided: string | null;
+          id: number;
+          items: Array<{
+            href: string;
+            name: string;
+          }>;
+          kind: string;
+          kind_label: string;
+          line: string;
+          night: string;
+          reason: string;
+          status: string;
+          status_label: string;
+          tone: Tone;
+          undo_action: string;
+          undoable: boolean;
+        }>;
+        ops_summary: string;
+        pending: boolean;
+        pending_label: string;
+        removed: Array<{
+          count: number;
+          label: string;
+        }>;
+        removed_total: number;
+        review_count: number;
+        stages: Array<{
+          key: string;
+          label: string;
+          ok: boolean;
+          state: string;
+          state_label: string;
+          text: string;
+          tone: Tone;
+        }>;
+        started: string;
+        tone: Tone;
+        took: string;
+        undo_action: string;
+      }>;
+      reflect: boolean;
+      review: Array<{
+        href: string;
+        id: string;
+        kind: string;
+        text: string;
+      }>;
+      review_night: string | null;
+      schedule: string;
+      suggestion_rules: Array<Array<string>>;
+      suggestions: Array<{
+        apply_action: string | null;
+        apply_label: string;
+        created: string;
+        detail: string;
+        expires: string;
+        from_label: string;
+        id: number;
+        kind: string;
+        kind_label: string;
+        night: string;
+        note: string;
+        skip_action: string;
+        skip_label: string;
+        title: string;
+        tone: Tone;
+      }>;
+      suggestions_count: string;
+      suggestions_decided: Array<{
+        by_label: string;
+        decided: string | null;
+        id: number;
+        kind_label: string;
+        night: string;
+        outcome_note: string;
+        status: string;
+        status_label: string;
+        title: string;
+        tone: Tone;
+      }>;
+      suggestions_note: string;
+      tomorrow: boolean;
+      tomorrow_note: string;
+      undo_note: string;
+      view: string;
+      waiting: Array<{
+        apply_action: string | null;
+        at: string;
+        decided: unknown;
+        dismiss_action: string;
+        dismiss_label: string;
+        id: number;
+        items: Array<{
+          href: string;
+          name: string;
+        }>;
+        kind: string;
+        kind_label: string;
+        line: string;
+        night: string;
+        question: string | null;
+        reason: string;
+        status: string;
+        status_label: string;
+        tone: Tone;
+      }>;
+      waiting_href: string;
+      waiting_note: string;
+      waiting_total: number;
+    };
+    thinking: {
+      closed: Array<{
+        closable: boolean;
+        discardable: boolean;
+        expires: string | null;
+        id: string;
+        kind: string;
+        kind_label: string;
+        links: Array<string>;
+        review: string | null;
+        score: number | null;
+        source_kind: string;
+        source_label: string;
+        starts: string | null;
+        status: string;
+        status_label: string;
+        summary: string;
+        tainted: boolean;
+        thoughts: Array<number>;
+        updated: string;
+      }>;
+      criteria: Array<{
+        key: string;
+        label: string;
+      }>;
+      kinds: Array<{
+        items: Array<{
+          closable: boolean;
+          discardable: boolean;
+          expires: string | null;
+          id: string;
+          kind: string;
+          kind_label: string;
+          links: Array<string>;
+          review: string | null;
+          score: number | null;
+          source_kind: string;
+          source_label: string;
+          starts: string | null;
+          status: string;
+          status_label: string;
+          summary: string;
+          tainted: boolean;
+          thoughts: Array<number>;
+          updated: string;
+        }>;
+        kind: string;
+        label: string;
+      }>;
+      labels: Array<{
+        label: string;
+        value: string;
+      }>;
+      limits: {
+        daily_calls: Array<number>;
+        daily_cost_usd: Array<number>;
+        daily_dos: Array<number>;
+        daily_says: Array<number>;
+        interval_minutes: Array<number>;
+        theta: Array<number>;
+        weight: Array<number>;
+      };
+      live_note: string;
+      mode: string;
+      mode_label: string;
+      modes: Array<{
+        label: string;
+        value: string;
+      }>;
+      now: string;
+      open_count: number;
+      params: {
+        daily_calls: number;
+        daily_cost_usd: number;
+        daily_dos: number;
+        daily_says: number;
+        idle_prep: boolean;
+        interval_minutes: number;
+        mode: string;
+        pickup: boolean;
+        replace_signals: boolean;
+        theta_hold: number;
+        theta_say: number;
+        theta_urgent: number;
+        theta_wake: number;
+        w_effect: number;
+        w_gap: number;
+        w_relevance: number;
+        w_urgency: number;
+      };
+      prepared: {
+        date: string;
+        text: string;
+      };
+      replay: unknown;
+      signals: {
+        discord_presence: boolean;
+        gateway: boolean;
+        pc_label: string;
+        presence: {
+          at: string;
+          game: string;
+          status: string;
+          status_label: string;
+        };
+        presence_note: string;
+        presence_refused: boolean;
+        presence_refused_text: unknown;
+        zone_label: string;
+      };
+      thoughts: Array<{
+        at: string;
+        bonus: number;
+        calls: number;
+        candidates: Array<{
+          action: string | null;
+          action_label: string | null;
+          evaluated: boolean;
+          rank: number | null;
+          said_before: boolean;
+          score: number | null;
+          scores: Array<{
+            hold: string | null;
+            key: string;
+            label: string;
+            say: string | null;
+            score: number | null;
+          }>;
+          stimulus: Array<string>;
+          text: string;
+        }>;
+        cost_usd: number;
+        decision: string;
+        decision_label: string;
+        decision_reason: string;
+        decision_tone: string;
+        deliver_label: string | null;
+        delivered_at: string | null;
+        delivery: string | null;
+        delivery_label: string;
+        delivery_note: string | null;
+        diff: string;
+        id: number;
+        items: Array<string>;
+        kind_label: string;
+        label: string | null;
+        label_text: string | null;
+        labels: Array<{
+          label: string;
+          value: string;
+        }>;
+        level_label: string | null;
+        mode: string;
+        reason_texts: Array<string>;
+        reasons: Array<string>;
+        score: number | null;
+        speech: unknown;
+        user_state: string;
+        user_state_label: string;
+      }>;
+      today: {
+        calls: number;
+        capped: boolean;
+        cost_usd: number;
+        ticks: number;
+      };
+      user_state: {
+        label: string;
+        state: string;
+      };
+      view: string;
+    };
+  };
   paused: boolean;
   ponder: {
     backoff_label: string;
@@ -2030,7 +2444,6 @@ export interface ExtraDreamsDreams {
     word: number;
     words: number;
   };
-  lesson_rules: Array<Array<string>>;
   lesson_runs: Array<{
     label: string;
     name: string;
@@ -2084,7 +2497,6 @@ export interface ExtraDreamsDreams {
   max_ops: number;
   model: string;
   model_label: string;
-  model_rules: Array<Array<string>>;
   night_usd: number;
   nights: Array<{
     can_undo: boolean;
@@ -2153,13 +2565,7 @@ export interface ExtraDreamsDreams {
     text: string;
   }>;
   review_night: string | null;
-  review_rules: Array<Array<string>>;
   schedule: string;
-  stage_rules: Array<{
-    key: string;
-    label: string;
-    text: string;
-  }>;
   suggestion_rules: Array<Array<string>>;
   suggestions: Array<{
     apply_action: string | null;

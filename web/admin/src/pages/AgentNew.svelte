@@ -40,9 +40,6 @@
 </script>
 
 <Page title="새 에이전트" back={{ href: '/agents', label: '에이전트' }}>
-  {#snippet lead()}
-    에이전트는 사용자와 직접 말하지 않습니다. Lucia가 소개서를 읽고 일을 맡기고, 결과를 받아 전합니다. 새 에이전트는 보고와 작업 진행만 열려 있고, 나머지는 아래에서 켭니다.
-  {/snippet}
   {#snippet tabs()}{#if x.can_create}<Jump items={jumps} />{/if}{/snippet}
 
   {#if !x.can_create}
@@ -62,7 +59,6 @@
             name="harness"
             options={pick(x.options.harnesses)}
             value={f.harness}
-            help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 고른 하네스의 목록입니다.' : undefined}
             onpick={(v) => (picked = v)}
           />
           {#if harness}
@@ -89,13 +85,13 @@
       </Columns>
 
       <Section id="agent-intro" title="소개서" icon="list">
-        {#snippet lead()}Lucia가 일을 맡길 사람을 고를 때 읽는 글입니다. 칸마다 600자까지 적습니다.{/snippet}
+        {#snippet lead()}칸마다 600자까지 적습니다.{/snippet}
         <AgentIntroFields one_line={f.one_line} specialty={f.specialty} strengths={f.strengths} weaknesses={f.weaknesses} brief_hints={f.brief_hints} />
       </Section>
 
       <Section id="agent-character" title="캐릭터" icon="chat" hint={`${x.character_max_bytes}바이트까지`}>
-        {#snippet lead()}말투·이름·관계만 적습니다. 비워 두면 중립 틀로 시작하고, 만든 뒤에도 고칠 수 있습니다.{/snippet}
-        <Callout tone="info">‘{x.safety_heading}’ 절은 남겨 두세요. 판단, 정확성, 승인 규칙은 캐릭터로 바뀌지 않습니다.</Callout>
+        {#snippet lead()}말투·이름·관계만 적습니다. 비워 두면 중립 틀로 시작합니다.{/snippet}
+        <Callout tone="info">‘{x.safety_heading}’ 절은 남겨 두세요.</Callout>
         <TextArea label="캐릭터(마크다운)" name="character" rows={18} spellcheck={false} mono value={f.character} />
       </Section>
 
@@ -115,7 +111,6 @@
 
       <Section id="agent-create" title="만들기" icon="plus">
         <Callout tone="info">{x.creating_note}</Callout>
-        <Text size="sm" tone="muted" block>만들고 나면 세부 화면으로 가서 점검 결과를 확인합니다.</Text>
         <Cluster><Button type="submit" variant="primary" icon="plus">에이전트 만들기</Button></Cluster>
       </Section>
     </ActionForm>

@@ -97,12 +97,10 @@ impl Page {
         Page::Start,
     ];
 
-    /// 설정의 보조 탭.
-    pub const SETTINGS: [Page; 3] = [Page::Safety, Page::Notify, Page::Tasks];
-
     pub fn path(self) -> &'static str {
         match self {
             Self::Overview => "/",
+            // `/work`는 할 일의 첫 탭(목표·작업)이다(결정 0083).
             Self::Work => "/work",
             Self::Automation => "/automation",
             Self::Activity => "/activity",
@@ -119,9 +117,10 @@ impl Page {
             Self::Addons => "/addons",
             Self::Browser => "/browser",
             Self::Logins => "/logins",
-            Self::Safety => "/settings",
-            Self::Notify => "/settings/notify",
-            Self::Tasks => "/settings/work",
+            // 옛 설정 화면(`/settings`…)의 주소는 새 탭으로 넘긴다(`categories::MOVED`).
+            Self::Safety => "/safety",
+            Self::Notify => "/connections/google",
+            Self::Tasks => "/work/settings",
             Self::System => "/system",
             Self::Start => "/start",
         }
@@ -174,12 +173,22 @@ impl Page {
     }
 }
 
-/// 처리 뒤 돌아갈 화면. 정해진 목록만 받는다(받은 값을 그대로 쓰지 않는다).
+/// 처리 뒤 돌아갈 화면. 정해진 목록(화면의 주소와 카테고리의 탭 주소, 결정 0083)만 받는다(받은 값을 그대로 쓰지 않는다).
 pub fn back_path(back: Option<&str>) -> &'static str {
+    let Some(back) = back else { return "/" };
     Page::ALL
         .iter()
-        .find(|p| Some(p.path()) == back)
-        .map_or("/", |p| p.path())
+        .find(|p| p.path() == back)
+        .map(|p| p.path())
+        .or_else(|| super::categories::tab_path(back))
+        // 옛 주소(결정 0083 전의 화면이 보낸 값)는 새 탭으로.
+        .or_else(|| {
+            super::categories::MOVED
+                .iter()
+                .find(|(from, _)| *from == back)
+                .map(|(_, to)| *to)
+        })
+        .unwrap_or("/")
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -430,6 +439,8 @@ pub struct Snapshot {
     pub addons: super::addons::AddonsView,
     /// 확인 필요인 다른 에이전트(결정 0077 단계 2). 홈 "확인할 것"에 한 줄씩 더한다.
     pub agents_attention: Vec<AgentAttention>,
+    /// 카테고리 요약과 확인할 것에 쓰는 개수(결정 0083).
+    pub hub: super::hub::HubCounts,
     /// 다른 에이전트가 맡은 작업의 대화방(결정 0077 단계 3). JSON에는 싣지 않는다: `tasks_open[i].ui`가 방 길로 푼다.
     #[serde(skip)]
     pub task_rooms: Vec<TaskRoom>,
@@ -596,8 +607,7 @@ pub fn num(n: u64) -> String {
     out
 }
 
-/// 달러 표기. `format.ts`와 같은 글을 내는지 맞춰 보는 시험에서만 쓴다([`when`] 참고).
-#[cfg(test)]
+/// 달러 표기. `format.ts`와 같은 글을 낸다([`when`] 참고). 카테고리 요약이 쓴다.
 pub fn usd(v: f64) -> String {
     if v < 0.01 && v > 0.0 {
         format!("${v:.4}")
@@ -894,24 +904,33 @@ pub fn discord_bot(state: &DiscordState) -> Option<&str> {
 pub struct Notice {
     pub tone: Tone,
     pub text: String,
-    /// 해결할 화면.
-    pub page: Page,
+    /// 해결할 자리(탭 주소, 구역이면 `#id`). 카테고리·탭은 이 주소로 가른다(`hub::place`).
+    pub href: String,
 }
 
 /// 사람이 손봐야 할 것들(심한 것부터).
 pub fn notices(s: &Snapshot) -> Vec<Notice> {
     let mut out = Vec::new();
-    let mut add = |tone, text: String, page| out.push(Notice { tone, text, page });
+    let mut add = |tone, text: String, href: &str| {
+        out.push(Notice {
+            tone,
+            text,
+            href: href.to_owned(),
+        })
+    };
+    // 자리(결정 0083): 연결 › 대화 채널·Google·알림, 시스템, 활동 › 승인·알림.
+    const DISCORD: &str = "/connections#discord";
+    const GOOGLE: &str = "/connections/google#google";
     match &s.discord.state {
         DiscordState::NotConfigured => add(
             Tone::Bad,
             "Discord 봇 토큰이 없어 메시지를 주고받을 수 없습니다.".into(),
-            Page::Connections,
+            DISCORD,
         ),
         DiscordState::Stopped { reason } => add(
             Tone::Bad,
             format!("Discord 연결이 멈췄습니다: {reason}"),
-            Page::Connections,
+            DISCORD,
         ),
         _ => {}
     }
@@ -919,26 +938,26 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
         add(
             Tone::Warn,
             "소유자가 없어 아무 메시지도 받지 않습니다.".into(),
-            Page::Connections,
+            DISCORD,
         );
     }
     if !s.google.connected {
         add(
             Tone::Warn,
             "Google이 연결되지 않아 메일·일정을 볼 수 없습니다.".into(),
-            Page::Connections,
+            GOOGLE,
         );
     } else if s.google.scopes.is_none() || !s.google.has_scope(google_auth::SCOPE_GMAIL_SEND) {
         add(
             Tone::Warn,
             "Google 메일 발송 권한이 없습니다. 다시 연결하면 더할 수 있습니다.".into(),
-            Page::Connections,
+            GOOGLE,
         );
     } else if !s.google.has_scope(google_auth::SCOPE_CALENDAR_WRITE) {
         add(
             Tone::Warn,
-            "Google 캘린더 쓰기 권한이 없습니다(결정 0033). 연결 화면에서 다시 연결하면 Lucia가 메일 속 마감을 캘린더에 넣을 수 있습니다.".into(),
-            Page::Connections,
+            "Google 캘린더 쓰기 권한이 없습니다. 연결 화면에서 다시 연결하면 메일 속 마감을 캘린더에 넣을 수 있습니다.".into(),
+            GOOGLE,
         );
     }
     for src in &s.google.sources {
@@ -946,7 +965,7 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
             add(
                 Tone::Bad,
                 format!("{} 사전 체크 오류: {err}", src.label),
-                Page::Connections,
+                GOOGLE,
             );
         }
     }
@@ -955,7 +974,7 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
         add(
             Tone::Bad,
             format!("점검 실패: {}", failed.join(", ")),
-            Page::System,
+            "/system#checks",
         );
     }
     let pending = s
@@ -967,7 +986,7 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
         add(
             Tone::Info,
             format!("메일 발송 승인 대기 {pending}건이 있습니다. Discord 카드에서 답해 주세요."),
-            Page::Activity,
+            "/activity/approvals",
         );
     }
     let undelivered = s
@@ -979,7 +998,7 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
         add(
             Tone::Warn,
             format!("지난 24시간 동안 Discord로 보내지 못한 알림 {undelivered}건"),
-            Page::Activity,
+            "/activity/alerts",
         );
     }
     for a in &s.agents_attention {
@@ -990,7 +1009,7 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
             } else {
                 format!("에이전트 ‘{}’ 확인 필요: {}", a.name, a.reason)
             },
-            Page::Agents,
+            &format!("/agents/{}", a.id),
         );
     }
     if let Some(run) = &s.last_backup
@@ -999,10 +1018,81 @@ pub fn notices(s: &Snapshot) -> Vec<Notice> {
         add(
             Tone::Warn,
             format!("마지막 세션 기록 백업이 실패했습니다: {}", run.text),
-            Page::System,
+            "/system/session#backup",
         );
     }
+    // 사람 손이 필요한 자율·꿈·로그인·애드온(결정 0083: 확인할 것은 한 곳에 모은다).
+    let h = &s.hub;
+    if h.asks_pending > 0 {
+        add(
+            Tone::Info,
+            format!("Lucia가 묻는 것 {}건이 답을 기다립니다.", h.asks_pending),
+            "/autonomy#asks",
+        );
+    }
+    if h.dream_waiting > 0 {
+        add(
+            Tone::Info,
+            format!("꿈이 확인을 기다립니다 {}건", h.dream_waiting),
+            "/dreams#dream-waiting",
+        );
+    }
+    if h.suggestions_open > 0 {
+        add(
+            Tone::Info,
+            format!("꿈의 제안 {}건이 결정을 기다립니다.", h.suggestions_open),
+            "/dreams#dream-waiting",
+        );
+    }
+    if let Some(b) = &s.browser {
+        for site in &b.sites {
+            let name = if site.label.is_empty() {
+                &site.name
+            } else {
+                &site.label
+            };
+            match site.state {
+                lucia_store::SessionState::NeedsHuman => add(
+                    Tone::Warn,
+                    format!("로그인 ‘{name}’: 사람이 풀어야 하는 단계에서 멈췄습니다."),
+                    "/logins#login-accounts",
+                ),
+                lucia_store::SessionState::Expired => add(
+                    Tone::Info,
+                    format!("로그인 ‘{name}’이 풀렸습니다."),
+                    "/logins#login-accounts",
+                ),
+                _ => {}
+            }
+        }
+    }
+    for a in &s.addons.items {
+        if a.review.is_some() {
+            add(
+                Tone::Info,
+                format!("애드온 ‘{}’이 검토를 기다립니다.", a.id),
+                &format!("/addons#addon-{}", a.id),
+            );
+        }
+    }
     out.sort_by_key(|n| std::cmp::Reverse(n.tone));
+    // 초기 설정이 남았으면 첫 줄(대화할 곳이 없고 안내를 끄지 않았을 때만, 결정 0064).
+    if !s.setup.dismissed
+        && !super::setup::channel_ready(
+            s.discord.token_set,
+            s.discord.owner.is_some(),
+            s.app.notify_client.is_some(),
+        )
+    {
+        out.insert(
+            0,
+            Notice {
+                tone: Tone::Info,
+                text: "초기 설정이 남아 있습니다. 대화할 곳(Discord나 앱)이 아직 없습니다.".into(),
+                href: Page::Start.path().to_owned(),
+            },
+        );
+    }
     out
 }
 

@@ -334,7 +334,7 @@ pub fn new_extra(create_block: Option<String>) -> Value {
         "options": options(),
         "character_max_bytes": crate::character::MAX_BYTES,
         "safety_heading": crate::character::SAFETY_HEADING,
-        "creating_note": "저장하면 등록부에 넣고 점검(모델 없음)까지 마친 뒤 세부 화면으로 갑니다. 자기 샌드박스는 VM을 만들므로 1~2분 걸릴 수 있습니다. 점검을 통과하면 켜집니다.",
+        "creating_note": "자기 샌드박스는 VM을 만들므로 1~2분 걸릴 수 있습니다. 점검을 통과하면 켜집니다.",
     })
 }
 

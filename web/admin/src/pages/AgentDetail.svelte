@@ -10,7 +10,6 @@
     Cluster,
     Columns,
     Confirm,
-    Disclosure,
     Empty,
     Grid,
     Item,
@@ -87,7 +86,6 @@
 
     <Section id="agent-status" title="상태" icon="activity" tone={a.status === 'attention' ? 'warn' : undefined}>
       {#snippet end()}<Badge tone={toneOf(a.status_tone)}>{a.status_label}</Badge>{/snippet}
-      {#snippet lead()}이 에이전트는 사용자와 직접 말하지 않습니다. Lucia가 일을 맡기고, 보고를 받아 전합니다.{/snippet}
       {#snippet foot()}
         <Cluster justify="between">
           <Text size="sm" tone="muted">{x.actions.delete_note}</Text>
@@ -95,7 +93,7 @@
             <Confirm
               action={x.urls.delete}
               label="지우기"
-              question={`에이전트 ${a.name}을(를) 지웁니다. ${x.actions.delete_note} 아래 칸에 아이디를 그대로 적어야 지워집니다.`}
+              question={`에이전트 ${a.name}을(를) 지웁니다. ${x.actions.delete_note}`}
               confirmLabel="지우기"
               danger
             >
@@ -127,9 +125,6 @@
           <PostButton action={x.urls.disable}>끄기</PostButton>
         {/if}
       </Cluster>
-      {#if x.actions.can_enable}
-        <Text size="sm" tone="muted" block>켜기 전에 점검을 돌리고, 통과하면 켭니다. 모델은 부르지 않습니다.</Text>
-      {/if}
     </Section>
 
     <Columns>
@@ -154,7 +149,7 @@
           <Confirm
             action={x.urls.avatar_remove}
             label="그림 지우기"
-            question="이 에이전트의 그림을 지우고 기본 모습으로 돌아갑니다."
+            question="이 에이전트의 그림을 지웁니다."
             confirmLabel="지우기"
             danger
           />
@@ -168,7 +163,7 @@
       </Section>
 
       <Section id="agent-intro" title="소개서" icon="list">
-        {#snippet lead()}Lucia가 일을 맡길 사람을 고를 때 읽는 글입니다. 칸마다 600자까지 적습니다.{/snippet}
+        {#snippet lead()}칸마다 600자까지 적습니다.{/snippet}
         <ActionForm action={x.urls.intro}>
           <AgentIntroFields
             one_line={a.intro.one_line}
@@ -182,7 +177,6 @@
       </Section>
 
       <Section id="agent-record" title="실적" icon="tasks">
-        {#snippet lead()}맡긴 일의 기록에서 센 값입니다. Lucia는 일을 맡길 때 이 실적도 읽습니다.{/snippet}
         {#if x.record.empty}
           <Empty>아직 맡긴 일이 없습니다.</Empty>
         {:else}
@@ -203,7 +197,6 @@
     </Columns>
 
     <Section id="agent-rooms" title="대화" icon="send" hint={`열린 방 ${x.rooms.open_count}개`}>
-      {#snippet lead()}Lucia와 이 에이전트가 주고받은 최근 대화방입니다. 방에서는 들여다보기와 멈추기만 할 수 있습니다.{/snippet}
       {#if x.rooms.recent.length === 0}
         <Empty>아직 이 에이전트와의 대화방이 없습니다.</Empty>
       {:else}
@@ -223,7 +216,7 @@
         <Callout tone="warn">캐릭터 파일을 읽지 못했습니다: {x.character.error}</Callout>
       {:else}
         <Callout tone="info">
-          말투, 이름, 관계 같은 캐릭터만 씁니다. 판단, 정확성, 승인 규칙은 캐릭터로 바뀌지 않습니다. 고친 내용은 이 에이전트의 다음 새 세션부터 적용됩니다.
+          고친 내용은 이 에이전트의 다음 새 세션부터 적용됩니다. 메모나 주석도 모델에 그대로 들어갑니다.
         </Callout>
         {#if x.character.safety_missing}
           <Callout tone="warn" title="우선하는 것 절이 없음">‘캐릭터보다 우선하는 것’ 절이 없습니다. 판단과 승인 규칙을 지키려면 이 절을 되살리세요.</Callout>
@@ -235,14 +228,6 @@
             {#snippet action()}<Button type="submit">저장</Button>{/snippet}
           </TextField>
         </ActionForm>
-        <Disclosure summary="캐릭터를 쓸 때 알아 둘 것">
-          <ul>
-            <li>말투, 이름, 관계 같은 캐릭터만 씁니다. 바뀌는 사실은 넣지 않습니다. 그런 것은 일을 맡길 때 Lucia가 알려 줍니다.</li>
-            <li>전체가 매 실행 모델에 들어가므로 짧을수록 좋습니다. 메모나 주석도 그대로 들어갑니다.</li>
-            <li>이 에이전트는 캐릭터를 고칠 수 없습니다(읽기 전용). 고치는 곳은 이 화면뿐입니다.</li>
-            <li>다른 에이전트의 세션은 일 단위라, 고친 내용이 금방 적용됩니다.</li>
-          </ul>
-        </Disclosure>
       {/if}
       <h3>변경 기록</h3>
       {#if x.character.history.length === 0}
@@ -277,7 +262,6 @@
             name="harness"
             options={pick(x.options.harnesses)}
             value={a.harness}
-            help={x.options.harnesses.length > 1 ? '모델과 노력 수준은 고른 하네스의 목록입니다.' : undefined}
             onpick={(v) => (pickedHarness = v)}
           />
           {#if formHarness}
@@ -322,9 +306,8 @@
         {#if x.check.at !== null}<Time at={x.check.at} />{/if}
         <Badge tone={checkTone}>{x.check.ok === null ? '점검한 적 없음' : x.check.ok ? '통과' : '실패'}</Badge>
       {/snippet}
-      {#snippet lead()}‘지금 점검’은 모델을 부르지 않고 샌드박스·하네스·연결을 봅니다.{/snippet}
       {#if x.check.lines.length === 0}
-        <Empty>아직 점검한 적이 없습니다. ‘지금 점검’을 눌러 보세요.</Empty>
+        <Empty>아직 점검한 적이 없습니다.</Empty>
       {:else}
         <Items>
           {#each x.check.lines as line, i (i)}
@@ -347,7 +330,6 @@
           <Confirm action={x.urls.greet} label="인사 한 번" question={x.actions.greet_note} confirmLabel="인사하기" />
         {/if}
       </Cluster>
-      <Text size="sm" tone="muted" block>{x.actions.greet_note}</Text>
       {#if !x.actions.can_greet && x.actions.greet_block}
         <Text size="sm" tone="muted" block>{x.actions.greet_block}</Text>
       {/if}

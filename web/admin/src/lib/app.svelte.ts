@@ -5,6 +5,7 @@
 // 쓰기 동작은 예전과 같은 주소로 폼을 보내고, 서버는 "어디로 갈지 + 처리 결과 안내"를 JSON으로 답한다.
 
 import { tick } from 'svelte';
+import { here as tabHere, staysOn } from './nav';
 import type { Flash, PageData, ServerReply, StandaloneData } from './types';
 
 export const app = $state({
@@ -70,9 +71,17 @@ async function request(url: string, init?: RequestInit): Promise<{ status: numbe
  * 서버가 주는 값이 아니라 화면이 정하는 것이라 열린 리다이렉트가 생기지 않는다.
  */
 function destination(to: string, stay: boolean): string {
-  if (!stay || /^https?:\/\//i.test(to)) return to;
+  if (/^https?:\/\//i.test(to)) return to;
   if (to === '/login' || to.startsWith('/login?') || to.startsWith('/login#')) return to;
-  return here();
+  if (stay) return here();
+  // 한 화면을 여러 탭이 나눠 보일 때(결정 0083): 처리기는 화면의 주소로 돌려보내므로, 그 화면(들)의 주소로 가라는 답이면
+  // 지금 탭에 남는다(구역 건너뛰기 `#…`는 살린다).
+  const page = app.data?.kind === 'page' ? app.data : null;
+  if (page && staysOn(page, to)) {
+    const hash = to.includes('#') ? to.slice(to.indexOf('#')) : '';
+    return here() + hash;
+  }
+  return to;
 }
 
 /** 서버의 답 하나를 화면에 반영한다. 다른 곳으로 가라는 답이면 간다. */
@@ -170,7 +179,9 @@ export async function submit(
   const page = app.data?.kind === 'page' ? app.data : null;
   if (page) {
     if (!data.has('csrf')) data.set('csrf', page.csrf);
-    if (!data.has('back')) data.set('back', page.path);
+    // 돌아올 곳: 카테고리의 탭이면 그 탭(데몬이 탭 주소를 받는다), 아니면 화면의 주소.
+    const at = tabHere(page);
+    if (!data.has('back')) data.set('back', at && !at.detail ? location.pathname : page.path);
   }
   const action = form.getAttribute('action') ?? here();
   const multipart = form.enctype === 'multipart/form-data';

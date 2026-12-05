@@ -1,6 +1,5 @@
 <script lang="ts">
   import { usd } from '../lib/format';
-  import { SETTINGS_TABS } from '../lib/nav';
   import type { PageData } from '../lib/types';
   import {
     ActionForm,
@@ -19,7 +18,6 @@
     Section,
     SelectField,
     Stack,
-    Tabs,
     Text,
     TextArea,
     TextField,
@@ -32,7 +30,6 @@
   const consts = $derived(data.consts);
   const a = $derived(s.access);
 
-  const tabItems = $derived(SETTINGS_TABS.map((t) => ({ href: t.href, label: t.label, current: t.key === data.page })));
 
   // Code mode(결정 0070): 상태·단추는 데몬이 계산한 값(cm.ui)을 그대로 쓴다.
   const cm = $derived(s.code_mode);
@@ -53,7 +50,7 @@
 
   // 일정 중 조용히: 켜져 있으면 지금 읽어 둔 바쁜 일정 수를 도움말 끝에 붙인다.
   const quietHelp = $derived(
-    `하루 종일 일정은 빼고, 그 사이의 소식·후속 조치·마감 알림을 일정이 끝난 뒤로 미룹니다. 오류와 "지금" 알림(급한 메일)은 그대로 보냅니다.${s.quiet_calendar ? ` 지금 읽어 둔 앞으로 하루의 바쁜 일정: ${s.quiet_busy}개.` : ''}`,
+    `하루 종일 일정은 빼고, 소식·후속 조치·마감 알림을 일정이 끝난 뒤로 미룹니다. 오류와 "지금" 알림은 그대로 보냅니다.${s.quiet_calendar ? ` 지금 읽어 둔 앞으로 하루의 바쁜 일정: ${s.quiet_busy}개.` : ''}`,
   );
 </script>
 
@@ -66,12 +63,10 @@
   </Stack>
 {/snippet}
 
-<Page title="설정" docTitle={data.title} desc="Lucia가 어디까지 스스로 할 수 있는지, 얼마나 쓸 수 있는지 정합니다.">
-  {#snippet tabs()}<Tabs label="설정 구역" items={tabItems} />{/snippet}
+<Page title="설정" docTitle={data.title} desc="Lucia의 권한과 사용 한도를 정합니다.">
   <Columns>
-    <!-- 권한 모드(결정 0040): 모드마다 달라지는 것까지 보인다. 홈에는 고르기만 있다. -->
+    <!-- 권한 모드(결정 0040): 모드마다 달라지는 것까지 보인다. 윗막대의 칩에는 고르기만 있다. -->
     <Section id="security" title="권한 모드" icon="shield" hint={modeNow ? `지금: ${modeNow.label}` : undefined}>
-      {#snippet lead()}엄격할 때와 널널해도 될 때를 골라 씁니다. Discord에서는 <code>/권한</code>으로도 바꿉니다.{/snippet}
       <Items>
         {#each consts.security.modes as m (m.key)}
           <Item icon={m.icon} tone={m.key === mode ? 'info' : 'muted'}>
@@ -89,7 +84,7 @@
         {/each}
       </Items>
       <Text tone="muted" size="sm" block>
-        바꾸면 Discord로 알리고 활동 기록에 남습니다. 이미 떠 있는 카드에는 소급하지 않습니다.
+        이미 떠 있는 카드에는 소급하지 않습니다.
       </Text>
       <Disclosure summary="모드마다 무엇이 달라지나">
         {@render modeList('엄격 [제안]', modeItems('strict', 'items'))}
@@ -101,7 +96,7 @@
     <!-- Code mode(결정 0070): 여러 도구 호출을 짧은 프로그램 하나로 묶는 실험 기능. 처음 켤 때는 안내를 읽고 확인한다. -->
     <Section id="code-mode" title="Code mode(실험)" icon="spark">
       {#snippet end()}<Badge tone={cm.ui.tone}>{cm.ui.status_label}</Badge>{/snippet}
-      {#snippet lead()}Lucia가 도구를 하나씩 부르는 대신, 여러 호출을 묶은 짧은 JavaScript 프로그램을 돌려 마지막 값만 돌려받게 합니다. 돌린 프로그램은 <a href={`${pathOf('automation')}#programs`}>자동화</a>에서 봅니다.{/snippet}
+      {#snippet lead()}여러 도구 호출을 짧은 JavaScript 프로그램 하나로 묶어 돌립니다. 돌린 프로그램은 <a href={`${pathOf('automation')}#programs`}>자동화</a>에서 봅니다.{/snippet}
       {#if cm.ui.blocked_text !== null}
         <Callout tone="warn">{cm.ui.blocked_text}</Callout>
       {:else if cm.ui.reason !== null}
@@ -139,16 +134,11 @@
           <PostButton action="/code-mode" fields={{ enabled: 'off' }}>Code mode 끄기</PostButton>
         {/if}
       </Cluster>
-      <Disclosure summary="켜기 전에 알아 둘 것">
-        <ul>
-          {#each consts.code_mode.points as point}<li>{point}</li>{/each}
-        </ul>
-      </Disclosure>
     </Section>
 
     <!-- 자동 실행 한도(결정 0010): 비용 상한과 방해 금지 시간. -->
     <Section id="limits" title="자동 실행 한도" icon="sliders">
-      {#snippet lead()}데몬이 스스로 부르는 실행(아침 브리핑, 후속 조치, 반복 루틴)에 적용합니다. 사람이 보낸 채팅은 막지 않습니다.{/snippet}
+      {#snippet lead()}아침 브리핑, 후속 조치, 반복 루틴 같은 자동 실행에 적용합니다. 채팅은 막지 않습니다.{/snippet}
       <ActionForm action="/autonomy/limits">
         <Cluster gap={3} align="start">
           <TextField
@@ -180,7 +170,7 @@
         />
         <TextField
           label="반복 루틴이 하루에 Lucia를 깨우는 횟수"
-          help="모든 루틴을 합친 횟수입니다. 넘으면 그날 남은 깨우기를 건너뜁니다. 스크립트만으로 끝나는 실행과 그 알림은 세지 않습니다."
+          help="모든 루틴을 합친 횟수입니다. 넘으면 그날 남은 깨우기를 건너뜁니다."
           type="number"
           name="routine_wakes"
           min={consts.routines.daily_wakes_range[0]}
@@ -189,7 +179,6 @@
           value={s.routine_wakes ?? ''}
           width="sm"
         />
-        <Text size="sm" tone="muted" block>비용은 원장의 API 요금 환산 값입니다(구독에서는 사용량 한도에서 차감).</Text>
         <Button type="submit">저장</Button>
       </ActionForm>
     </Section>
@@ -199,7 +188,7 @@
       {#snippet end()}
         {#if a.totp_enabled}<Badge tone="ok">2단계 인증 켜짐</Badge>{:else}<Badge>2단계 인증 꺼짐</Badge>{/if}
       {/snippet}
-      {#snippet lead()}공개 주소(리버스 프록시 뒤)로 밖에서 관리 페이지를 열 때는 비밀번호와 인증 앱의 6자리 코드를 함께 받습니다. 집 네트워크에서는 비밀번호만 받습니다.{/snippet}
+      {#snippet lead()}밖에서 관리 페이지를 열 때는 비밀번호와 인증 앱의 6자리 코드를 함께 받습니다. 공개 주소는 설정 파일 <code>[public]</code>에서 정합니다.{/snippet}
       <Stack gap={1}>
         <Text size="sm" block>
           관리 페이지 공개 주소:{' '}{#if a.admin_url !== null}<code>{a.admin_url}</code>{:else}없음(집 네트워크에서만){/if}
@@ -255,14 +244,6 @@
       {:else}
         <Cluster><PostButton action="/totp/start" variant="primary" size="md">2단계 인증 설정</PostButton></Cluster>
       {/if}
-      <Disclosure summary="밖에서 열 때 지키는 것">
-        <ul>
-          <li>공개 주소는 설정 파일 <code>[public]</code>에서 정하고, 믿는 프록시를 거친 요청만 외부로 봅니다.</li>
-          <li>외부 로그인: 비밀번호 + 인증 코드, 주소마다 5번 틀리면 5분 잠금, 밖에서의 실패가 한 시간에 20번이면 외부 로그인을 한 시간 막고 알림.</li>
-          <li>밖에서 로그인하면 Discord로 알립니다. 쿠키는 Secure, HSTS를 보냅니다.</li>
-          <li>초기 설정 링크와 2단계 인증 바꾸기는 집 네트워크에서만 열립니다.</li>
-        </ul>
-      </Disclosure>
     </Section>
 
     <!-- 출구 검사(결정 0029): 사용자 자료가 실린 주소·입력. -->
@@ -270,11 +251,11 @@
       {#snippet end()}
         {#if s.egress_block}<Badge tone="ok">막는 중</Badge>{:else}<Badge>기록만</Badge>{/if}
       {/snippet}
-      {#snippet lead()}Lucia가 읽은 메일·일정·기억과 겹치는 글이나 개인정보가 주소나 입력칸으로 나가려 하면 잡습니다.{/snippet}
+      {#snippet lead()}읽은 메일·일정·기억과 겹치는 글이나 개인정보가 주소나 입력칸으로 나가려 하면 잡습니다.{/snippet}
       <ActionForm action="/egress/mode">
         <SelectField
           label="검사에 걸리면"
-          help="처음 일주일은 기록만 두고 활동 기록에서 오탐을 본 뒤 막기로 바꾸기를 권합니다."
+          help="처음 일주일은 기록만 두고 오탐을 본 뒤 막기로 바꾸세요."
           name="mode"
           options={[
             { value: 'log', label: '기록만(활동 기록에 남김)' },
@@ -285,9 +266,6 @@
         />
         <Button type="submit">저장</Button>
       </ActionForm>
-      <Disclosure summary="무엇을 잡나">
-        <p>Lucia가 읽은 메일·일정·기억과 겹치는 글이나 전화번호·주소 같은 개인정보가 주소나 입력칸으로 나가려 하면 잡습니다.</p>
-      </Disclosure>
     </Section>
 
     <!-- 일정 기반 방해 금지(결정 0034). -->

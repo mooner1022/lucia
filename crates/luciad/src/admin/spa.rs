@@ -138,12 +138,15 @@ pub(super) fn agent_avatar_path(path: &str) -> bool {
 }
 
 /// 틀 내주기와 리다이렉트 바꾸기(모듈 설명 참고).
-pub async fn layer(State(state): State<Arc<AdminState>>, req: Request, next: Next) -> Response {
+pub async fn layer(State(state): State<Arc<AdminState>>, mut req: Request, next: Next) -> Response {
     let json = wants_json(req.headers());
     let get = req.method() == Method::GET || req.method() == Method::HEAD;
     if get && !json && !raw_path(req.uri().path()) {
         return shell();
     }
+    // 화면 처리기가 요청 주소로 카테고리·탭을 찾게(결정 0083) 경로를 머리글로 넘긴다. 바깥에서 온 같은 이름의 머리글은 덮어쓴다.
+    let path = HeaderValue::from_str(req.uri().path()).unwrap_or(HeaderValue::from_static("/"));
+    req.headers_mut().insert(PATH_HEADER, path);
     #[cfg(test)]
     let fixture = if get {
         state
@@ -205,9 +208,28 @@ pub async fn fallback(headers: HeaderMap) -> Response {
     }
 }
 
-/// 로그인한 화면 하나의 데이터.
-pub fn page(page: Page, s: &Snapshot, csrf: &str, flash: Option<&Flash>, extra: Value) -> Value {
+/// 요청 경로를 화면 처리기에 넘기는 머리글(`layer`가 넣는다).
+pub const PATH_HEADER: &str = "x-lucia-path";
+
+/// 머리글에서 요청 경로를 읽는다(없으면 화면의 주소).
+pub fn request_path(headers: &HeaderMap, page: Page) -> String {
+    headers
+        .get(PATH_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map_or_else(|| page.path().to_owned(), str::to_owned)
+}
+
+/// 로그인한 화면 하나의 데이터. `path`는 요청 경로(질의 빼고): 카테고리·탭(`nav`)을 정한다.
+pub fn page(
+    page: Page,
+    path: &str,
+    s: &Snapshot,
+    csrf: &str,
+    flash: Option<&Flash>,
+    extra: Value,
+) -> Value {
     let notices = snapshot::notices(s);
+    let nav = super::hub::nav_json(super::categories::resolve(path, page));
     let (tone, label) = snapshot::overall(&notices);
     let pending = s
         .approvals
@@ -226,7 +248,9 @@ pub fn page(page: Page, s: &Snapshot, csrf: &str, flash: Option<&Flash>, extra: 
         "flash": flash,
         "snapshot": snap,
         "extra": extra,
-        "notices": notices.iter().map(|n| json!({ "tone": n.tone, "text": n.text, "page": n.page.path() })).collect::<Vec<_>>(),
+        "notices": notices.iter().map(super::hub::notice_json).collect::<Vec<_>>(),
+        "nav": nav,
+        "categories": super::hub::summaries(s, &notices),
         "overall": { "tone": tone, "label": label },
         "pending": pending,
         "consts": super::derive::consts(),

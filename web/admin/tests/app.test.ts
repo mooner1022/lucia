@@ -25,7 +25,9 @@ const CSRF: string = readJson('sets/healthy.json').csrf;
 /** 화면 데이터 하나(안내는 비워 둔다). 이름은 fixtures/pages/healthy.json의 name. */
 function fixture(name = '/work', patch: Partial<PageData> = {}): { url: string; data: PageData } {
   const shared = readJson('sets/healthy.json');
-  const entry = (readJson('pages/healthy.json') as { name: string; url: string; data: object }[]).find((p) => p.name === name);
+  // 한 화면을 여러 탭이 나눠 보이면(결정 0083) 이름이 같은 데이터가 여럿이다. 주소가 이름과 같은 것(예: /work의 첫 탭)을 먼저 쓴다.
+  const list = readJson('pages/healthy.json') as { name: string; url: string; data: object }[];
+  const entry = list.find((p) => p.name === name && p.url === name) ?? list.find((p) => p.name === name);
   if (!entry) throw new Error(`시험 데이터에 없는 화면: ${name}`);
   return { url: entry.url, data: structuredClone({ ...shared, ...entry.data, flash: null, ...patch }) as PageData };
 }
@@ -1097,7 +1099,7 @@ describe('보이는 이름(siteName)', () => {
     expect(root.querySelector('.brand .name')?.textContent).toContain('관리');
     expect(root.querySelector('.footer')?.textContent).toContain('달빛 · 관리 페이지');
     expect(root.textContent).not.toContain('Lucia · 관리 페이지');
-    expect(document.title).toBe('할 일 · 달빛');
+    expect(document.title).toBe('목표·작업 · 할 일 · 달빛');
   });
 
   it('로그인 없는 화면의 카드 머리와 탭 제목도 그 이름을 쓴다(Solo)', async () => {
@@ -1977,24 +1979,30 @@ describe('Shell: 로그인한 화면의 틀', () => {
   });
 
   describe('메뉴', () => {
-    it('지금 화면의 메뉴 칸만 aria-current="page"다(모든 메뉴 모음에서)', () => {
+    it('지금 카테고리의 칸(aria-current="true")과 그 안의 지금 화면(aria-current="page")만 켜진다(모든 메뉴 모음에서, 결정 0083)', () => {
       const root = putShell(pageData());
       const current = [...root.querySelectorAll('a[aria-current]')];
-      expect(current.length).toBeGreaterThanOrEqual(2); // 옆 막대, 펼침 메뉴, 아래 막대
+      expect(current.length).toBeGreaterThanOrEqual(4); // 주 메뉴(카테고리와 그 안의 화면), 전체 메뉴(카테고리와 화면)
       for (const a of current) {
-        expect(a.getAttribute('aria-current')).toBe('page');
+        expect(['page', 'true']).toContain(a.getAttribute('aria-current'));
         expect(a.getAttribute('href')).toBe('/work');
       }
+      // 주 메뉴: 지금 카테고리만 펼쳐 그 안의 화면을 모두 보인다.
+      const open = [...root.querySelectorAll('nav[aria-label="주 메뉴"] ul[aria-label$="의 화면"]')];
+      expect(open.map((u) => u.getAttribute('aria-label'))).toEqual(['할 일의 화면']);
+      expect([...open[0].querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/work', '/work/followups', '/automation', '/work/settings']);
       expect(root.querySelector('a[href="/memory"]')!.hasAttribute('aria-current')).toBe(false);
       expect(root.querySelector('a[href="/"]:not(.brand):not(.state)')!.hasAttribute('aria-current')).toBe(false);
     });
 
-    it('설정의 보조 화면(알림)에서는 설정 칸이 켜진다', () => {
+    it('Google·알림 탭(옛 알림 설정)에서는 연결 카테고리와 그 탭이 켜진다', () => {
       const data = openPage('/settings/notify');
       const root = putShell(data);
       const hrefs = [...root.querySelectorAll('a[aria-current="page"]')].map((a) => a.getAttribute('href'));
       expect(hrefs.length).toBeGreaterThanOrEqual(1);
-      expect(new Set(hrefs)).toEqual(new Set(['/settings']));
+      expect(new Set(hrefs)).toEqual(new Set(['/connections/google']));
+      const cats = [...root.querySelectorAll('a[aria-current="true"]')].map((a) => a.getAttribute('href'));
+      expect(new Set(cats)).toEqual(new Set(['/connections']));
     });
 
     it('홈에서는 홈 칸만 켜진다', () => {
@@ -2008,15 +2016,26 @@ describe('Shell: 로그인한 화면의 틀', () => {
       }
     });
 
-    it('승인 대기 건수 배지는 0보다 클 때만 보인다', () => {
-      const none = putShell(pageData());
-      expect(none.querySelector('.count')).toBeNull();
-      expect(none.querySelector('.pip')).toBeNull();
-      expect(none.textContent).not.toContain('승인 대기');
+    it('확인할 것 배지는 0보다 클 때만 보인다', () => {
+      const base = fixturePage('/work');
+      const root = putShell(openPage('/work', { notices: [], categories: base.categories.map((c) => ({ ...c, attention: 0 })) }));
+      expect(root.querySelector('.count')).toBeNull();
+      expect(root.querySelector('.pip')).toBeNull();
+      // 전체 상태는 홈으로 간다(확인할 것이 없으니 그 구역으로 건너뛰지 않는다).
+      for (const a of root.querySelectorAll('a.state')) expect(a.getAttribute('href')).toBe('/');
     });
 
-    it('승인이 3건 기다리면 활동 칸에 3이 보인다', () => {
-      const root = putShell(openPage('/work', { pending: 3 }));
+    it('활동에 확인할 것이 3건이면 활동 칸에 3이 보이고 전체 상태·아래 막대도 알린다', () => {
+      const base = fixturePage('/work');
+      const notices = [1, 2, 3].map((i) => ({
+        tone: 'info' as const,
+        text: `승인 대기 ${i}`,
+        page: '/activity/approvals',
+        category: 'activity',
+        tab: 'approvals',
+      }));
+      const categories = base.categories.map((c) => ({ ...c, attention: c.key === 'activity' ? 3 : 0 }));
+      const root = putShell(openPage('/work', { notices, categories }));
       const badges = [...root.querySelectorAll('.count')];
       expect(badges.length).toBeGreaterThanOrEqual(1);
       for (const badge of badges) {
@@ -2024,6 +2043,15 @@ describe('Shell: 로그인한 화면의 틀', () => {
         expect(badge.closest('a')?.getAttribute('href')).toBe('/activity');
       }
       expect(root.querySelector('.pip')).not.toBeNull();
+      expect(root.querySelector('a.state')?.textContent).toContain('3건');
+      expect(root.querySelector('a.state')?.getAttribute('href')).toBe('/#attention');
+    });
+
+    it('전체 메뉴에는 카테고리마다 모든 탭이 있다', () => {
+      const data = pageData();
+      const root = putShell(data);
+      const hrefs = new Set([...root.querySelectorAll('nav[aria-label="전체 메뉴(카테고리와 화면)"] a')].map((a) => a.getAttribute('href')));
+      for (const c of data.consts.categories) for (const t of c.tabs) expect(hrefs.has(t.path), t.path).toBe(true);
     });
   });
 

@@ -503,6 +503,18 @@ pub(in crate::admin) fn healthy() -> Snapshot {
         addons: addons_healthy(now),
         agents_attention: Vec::new(),
         task_rooms: Vec::new(),
+        hub: crate::admin::hub::HubCounts {
+            autonomy_paused: false,
+            autonomy_spent: 0.42,
+            autonomy_cap: Some(2.0),
+            asks_pending: 0,
+            dream_waiting: 0,
+            suggestions_open: 0,
+            lessons_active: 4,
+            skills: 5,
+            agents: 2,
+            rooms_open: 1,
+        },
         setup: SetupView::default(),
         expressions: None,
         images: Default::default(),
@@ -515,6 +527,8 @@ pub(in crate::admin) fn healthy() -> Snapshot {
 
 pub(super) fn fresh() -> Snapshot {
     let mut s = healthy();
+    // 막 설치했다: 자율·꿈·기억·에이전트의 개수가 모두 비어 있다(결정 0083의 요약).
+    s.hub = crate::admin::hub::HubCounts::default();
     // Code mode는 꺼져 있지만 프로그램 실행기 점검이 실패했다(켜기 전에 알려 준다).
     s.code_mode.runtime_error = Some(
         "QuickJS 실행기를 시작하지 못했다(luciad repl-worker: 커널이 Landlock를 지원하지 않는다)"
@@ -572,6 +586,11 @@ pub(super) fn fresh() -> Snapshot {
 /// 여러 문제가 겹친 상태: Discord 멈춤, 발송 범위 없음, 동의 진행 중, 점검 실패, 승인 대기, 못 보낸 알림.
 pub(super) fn troubled() -> Snapshot {
     let mut s = healthy();
+    // 자율 멈춤, 답을 기다리는 묻기, 꿈의 확인과 제안(결정 0083의 확인할 것).
+    s.hub.autonomy_paused = true;
+    s.hub.asks_pending = 1;
+    s.hub.dream_waiting = 2;
+    s.hub.suggestions_open = 1;
     s.discord.state = DiscordState::Stopped {
         reason: "토큰이 거부됐다(401)".into(),
     };
@@ -659,6 +678,10 @@ fn leak(s: String) -> &'static str {
 pub(super) fn full() -> Snapshot {
     let mut s = healthy();
     let now = s.now;
+    s.hub.asks_pending = 1;
+    s.hub.dream_waiting = 2;
+    s.hub.suggestions_open = 1;
+    s.hub.skills = 5;
     let h = |n: i64| now - Duration::hours(n);
     s.code_mode = code_mode_on(now);
     s.discord.state = DiscordState::Connected {

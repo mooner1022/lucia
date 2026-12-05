@@ -63,7 +63,11 @@
 | `snapshot.activity[i].ui.icon` | `string`. 활동 종류의 아이콘 이름(`Icon name`이 받는 이름: `search mail calendar send x-circle shield memory chat clock link upload smile spark activity`). 모르는 종류는 `activity` | `view/ui.rs:107` `activity_icon(&a.kind)` (쓰는 곳 `view/home.rs:182`, `view/activity.rs:51`) |
 | `snapshot.activity[i].ui.detail` | `string`. 요약이 종류 이름(`ui.label`)으로 시작하면 그 앞부분과 `:`·공백을 뺀 글. 제목 아래 작은 글로 쓴다 | `view/ui.rs:633` `activity_detail(&a.kind, &a.summary)` (`view/home.rs:183`, `view/activity.rs:52`) |
 | `consts.pages[]` | `{ key, path, label, nav_label, tab_label }[]`, `Page::ALL` 순서. `key`는 응답의 `page`와 같다(`"overview" "work" … "safety" "notify" "tasks" "system" "start"`). `label`은 화면 제목, `nav_label`은 메뉴 이름(설정 셋은 모두 `"설정"`), `tab_label`은 보조 탭 이름 | `view/ui.rs:454` `p.tab_label()`, `view/ui.rs:529` `p.path()`, `view/ui.rs:531` `p.nav_label()`, 화면 제목 `p.label()`; `view/home.rs:42,50,59,72` 등 `Page::X.path()` |
-| `consts.settings_tabs` | `string[]`. 설정의 보조 탭 `key`들, 순서대로 `["safety","notify","tasks"]` | `view/settings.rs:13` `Page::SETTINGS` (`view/ui.rs:450` `subnav`) |
+| `consts.categories[]` | `{ key, label, icon, path, tabs: { key, label, path, icon, page, overview, object }[] }[]`(결정 0083). 메뉴·찾기의 표. `page`는 탭의 자료를 내는 화면 키, `overview`는 카테고리의 개요(제목이 카테고리 이름 그대로이고 홈 격자의 화면 목록에는 넣지 않는다), `object`는 탭의 주인(`"lucia"`면 "Lucia › …"로 적는다) | `admin/categories.rs` `CATEGORIES`, `table()` |
+| `nav` | `{ category, tab, detail } \| null`. 지금 주소의 카테고리·탭 키. `detail`이면 탭 아래 항목 세부(그 화면만 그린다). 홈·로그인 없이 여는 화면은 `null` | `categories::resolve`, `hub::nav_json` |
+| `categories[]` | `{ key, label, icon, path, status, tone, attention }[]`. 카테고리 요약(첫 화면 제목 옆의 상태 한 줄, 홈 격자·주 메뉴의 개수) | `hub::summaries` |
+| `notices[i].category`, `.tab` | `string \| null`. 그 줄의 자리(카테고리·탭 키). 링크 주소(`page`)로 찾는다. 메뉴(카테고리·화면 옆)의 개수가 쓴다 | `hub::place`, `hub::notice_json` |
+| `snapshot.hub` | `HubCounts`: 스냅숏에 없던 개수(자율 멈춤·예산, 기다리는 묻기, 꿈의 기다리는 연산·제안·교훈, 스킬, 에이전트, 열린 대화방). 요약·확인할 것을 데몬이 계산하는 데 쓴다 | `hub::counts` |
 
 이미 있던 것: `data.notices`, `data.overall`, `data.pending`(`view/ui.rs:564-570`의 `notices(s)`, `overall(&found)`, 승인 대기 수), `data.title`·`data.path`(`page.label()`, `page.path()`).
 `Tone` 값은 `Tone::class()`와 같은 글이라(`"ok"` …) 그대로 `tone`에 쓴다.
@@ -74,8 +78,8 @@
 |---|---|---|
 | `view/ui.rs:98` | `tone_icon(tone)` | 결 → 아이콘 이름 표시뿐이다(`ok`→`check-circle`, `bad`→`x-circle`, `warn`→`alert`, `info`·`muted`→`info`). 화면이 한다 |
 | `view/ui.rs:488` | `nav_icon(page)` | 메뉴 아이콘은 `src/lib/nav.ts`가 갖고 있다 |
-| `view/ui.rs:506` | `NAV`(메뉴 묶음) | 같음 |
-| `view/ui.rs:529` | `p.is_nav_current(page)`(`admin/snapshot.rs`) | 설정 화면 셋이 한 칸을 나눠 쓰는 규칙이다. `nav.ts`의 `also`가 한다 |
+| `view/ui.rs:506` | `NAV`(메뉴 묶음) | 결정 0083에서 메뉴는 `consts.categories`가 됐다 |
+| `view/ui.rs:529` | `p.is_nav_current(page)`(`admin/snapshot.rs`) | 결정 0083에서 지금 칸은 `nav.category`로 정한다 |
 
 ---
 
@@ -354,7 +358,7 @@
 
 ## 10. 설정 (`view/settings.rs`: 안전과 한도, 알림, 작업과 보관)
 
-권한 모드 패널은 홈과 같은 부품이다(`view/settings.rs:23` `security_panel(…, true)` → 2장의 `consts.security.modes[]`, `snapshot.ui.security_mode`). 보조 탭은 1장의 `consts.pages`, `consts.settings_tabs`(`view/settings.rs:13`).
+권한 모드 패널은 홈과 같은 부품이다(`view/settings.rs:23` `security_panel(…, true)` → 2장의 `consts.security.modes[]`, `snapshot.ui.security_mode`). 결정 0083부터 이 세 화면은 안전·연결·할 일·기억·시스템의 탭으로 나뉘어 보인다(1장의 `consts.categories`). 예전 보조 탭의 표(`consts.settings_tabs`)는 결정 0083에서 뺐다.
 
 | JSON 경로 | 타입·뜻 | 바꾼 호출 |
 |---|---|---|
@@ -832,10 +836,8 @@
 | `extra.reflect`, `.consolidate` | `boolean`. 모델 단계(B2)의 스위치: 되새김(하루 정리를 옮긴 것)을 하나, 기억 통합을 하나. 꿈과 되새김이 둘 다 켜져 있으면 20:30의 하루 정리는 꿈에 맡긴다 |
 | `extra.night_usd`, `.max_ops` | `number`. 한 밤의 모델 단계가 쓸 돈(달러)과 통합 한 밤의 연산 상한 |
 | `extra.model`, `.model_label` | 통합에 쓸 모델(빈 글이면 주 모델)과 그 보일 이름("주 모델(대화와 같음)" 또는 모델 이름) |
-| `extra.model_rules[]` | `[이름, 글]` 짝. 되새김·때(미룸과 18시 마감)·밤 예산·통합·자기 평가(B3)·내일 준비·꿈 끝의 압축(B4)의 규칙 글 |
 | `extra.tomorrow`, `.tomorrow_note` | `boolean`·`string`. 내일 준비 단계(결정 0079 B4) 스위치와 설명 글(화면은 설정의 "내일 준비" 묶음에 스위치 "내일 준비(로그인 점검·유휴 시간 준비)"와 도움말로 그린다). 폼은 숨은 칸 `tomorrow_stage=1`과 체크 칸 `tomorrow`(켜면 `on`)를 보낸다. 숨은 칸이 있을 때만 오지 않은 `tomorrow`를 끈 것으로 읽고 없으면 지금 값을 지킨다(`evaluate_stage`와 같은 꼴) |
 | `extra.compact`, `.compact_note` | `boolean`·`string`. 꿈 끝의 압축(결정 0079 B4) 스위치와 설명 글(화면은 설정의 "꿈 끝의 압축" 묶음에 스위치 "꿈 끝의 압축"과 도움말로 그린다). 폼은 숨은 칸 `compact_stage=1`과 체크 칸 `compact`를 보낸다(같은 꼴) |
-| `extra.stage_rules[]` | `{ key, label, text }[]`. 단계 여덟의 도는 순서와 하는 일(데몬 글). `key`는 `nights[i].stages[].key`와 같다. 화면은 꿈 일기 구역 끝에 접어 둔 목록 "단계마다 하는 일"(이름과 글 그대로)로 그린다. 밤이 하나도 없어도 보인다 |
 | `extra.evaluate` | `boolean`. 자기 평가(B3) 스위치. 폼은 숨은 칸 `evaluate_stage=1`과 체크 칸 `evaluate`(켜면 `on`)를 보낸다. `model_stages`와 따로라서, 숨은 칸 `evaluate_stage`가 있을 때만 오지 않은 `evaluate`를 끈 것으로 읽고 없으면 지금 값을 지킨다. `model`(통합에 쓸 모델)은 평가와 함께 쓴다 |
 | `extra.schedule` | `string`. 도는 때("매일 04:30") |
 | `extra.kept[]` | 기한을 두는 기록(화면 순서): `id`, `name`(폼의 칸 이름 `days_<id>`), `label`, `note`(없으면 빈 글), `days`(지금 값, 0이면 지우지 않음), `default` |
@@ -847,7 +849,6 @@
 | `extra.nights[]` | 꿈 일기(최근 30밤, 최근 것부터): `night`(날짜), `started`("MM-DD HH:MM"), `took`("3초", "1분 35초", "끝나지 않음". 일기의 `duration_ms`(미뤘다 이은 패스까지 더한 실제로 돈 시간)가 있으면 그것, 없으면 시작에서 끝까지), `ok`(끝났고 실패한 단계가 없다)·`tone`(실패면 `bad`, 모델 단계를 미뤘으면 `warn`, 아니면 `ok`), `stages[]`, `removed[]`(`label`, `count`. 정리한 것이 있는 표만), `removed_total`, `review_count`, `note`, `cost`("$0.42". 그 밤의 실행들이 쓴 돈)·`cost_usd`(`number`), `pending`(`boolean`. 사용자가 깨어 있어 모델 단계를 미뤄 두었나)·`pending_label`(미뤘을 때의 글, 아니면 빈 글) |
 | `…nights[i].stages[]` | 도는 순서대로(준비·청소·돌아볼 것·되새김·통합·평가·내일 준비·마무리. 결정 0079 B1의 밤에는 청소·돌아볼 것만 있다): `key`(`prepare`·`cleanup`·`review`·`reflect`·`consolidate`·`evaluate`·`tomorrow`·`finish`), `label`, `ok`(실패가 아니다), `state`(`done`·`skipped`·`deferred`·`failed`), `state_label`("함"·"건너뜀"·"미룸"·"실패"), `tone`, `text` |
 | `extra.review_night`, `extra.review[]` | 가장 최근에 끝난 밤과 그 밤의 돌아볼 것: `kind`(종류의 이름), `id`, `text`, `href`(가서 볼 화면) |
-| `extra.review_rules[]` | `[종류, 기준]` 짝 |
 | `…nights[i].ops[]` | 그 밤에 통합이 낸 연산(낸 순서대로, 결정 0079 B2-나). 꼴은 아래 "연산 하나"에 더해 `undoable`(`boolean`. 적용한 것 가운데 그 뒤에 아무도 고치지 않아 지금 되돌릴 수 있나)·`undo_action`(`/dreams/ops/{id}/undo`) |
 | `…nights[i].ops_summary` | `string`. 상태별 개수("적용함 2 · 되돌림 1 · 확인 기다림 1 · …", 연산이 없으면 빈 글) |
 | `…nights[i].can_undo`, `.undo_action` | 밤 통째 되돌리기를 보일 것인가(기준점과 실행 목록이 있고, 그 밤의 실행이 쓴 판이 아직 지금 판인 항목이 있다)와 그 주소(`/dreams/{night}/undo`) |
@@ -859,14 +860,13 @@
 
 화면은 `Dreams.svelte`의 "교훈" 구역(`section#dream-lessons`)이다. 이름표·상태 글·범위 글·실림 글·근거 한 줄·잠긴 까닭·단추 글(`pin_label`)·구역 글은 모두 데몬이 싣고, 화면은 계산하지 않는다(화면이 쓰는 글은 단추 "고치기"·"내리기"·"되살리기"·"교훈 더하기", 칸 이름표 "글"·"낱말"·"실행 종류", 그리고 데몬이 준 값을 이은 줄의 접두어 "근거 N개 · 가장 최근:"·"부정 신호 N번"·"만든 때:"·"근거가 더해진 때:"·"내린 때:"·"까닭:"·"정정:"·"내린 교훈 N개"뿐이다). 쓰기 주소는 모두 POST에 `csrf`가 필요하고 꿈 화면으로 돌아와 안내 한 줄을 보인다: `/dreams/lessons/add`, `/dreams/lessons/{id}/edit`(칸은 더하기와 같다), `/dreams/lessons/{id}/pin`·`unpin`·`retire`·`restore`(칸 없음). 더하기·고치기 폼의 칸은 `text`(글), `words`(쉼표·줄바꿈으로 나눈 낱말), 체크 칸 `run_chat`·`run_briefing`·`run_ponder`·`run_task`·`run_followup`·`run_routine`·`run_think`(켜면 `on`. 하나도 안 켜면 모든 실행, 낱말이 비면 늘)다. 칸 이름은 `lesson_runs[].name`을 그대로 쓴다.
 
-화면의 폼은 다음과 같다. 쓰는 교훈 줄마다 [고정|고정 풀기](`pin_action`·`pin_label`. 고정이면 풀기 주소가 오므로 폼은 하나다)·[내리기](`retire_action`)·접어 둔 [고치기](`edit_action`. 글·낱말은 `text`·`words_value`로, 실행 종류 칸은 `runs`에 든 것만 켜서 채워 둔다). 구역 아래에 접어 둔 [교훈 더하기](`lesson_add_action`, 빈 칸), 접어 둔 "내린 교훈"(줄마다 [되살리기] `restore_action`), "밤마다 바뀐 교훈과 정정", "교훈의 상태와 규칙"(`lesson_rules`)이 있다. 밤마다 바뀐 교훈의 되돌리기는 따로 폼을 두지 않는다. "밤마다의 연산"의 [이 밤을 통째로 되돌리기](`nights[].can_undo`)가 기억과 교훈을 함께 되돌린다. 시험 데이터의 `stress` 묶음은 교훈의 `id`와 `*_action` 주소의 번호가 어긋난다(`id`는 겹치지 않는다). `each`의 열쇠는 `id`로 쓰고, 주소로 쓰지 않는다.
+화면의 폼은 다음과 같다. 쓰는 교훈 줄마다 [고정|고정 풀기](`pin_action`·`pin_label`. 고정이면 풀기 주소가 오므로 폼은 하나다)·[내리기](`retire_action`)·접어 둔 [고치기](`edit_action`. 글·낱말은 `text`·`words_value`로, 실행 종류 칸은 `runs`에 든 것만 켜서 채워 둔다). 구역 아래에 접어 둔 [교훈 더하기](`lesson_add_action`, 빈 칸), 접어 둔 "내린 교훈"(줄마다 [되살리기] `restore_action`), "밤마다 바뀐 교훈과 정정"이 있다(규칙을 풀어 쓴 접힌 목록은 결정 0082로 뺐다). 밤마다 바뀐 교훈의 되돌리기는 따로 폼을 두지 않는다. "밤마다의 연산"의 [이 밤을 통째로 되돌리기](`nights[].can_undo`)가 기억과 교훈을 함께 되돌린다. 시험 데이터의 `stress` 묶음은 교훈의 `id`와 `*_action` 주소의 번호가 어긋난다(`id`는 겹치지 않는다). `each`의 열쇠는 `id`로 쓰고, 주소로 쓰지 않는다.
 
 | JSON 경로 | 타입·뜻 |
 |---|---|
 | `extra.lessons[]` | 쓰는 교훈(만든 순서). `id`, `text`(200자까지), `status`(`hypothesis`·`applied`·`firm`)·`status_label`("가설"·"적용"·"굳음")·`tone`(굳음 `ok`, 적용 `info`, 가설 `warn`), `origin`(`dream`·`user`)·`origin_label`("꿈"·"사용자"), `pinned`·`pinned_label`("고정" 또는 빈 글), `scope_label`("대화·브리핑 · 낱말: 택배, 배송", 비면 "모든 실행"), `runs`(범위의 실행 종류 값)·`words_value`(낱말을 쉼표로 이은 글), `evidence_count`·`evidence_latest`("YYYY-MM-DD · 글", 없으면 빈 글), `shown_count`·`shown_label`("23번 실림 · 마지막 11-16 17:30" 또는 "아직 실리지 않음"), `negative_count`(부정 신호 수), `created`·`supported`("MM-DD HH:MM". 만든 때와 근거가 마지막으로 더해진 때), `locked_note`(꿈이 건드리지 못하는 까닭, 없으면 빈 글), `edit_action`·`pin_action`·`pin_label`("고정"·"고정 풀기")·`retire_action` |
 | `extra.lessons_retired[]` | 최근 30일에 내린 교훈(최근 것부터): `id`, `text`, `status_label`("내림"), `origin_label`, `scope_label`, `retired_on`("MM-DD HH:MM"), `retire_reason`, `restore_action` |
 | `extra.lessons_count`, `.lessons_note` | `string`. 구역의 개수 글("쓰는 교훈 4개(상한 40개)")과 설명 글 |
-| `extra.lesson_rules[]` | `[이름, 글]` 짝 5개(가설·적용·굳음·내림·될 수 없는 글) |
 | `extra.lesson_add_action` | `/dreams/lessons/add` |
 | `extra.lesson_runs[]` | 범위의 실행 종류 7개: `value`, `label`, `name`(체크 칸 이름 `run_<value>`) |
 | `extra.lesson_limits` | `{ text, words, word, active }`: 글 자수, 낱말 수, 낱말 하나의 자수, 쓰는 교훈 상한. 폼의 `maxlength`와 도움말에 쓴다 |
@@ -877,7 +877,7 @@
 
 ### 19.1c 제안(결정 0079 B3-나)
 
-꿈이 스스로 고칠 수 없는 것(틀·위임·목표·스킬 합치기·구조 문제)을 묻는 제안이다. 값은 `admin/dreams.rs`의 `extra`가 싣고(타입 `ExtraDreamsDreams`), 이름표·상태 글·기한 글·단추 주소와 글은 모두 데몬이 준다. 화면(`Dreams.svelte`)이 쓰는 글은 구역·접기 제목("정해진 제안", "제안의 종류와 [진행]이 하는 일", "정해진 제안 N개", 일기 구역의 "단계마다 하는 일"), 빈 목록 글("정해진 제안이 없습니다."), 건수 접미어("N건"), 줄 아래 글의 접두어("만든 때:"·"정한 때:"·"정한 이:"·"결과:"와 ` · ` 잇기, " N 밤")뿐이다. 쓰기 주소는 `POST /dreams/suggestions/{id}/apply`(진행)와 `/skip`(넘기기, 구조 제안은 [확인])이고, 칸은 `csrf` 하나, 끝나면 꿈 화면으로 돌아와 안내 한 줄을 보인다.
+꿈이 스스로 고칠 수 없는 것(틀·위임·목표·스킬 합치기·구조 문제)을 묻는 제안이다. 값은 `admin/dreams.rs`의 `extra`가 싣고(타입 `ExtraDreamsDreams`), 이름표·상태 글·기한 글·단추 주소와 글은 모두 데몬이 준다. 화면(`Dreams.svelte`)이 쓰는 글은 구역·접기 제목("정해진 제안", "제안의 종류와 [진행]이 하는 일", "정해진 제안 N개"), 빈 목록 글("정해진 제안이 없습니다."), 건수 접미어("N건"), 줄 아래 글의 접두어("만든 때:"·"정한 때:"·"정한 이:"·"결과:"와 ` · ` 잇기, " N 밤")뿐이다. 쓰기 주소는 `POST /dreams/suggestions/{id}/apply`(진행)와 `/skip`(넘기기, 구조 제안은 [확인])이고, 칸은 `csrf` 하나, 끝나면 꿈 화면으로 돌아와 안내 한 줄을 보인다.
 
 화면의 모습은 이렇다. 열린 제안은 "확인이 필요한 것"(`section#dream-waiting`)에 보류·물어보기 줄 **뒤에** 함께 보인다(제목은 `h3`에 `suggestions_count`). 구역은 `waiting_total > 0`이면 보인다(보류·물어보기가 없고 제안만 있어도). 구역 건수(`N건`)도 `waiting_total`이다. 제안 줄마다 종류 이름표(`kind_label`, 결 `tone`)·제목·근거(`detail`)·[진행]이 하는 일(`note`)·출처·밤·만든 때·기한, 그리고 [진행](`apply_action`이 `null`이 아닐 때만, 글 `apply_label`)과 [넘기기|확인](`skip_label`) 폼. 목록 아래에 `suggestions_note`(열린 제안이 있을 때만)와 `bundle_note`(늘), 접어 둔 "제안의 종류와 [진행]이 하는 일"(`suggestion_rules`, 열린 제안이 있을 때만). 정해진 제안(최근 30일)은 따로 구역 `section#dream-suggestions-decided`("정해진 제안")의 접어 둔 목록이다(열린 제안이 없어도 늘 있고, 폼은 없다). 줄마다 상태 이름표(`status_label`, 결 `tone`)·종류 이름표(`kind_label`)·제목·결과 글(`outcome_note`, 비면 줄을 그리지 않는다)·밤·정한 때·정한 이(`by_label`, 비면 뺀다). 제목·근거·결과 글은 바깥 글이 섞일 수 있어 글로만 넣는다. `night`·`kind`·`title`·`detail`·`note`·`expires`·`status`·`decided`가 null로 와도 그린다(`null` 글을 찍지 않고 빈 조각은 뺀다).
 

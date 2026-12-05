@@ -51,6 +51,18 @@ pub struct FixturePage {
     pub data: Value,
 }
 
+/// 개편 전 화면 목록의 이름(결정 0083에서 주소가 바뀐 화면은 옛 주소). 시험이 화면을 이 이름으로 찾는다.
+fn legacy_name(page: Page) -> &'static str {
+    match page {
+        Page::Work => "/work",
+        Page::Connections => "/connections",
+        Page::Safety => "/settings",
+        Page::Notify => "/settings/notify",
+        Page::Tasks => "/settings/work",
+        other => other.path(),
+    }
+}
+
 /// 한 상태의 모든 화면(하위 화면 포함). 이름과 순서는 개편 전 화면 목록과 같다(그 코드는 지웠다).
 pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
     let csrf = samples::CSRF;
@@ -58,11 +70,12 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
     let mut out = Vec::new();
     let mut add =
         |name: &str, url: &str, status: u16, page: Page, flash: Option<&Flash>, extra: Value| {
+            let path = url.split('?').next().unwrap_or(url);
             out.push(FixturePage {
                 name: name.to_owned(),
                 url: url.to_owned(),
                 status,
-                data: spa::page(page, s, csrf, flash, extra),
+                data: spa::page(page, path, s, csrf, flash, extra),
             });
         };
     let character = |loaded: &Result<(String, String), String>,
@@ -94,6 +107,15 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
             content: String::new(),
         },
     ];
+    // 자율 › 설정(결정 0083)이 함께 싣는 생각·꿈의 자료.
+    let parts_thinking =
+        super::thinking::extra(&samples::thinking(s, samples::ThinkingShape::Plain));
+    let parts_dreams = super::dreams::extra(&super::dreams::sample(
+        s.now,
+        s.tz,
+        s.profile.name.starts_with("qz-"),
+        s.activity.is_empty(),
+    ));
     for page in Page::ALL {
         let extra = match page {
             Page::Activity => extra::activity(ActivityFilter::All),
@@ -164,7 +186,32 @@ pub fn pages(s: &Snapshot) -> Vec<FixturePage> {
             )),
             _ => Value::Null,
         };
-        add(page.path(), page.path(), 200, page, Some(&flash), extra);
+        // 카테고리의 탭마다 한 화면(결정 0083). 이름은 개편 전 화면의 이름이라 같은 화면의 탭들이 이름을 나눠 쓴다
+        // (기능 보존 시험이 이름으로 모아 본다). 화면의 주소(`Page::path`)인 탭이 먼저고 처리 결과 안내는 그 탭에만 싣는다.
+        let name = legacy_name(page);
+        let mut tabs: Vec<&super::categories::Tab> = super::categories::CATEGORIES
+            .iter()
+            .flat_map(|c| c.tabs.iter())
+            .filter(|t| t.page == page)
+            .collect();
+        tabs.sort_by_key(|t| t.path != page.path());
+        if tabs.is_empty() {
+            add(name, page.path(), 200, page, Some(&flash), extra);
+            continue;
+        }
+        for tab in tabs {
+            let value = if tab.path == "/autonomy/settings" {
+                super::bounds::with_parts(
+                    extra.clone(),
+                    parts_thinking.clone(),
+                    parts_dreams.clone(),
+                )
+            } else {
+                extra.clone()
+            };
+            let flash = (tab.path == page.path()).then_some(&flash);
+            add(name, tab.path, 200, page, flash, value);
+        }
     }
     for f in ActivityFilter::ALL {
         add(

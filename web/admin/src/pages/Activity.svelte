@@ -27,7 +27,7 @@
   const clip = (text: string, n: number) => [...text].slice(0, n).join('');
 </script>
 
-<Page title="활동" desc="에이전트가 한 일과 받은 허락, 보내지 못한 알림을 봅니다.">
+<Page title="활동">
   {#if pending.length > 0}
     <Section id="pending" title="승인 대기" icon="send" tone="warn">
       {#snippet end()}<Badge tone="info">{pending.length}건</Badge>{/snippet}
@@ -101,7 +101,7 @@
     >
       {#snippet end()}<a href={pathOf('notify')}>알림 설정</a>{/snippet}
       {#if s.signals.recent.length === 0}
-        <Empty>아직 분류한 신호가 없습니다. 새 메일·일정이 확인되면 여기에 "지금 알림 / 소식 / 버림"으로 나뉘어 남습니다.</Empty>
+        <Empty>아직 분류한 신호가 없습니다.</Empty>
       {:else}
         <Items>
           {#each s.signals.recent as x (x.id)}

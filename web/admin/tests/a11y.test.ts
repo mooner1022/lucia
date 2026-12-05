@@ -11,7 +11,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { NAV, isCurrent } from '../src/lib/nav';
 import type { PageData, StandaloneData } from '../src/lib/types';
 import { ROOT, clear, pages, render, screens } from './helpers';
 
@@ -87,10 +86,6 @@ const FOCUSABLE =
 
 const isPage = (d: PageData | StandaloneData): d is PageData => d.kind === 'page';
 
-/** 메뉴 칸 목록(키 → 경로). 사이드바·펼침·아래 막대를 알아보는 데 쓴다. */
-const NAV_ITEMS = NAV.flatMap((g) => g.pages);
-const NAV_PATHS = new Set(NAV_ITEMS.map((p) => p.path));
-
 const VALID_CURRENT = new Set(['page', 'step', 'location', 'date', 'time', 'true', 'false']);
 
 const MARKUP_RULES: MarkupRule[] = [
@@ -157,22 +152,31 @@ const MARKUP_RULES: MarkupRule[] = [
         const marked = current.filter((el) => el.getAttribute('aria-current') === 'page');
         if (marked.length > 1) hits.push(`한 메뉴에 aria-current="page"가 ${marked.length}개: ${shot(nav, 90)}`);
         if (!isPage(data)) continue;
-        // 사이드바·펼침 메뉴·아래 막대처럼 메뉴 칸으로 이루어진 nav: 지금 화면의 칸이 켜져 있어야 한다.
+        // 카테고리 칸을 모두 가진 nav(주 메뉴, 카테고리 지도, 결정 0083): 카테고리 안이면 그 카테고리 칸만 "true"로 켜지고, 그 안의
+        // 화면 가운데 지금 화면만 "page"다. 홈이면 홈 칸만 "page"다(홈 칸이 없는 모음은 켜진 것이 없다).
         const links = [...nav.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') ?? '');
-        const isSite = links.length >= 2 && links.every((h) => NAV_PATHS.has(h));
-        if (!isSite) continue;
-        const item = NAV_ITEMS.find((p) => isCurrent(p, data.page));
-        if (!item) {
-          hits.push(`화면 "${data.page}"에 해당하는 메뉴 칸이 없다`);
+        if (!data.consts.categories.every((c) => links.includes(c.path))) continue;
+        const hasHome = links.includes('/');
+        const on = current.filter((el) => el.getAttribute('aria-current') === 'true').map((el) => el.getAttribute('href'));
+        const pages = marked.map((el) => el.getAttribute('href'));
+        if (data.page === 'overview') {
+          if (on.length > 0) hits.push(`홈인데 켜진 카테고리 칸이 있다: [${on.join(', ')}]`);
+          const want = hasHome ? ['/'] : [];
+          if (pages.join() !== want.join()) hits.push(`홈에서는 홈 칸만 aria-current="page"여야 한다. 지금: [${pages.join(', ')}] — ${shot(nav, 90)}`);
           continue;
         }
-        // 아래 막대는 자주 쓰는 칸만 두므로, 그 칸이 없으면 켜진 것이 없는 것이 맞다.
-        const mustHave = links.includes(item.path);
-        const hrefs = marked.map((el) => el.getAttribute('href'));
-        if (mustHave && !(hrefs.length === 1 && hrefs[0] === item.path)) {
-          hits.push(`현재 화면(${item.path})의 칸만 aria-current="page"여야 한다. 지금: [${hrefs.join(', ')}] — ${shot(nav, 90)}`);
+        const cat = data.consts.categories.find((c) => c.key === data.nav?.category);
+        if (!cat) {
+          hits.push(`화면 "${data.page}"(${data.path})에 해당하는 카테고리가 없다`);
+          continue;
         }
-        if (!mustHave && marked.length > 0) hits.push(`이 메뉴에 없는 화면인데 켜진 칸이 있다: [${hrefs.join(', ')}]`);
+        if (!(on.length === 1 && on[0] === cat.path)) {
+          hits.push(`지금 카테고리(${cat.path})의 칸만 aria-current="true"여야 한다. 지금: [${on.join(', ')}] — ${shot(nav, 90)}`);
+        }
+        const tab = cat.tabs.find((t) => t.key === data.nav?.tab);
+        if (pages.some((h) => h !== tab?.path)) hits.push(`지금 화면(${tab?.path})이 아닌 칸이 aria-current="page"다: [${pages.join(', ')}]`);
+        // 주 메뉴(홈 칸이 있다)는 지금 카테고리를 펼쳐 지금 화면을 반드시 표시한다.
+        if (hasHome && pages.length !== 1) hits.push(`주 메뉴에 지금 화면(${tab?.path}) 표시가 없다 — ${shot(nav, 90)}`);
       }
       return hits;
     },
@@ -947,7 +951,13 @@ describe('스타일: 색은 토큰으로 정한다', () => {
 // 위의 규칙이 실제로 위반을 잡는지(아무것도 못 잡아서 늘 통과하는 일이 없도록) 일부러 틀린 마크업·스타일에 돌려 본다.
 
 describe('이 시험이 위반을 실제로 잡는다', () => {
-  const page = { kind: 'page', page: 'overview', flash: { tone: 'ok', text: '안내' } } as unknown as PageData;
+  const page = {
+    kind: 'page',
+    page: 'overview',
+    nav: null,
+    flash: { tone: 'ok', text: '안내' },
+    consts: { categories: [{ key: 'work', path: '/work', tabs: [] }] },
+  } as unknown as PageData;
   const hitsOf = (id: string, html: string, bad = false, data: PageData | StandaloneData = page) => {
     document.body.innerHTML = html;
     document.title = bad && id === 'document-title' ? '' : '제목';

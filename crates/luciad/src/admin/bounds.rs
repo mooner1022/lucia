@@ -446,23 +446,48 @@ pub fn extra(d: &Data) -> Value {
 }
 
 /// `GET /autonomy`.
+fn load_for(state: &AdminState, store: &Store) -> Data {
+    let mut data = load(
+        store,
+        state.config.tz().unwrap_or(chrono_tz::Asia::Seoul),
+        Utc::now(),
+    );
+    data.self_minutes = state
+        .config
+        .sandbox
+        .self_task_timeout_secs
+        .div_ceil(60)
+        .max(1);
+    data
+}
+
 pub async fn page(State(state): State<Arc<AdminState>>, headers: HeaderMap) -> Response {
-    let data = {
-        let store = state.store();
-        let mut data = load(
-            &store,
-            state.config.tz().unwrap_or(chrono_tz::Asia::Seoul),
-            Utc::now(),
-        );
-        data.self_minutes = state
-            .config
-            .sandbox
-            .self_task_timeout_secs
-            .div_ceil(60)
-            .max(1);
-        data
-    };
+    let data = load_for(&state, &state.store());
     show(&state, &headers, Page::Autonomy, extra(&data)).await
+}
+
+/// 자율 › 설정(결정 0083): 자율(예산·숙고)·생각(값)·꿈의 설정을 한 탭에 모은다. 생각과 꿈의 자료는 `parts`에 함께 싣는다.
+pub async fn settings_page(State(state): State<Arc<AdminState>>, headers: HeaderMap) -> Response {
+    let tz = state.config.tz().unwrap_or(chrono_tz::Asia::Seoul);
+    let value = {
+        let store = state.store();
+        let data = load_for(&state, &store);
+        let thinking = super::thinking::extra(&super::thinking::load(&store, tz, Utc::now(), None));
+        let dreams = super::dreams::extra(&super::dreams::load(&store, tz));
+        with_parts(extra(&data), thinking, dreams)
+    };
+    show(&state, &headers, Page::Autonomy, value).await
+}
+
+/// 자율 자료에 생각·꿈의 자료를 붙인다(자율 › 설정).
+pub fn with_parts(mut base: Value, thinking: Value, dreams: Value) -> Value {
+    if let Some(map) = base.as_object_mut() {
+        map.insert(
+            "parts".into(),
+            serde_json::json!({ "thinking": thinking, "dreams": dreams }),
+        );
+    }
+    base
 }
 
 /// 어디서 바꿨나(활동 기록·장부 되돌림에 적는다).

@@ -50,7 +50,7 @@
 
 <Page
   title="브라우저 화면 넘겨받기"
-  desc="캡차·본인인증·복잡한 로그인처럼 Lucia가 할 수 없는 단계를 직접 합니다."
+  desc="캡차·본인인증처럼 Lucia가 못 하는 단계를 직접 합니다."
   back={{ href: '/browser', label: '브라우저' }}
 >
   {#if !x.available}
@@ -63,9 +63,9 @@
       {/snippet}
       <Text size="sm" tone="muted" block>
         {#if x.record.on}
-          그동안 Lucia는 브라우저를 쓰지 않습니다. 활동 기록에는 시작·끝과 주소만 남기고, 누른 자리는 아래 레시피 초안에만 적습니다(넣은 글은 적지 않습니다).
+          그동안 Lucia는 브라우저를 쓰지 않습니다. 누른 자리는 아래 레시피 초안에만 적습니다(넣은 글은 적지 않습니다).
         {:else}
-          그동안 Lucia는 브라우저를 쓰지 않습니다. 넣은 글과 누른 자리는 기록하지 않습니다(시작·끝과 주소만 남깁니다).
+          그동안 Lucia는 브라우저를 쓰지 않습니다. 넣은 글과 누른 자리는 기록하지 않습니다.
         {/if}
       </Text>
       <Cluster gap={2}>
@@ -196,8 +196,7 @@
   {:else}
     <Section id="handover" title="넘겨받기" icon="globe">
       <p>
-        넘겨받는 동안(최대 {maxMinutes}분) Lucia는 브라우저를 쓰지 않고, 새 창(본인인증 팝업 등)도 닫지 않고 탭으로 남깁니다. 끝내면 그 탭들은
-        닫고 로그인된 상태는 남습니다.
+        넘겨받는 동안(최대 {maxMinutes}분) Lucia는 브라우저를 쓰지 않습니다.
       </p>
       <PostButton action="/browser/handover/start" variant="primary" size="md">넘겨받기</PostButton>
     </Section>
