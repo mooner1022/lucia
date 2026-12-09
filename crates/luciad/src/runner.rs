@@ -28,6 +28,9 @@ pub const BUILTIN_TOOLS: &[&str] = &["WebSearch"];
 /// 통과시킨다). 웹 페이지 열기(WebFetch)는 열지 않는다: Claude Code 자신의 연결이라 출구 프록시를 타지 않는다.
 pub const CHAT_TOOLS: &[&str] = &["Bash", "Read", "Edit", "Write", "Glob", "Grep"];
 
+/// 쉘·파일 도구가 목록에만 있고 닫힌 실행(사람 없는 실행)의 요청 글 끝에 붙이는 한 줄(결정 0004 "정리 실행의 캐시").
+pub const CLOSED_NATIVE_NOTE: &str = "(이 실행에는 사람이 없어 쉘·파일 내장 도구(Bash·Read·Edit·Write·Glob·Grep)가 닫혀 있다. 부르면 거절되니 부르지 않는다.)";
+
 /// 상주 VM의 내장 도구에 딸린 것(결정 0059).
 pub struct NativeTools {
     /// VM 안의 Bash 환경 파일(`CLAUDE_ENV_FILE`): 통행증이 있으면 쉘 명령을 출구 프록시로 보낸다.
@@ -172,34 +175,39 @@ impl ClaudeAgentRunner {
             .map_or(self.sandbox.as_str(), |t| t.sandbox.as_str())
     }
 
-    /// 이 실행에 여는 Claude Code 내장 도구.
+    /// 이 실행의 도구 목록(`--tools`)에 두는 Claude Code 내장 도구. 상주 VM에서 도는 Lucia의 실행은 모두 같다
+    /// (결정 0004 "정리 실행의 캐시"): 내장 도구 목록이 다르면 요청의 맨 앞이 달라져, 같은 세션을 이어 쓰는 실행도
+    /// 맥락 전체를 캐시 없이 다시 쓴다(2026-12-09 실측: 캐시를 가르는 것은 이 목록이고 데몬 MCP 도구 목록은 아니다).
+    /// 부를 수 있는 것은 [`Self::callable_builtin`]이 따로 정한다.
     fn builtin_for(&self, request: &AgentRequest) -> Vec<String> {
         let mut builtin: Vec<String> = if self.web_search {
             BUILTIN_TOOLS.iter().map(|t| (*t).to_owned()).collect()
         } else {
             Vec::new()
         };
-        if self.native_for(request).is_some() || self.lists_native(request) {
+        if self.native.is_some() && request.target.is_none() {
             builtin.extend(CHAT_TOOLS.iter().map(|t| (*t).to_owned()));
         }
         builtin
     }
 
-    /// 세션 정리(결정 0004)가 대화 실행 뒤에 돈다: 내장 도구를 목록(`--tools`)에만 둔다. 허용 목록과 훅이 통과시킬
-    /// 이름(`LUCIA_BUILTIN_TOOLS`)에는 넣지 않아 부르지 못한다.
-    fn lists_native(&self, request: &AgentRequest) -> bool {
-        self.native.is_some()
-            && request.target.is_none()
-            && matches!(request.profile, RunProfile::Compact(shape) if shape.native)
-    }
-
-    /// 이 실행이 부를 수 있는 내장 도구(훅에 알리는 이름): 목록에만 둔 것([`Self::lists_native`])은 뺀다.
+    /// 이 실행이 부를 수 있는 내장 도구(훅에 알리는 이름, 결정 0059): 쉘·파일은 사람이 대화 중인 실행만이다. 다른
+    /// 실행에서는 목록에 보여도 허용 목록에 없고(권한 물음이 꺼져 있어 거절된다) 훅도 통과시키지 않는다.
     fn callable_builtin(&self, request: &AgentRequest) -> Vec<String> {
         let mut builtin = self.builtin_for(request);
-        if self.lists_native(request) {
+        if self.native_for(request).is_none() {
             builtin.retain(|t| !CHAT_TOOLS.contains(&t.as_str()));
         }
         builtin
+    }
+
+    /// 쉘·파일 도구가 목록에는 있으나 닫힌 실행인가(사람 없는 실행). 요청 글 끝에 [`CLOSED_NATIVE_NOTE`]를 붙인다.
+    /// 세션 정리(`/compact`)는 글이 명령이라 붙이지 않는다.
+    fn native_closed(&self, request: &AgentRequest) -> bool {
+        self.native.is_some()
+            && request.target.is_none()
+            && self.native_for(request).is_none()
+            && request.profile != RunProfile::Compact
     }
 
     /// claude 실행의 환경 변수. Code mode의 셸·훅도 같은 것으로 돈다(결정 0070).
@@ -427,48 +435,48 @@ impl AgentRunner for ClaudeAgentRunner {
         // 개발용: stdout 원본을 기록한다(픽스처 만들기). 운영 데몬에서는 설정하지 않는다.
         let record = std::env::var_os("LUCIA_RECORD_DIR")
             .map(|d| PathBuf::from(d).join(format!("{}.jsonl", request.run_id)));
+        let prompt = if self.native_closed(&request) {
+            format!("{}\n\n{CLOSED_NATIVE_NOTE}", request.prompt)
+        } else {
+            request.prompt.clone()
+        };
         let result = cmd
-            .run_streaming(
-                &request.prompt,
-                &request.blocks,
-                record.as_deref(),
-                |event| {
-                    // API 다시 보내기는 받을 곳이 없어도(브리핑·루틴) 로그에 남긴다.
-                    if let lucia_runner::Event::ApiRetry(r) = event {
-                        tracing::warn!(
-                            run = %request.run_id,
-                            attempt = r.attempt,
-                            max = r.max_retries,
-                            status = ?r.status,
-                            waited_ms = ?r.waited_ms,
-                            error = %r.error,
-                            "모델 API 요청을 다시 보낸다"
-                        );
+            .run_streaming(&prompt, &request.blocks, record.as_deref(), |event| {
+                // API 다시 보내기는 받을 곳이 없어도(브리핑·루틴) 로그에 남긴다.
+                if let lucia_runner::Event::ApiRetry(r) = event {
+                    tracing::warn!(
+                        run = %request.run_id,
+                        attempt = r.attempt,
+                        max = r.max_retries,
+                        status = ?r.status,
+                        waited_ms = ?r.waited_ms,
+                        error = %r.error,
+                        "모델 API 요청을 다시 보낸다"
+                    );
+                }
+                let Some(sink) = &sink else { return };
+                match event {
+                    lucia_runner::Event::ApiRetry(r) => {
+                        let _ = sink.send(RunEvent::Retrying {
+                            attempt: r.attempt,
+                            max_retries: r.max_retries,
+                            waited_ms: r.waited_ms,
+                            error: r.error.clone(),
+                        });
                     }
-                    let Some(sink) = &sink else { return };
-                    match event {
-                        lucia_runner::Event::ApiRetry(r) => {
-                            let _ = sink.send(RunEvent::Retrying {
-                                attempt: r.attempt,
-                                max_retries: r.max_retries,
-                                waited_ms: r.waited_ms,
-                                error: r.error.clone(),
-                            });
+                    lucia_runner::Event::StreamEvent(ev) => {
+                        if let Some(so_far) = report.feed(ev) {
+                            let _ = sink.send(RunEvent::ReportSoFar(so_far));
                         }
-                        lucia_runner::Event::StreamEvent(ev) => {
-                            if let Some(so_far) = report.feed(ev) {
-                                let _ = sink.send(RunEvent::ReportSoFar(so_far));
-                            }
-                        }
-                        lucia_runner::Event::Assistant(raw) => {
-                            for (name, input) in lucia_runner::stream_json::tool_calls(raw) {
-                                let _ = sink.send(RunEvent::ToolUse { name, input });
-                            }
-                        }
-                        _ => {}
                     }
-                },
-            )
+                    lucia_runner::Event::Assistant(raw) => {
+                        for (name, input) in lucia_runner::stream_json::tool_calls(raw) {
+                            let _ = sink.send(RunEvent::ToolUse { name, input });
+                        }
+                    }
+                    _ => {}
+                }
+            })
             .await;
         // 프로그램 안에서 한 호출은 stream-json에 없다: 가져와 이 실행의 도구 호출에 더한다(결정 0070).
         let inner = match (&self.repl, code_mode) {
@@ -1348,12 +1356,18 @@ mod tests {
             assert!(joined.contains(must), "{must} 없음: {joined}");
         }
         assert!(!joined.contains("dangerously"), "bypass는 쓰지 않는다");
+        // 결정 0004(정리 실행의 캐시): 내장 도구 목록은 어느 실행이든 같다(요청의 맨 앞이 같아야 캐시를 읽는다).
+        // 사람 없는 실행은 쉘·파일을 목록에서만 보고, 허용 목록과 훅에 알리는 이름에는 없다.
         let i = args.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(
-            args[i + 1],
-            "WebSearch",
-            "사람 없는 실행의 내장 도구는 웹 검색만"
-        );
+        assert_eq!(args[i + 1], "WebSearch,Bash,Read,Edit,Write,Glob,Grep");
+        let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+        for tool in ["Bash", "Read", "Write", "Edit", "Glob", "Grep"] {
+            assert!(
+                !args[i + 1].split(',').any(|t| t == tool),
+                "사람 없는 실행은 {tool}을 부르지 못한다"
+            );
+        }
+        assert!(runner.native_closed(&request));
         assert!(
             joined.contains("-e LUCIA_BUILTIN_TOOLS=WebSearch ")
                 && !joined.contains("CLAUDE_ENV_FILE")
@@ -1423,14 +1437,11 @@ mod tests {
             !chat_joined.contains("HTTPS_PROXY") && !chat_joined.contains("WebFetch"),
             "claude 자신의 프록시는 건드리지 않는다"
         );
-        // 결정 0004(정리 실행의 캐시): 대화 뒤의 세션 정리는 대화와 같은 내장 도구 목록을 보이되(요청의 맨 앞이 같게),
-        // 허용 목록·훅·쉘 환경·통행증에는 아무것도 주지 않는다.
+        assert!(!runner.native_closed(&chat_req), "대화에는 열려 있다");
+        // 세션 정리도 같은 내장 도구 목록을 보이되, 허용 목록·훅·쉘 환경·통행증에는 아무것도 없다. 글이 명령
+        // (`/compact`)이라 닫혔다는 줄도 붙이지 않는다.
         let mut compact_req = request.clone();
-        compact_req.profile = RunProfile::Compact(crate::agent::ToolShape {
-            native: true,
-            repl: true,
-            agents: true,
-        });
+        compact_req.profile = RunProfile::Compact;
         let compact = runner.command(
             &compact_req,
             "tok",
@@ -1442,8 +1453,7 @@ mod tests {
         let i = compact_args.iter().position(|a| a == "--tools").unwrap();
         assert_eq!(
             compact_args[i + 1],
-            "WebSearch,Bash,Read,Edit,Write,Glob,Grep",
-            "목록은 대화와 같다"
+            "WebSearch,Bash,Read,Edit,Write,Glob,Grep"
         );
         assert!(
             !compact_args.iter().any(|a| a == "--allowedTools"),
@@ -1456,11 +1466,17 @@ mod tests {
                 && !compact_joined.contains("LUCIA_RUN_TOKEN"),
             "훅은 쉘·파일 도구를 통과시키지 않고, 쉘 환경·통행증·승인 창구도 없다: {compact_joined}"
         );
-        // 사람 없는 실행 뒤의 정리는 그 실행과 같은 목록이다.
-        compact_req.profile = RunProfile::Compact(crate::agent::ToolShape::default());
-        let plain = runner.command(&compact_req, "tok", None).args();
-        let i = plain.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(plain[i + 1], "WebSearch");
+        assert!(!runner.native_closed(&compact_req));
+        // 임시 샌드박스의 실행(개발 작업)은 상주 VM의 목록과 상관없다.
+        let mut dev_req = request.clone();
+        dev_req.target = Some(crate::agent::RunTarget {
+            sandbox: "lucia-task-ab12cd34".into(),
+            workdir: "/work".into(),
+        });
+        let dev = runner.command(&dev_req, "tok", None).args();
+        let i = dev.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(dev[i + 1], "WebSearch");
+        assert!(!runner.native_closed(&dev_req));
         // 통행증이 없으면(끔, 엄격, 나가는 글 막기) 쉘은 열리되 바깥에 나가지 못한다.
         assert!(
             !runner
@@ -1571,8 +1587,10 @@ mod tests {
         assert!(
             !dev_args[i + 1].contains("browser_open") && !dev_args[i + 1].contains("mail_send")
         );
-        // 상주 실행에는 코드 도구가 없다.
-        assert!(!joined.contains("Bash"));
+        // 사람 없는 상주 실행은 코드 도구를 목록(`--tools`)에서만 본다(결정 0004): 허용 목록과 훅에 알리는 이름에는 없다.
+        let i = args.iter().position(|a| a == "--allowedTools").unwrap();
+        assert!(!args[i + 1].split(',').any(|t| t == "Bash"));
+        assert!(!joined.contains("LUCIA_BUILTIN_TOOLS=WebSearch,Bash"));
         let remember = allowed_tools(RunProfile::Remember, true);
         assert!(remember.contains(&"mcp__lucia__memory_delete".to_owned()));
         assert!(
@@ -1652,8 +1670,10 @@ mod tests {
         let args = cmd.args();
         let joined = args.join(" ");
         assert!(joined.contains("--max-budget-usd 0.15"), "{joined}");
+        // 내장 도구 목록은 다른 실행과 같고(결정 0004: 맨 앞의 캐시를 나눈다), 쉘·파일은 닫혀 있다.
         let i = args.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(args[i + 1], "WebSearch");
+        assert_eq!(args[i + 1], "WebSearch,Bash,Read,Edit,Write,Glob,Grep");
+        assert!(runner.native_closed(&request));
         assert!(
             joined.contains("-e LUCIA_BUILTIN_TOOLS=WebSearch ")
                 && !joined.contains("CLAUDE_ENV_FILE")

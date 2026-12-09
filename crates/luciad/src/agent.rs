@@ -56,19 +56,6 @@ pub struct AgentRequest {
 }
 
 impl AgentRequest {
-    /// 이 실행에서 모델에게 보이는 도구 목록의 꼴(세션 정리가 같은 목록으로 돌려고 적어 둔다, 결정 0004).
-    pub fn shape(&self) -> ToolShape {
-        if let RunProfile::Compact(shape) = self.profile {
-            return shape;
-        }
-        let grants = self.grants();
-        ToolShape {
-            native: self.profile == RunProfile::Chat && self.target.is_none(),
-            repl: grants.has_group(crate::tools::Group::Repl),
-            agents: grants.has_group(crate::tools::Group::Agents),
-        }
-    }
-
     /// 이 실행의 범위: 실행 종류의 범위에, Code mode 세션의 대화면 실행 도구를 더한다.
     pub fn grants(&self) -> crate::mcp::RunGrants {
         let mut base = self.profile.grants();
@@ -119,18 +106,6 @@ pub enum RunEvent {
     },
 }
 
-/// 모델에게 보이는 도구 목록을 가르는 것(결정 0004 "정리 실행의 캐시"). 상주 세션의 실행은 이 셋이 같으면 도구
-/// 목록이 같다: 요청의 맨 앞(도구 정의)이 같아야 프롬프트 캐시가 맞는다.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ToolShape {
-    /// 사람이 대화 중인 실행의 내장 도구(쉘·파일, 결정 0059)가 목록에 있다.
-    pub native: bool,
-    /// Code mode의 실행 도구가 목록에 있다(결정 0070).
-    pub repl: bool,
-    /// 다른 에이전트에게 맡기는 도구가 목록에 있다(결정 0077).
-    pub agents: bool,
-}
-
 /// 실행 종류별 도구(결정 0003). 읽기(메일·일정·웹 검색)와 핵심 기억 쓰기는 모두 쓴다.
 /// 외부 쓰기 요청(메일 발송 승인 요청)은 사람이 시작한 채팅에서만 준다(명세: 백그라운드는 쓰기 도구를 뺀다).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,9 +154,8 @@ pub enum RunProfile {
     AgentTask,
     /// 다른 에이전트가 물음에 답하는 차례: [`Self::AgentTask`]와 같은 갈래를 읽기로만(보고·진행은 쓴다).
     AgentAsk,
-    /// 상주 세션 정리(`/compact`, 결정 0004): 그 세션의 마지막 실행과 같은 도구 목록을 보이되 아무 도구도 부르지
-    /// 못한다. 정리 요청은 앞 실행과 맨 앞이 같아야 캐시를 읽는다(다르면 맥락 전체를 캐시 없이 읽는다).
-    Compact(ToolShape),
+    /// 상주 세션 정리(`/compact`, 결정 0004): 도구 목록은 보이되 아무 도구도 부르지 못한다.
+    Compact,
 }
 
 impl RunProfile {
@@ -349,17 +323,8 @@ impl RunProfile {
                 }
                 p
             }
-            // 목록만: 실행 도구·에이전트 도구가 보일지만 갈래로 알린다. 부를 수 있는 것은 없다.
-            Self::Compact(shape) => {
-                let mut p = Policy::listing(&[]);
-                if shape.repl {
-                    p = p.with(Repl);
-                }
-                if shape.agents {
-                    p = p.with(Agents);
-                }
-                p
-            }
+            // 목록만: 부를 수 있는 것은 없다.
+            Self::Compact => Policy::listing(&[]),
         }
     }
 }
@@ -828,53 +793,26 @@ mod merge_tests {
 mod agent_run_tests {
     use super::*;
 
-    /// 결정 0004(정리 실행의 캐시): 세션 정리의 범위는 목록을 고르는 갈래만 앞 실행과 같고 아무것도 열지 않는다.
+    /// 결정 0004(정리 실행의 캐시): 세션 정리의 범위는 아무것도 열지 않는다. Code mode·다른 에이전트 갈래도 더하지 않는다.
     #[test]
-    fn compact_mirrors_the_tool_list_and_opens_nothing() {
-        let mut chat = request("chat-1");
-        chat.profile = RunProfile::Chat;
-        chat.code_mode = true;
-        chat.agents = true;
-        let shape = chat.shape();
-        assert_eq!(
-            shape,
-            ToolShape {
-                native: true,
-                repl: true,
-                agents: true
-            }
-        );
+    fn compact_opens_nothing() {
         let mut compact = request("compact-1");
-        compact.profile = RunProfile::Compact(shape);
+        compact.profile = RunProfile::Compact;
+        compact.code_mode = true;
+        compact.agents = true;
         let g = compact.grants();
-        assert_eq!(compact.shape(), shape, "정리 뒤의 정리도 같은 꼴이다");
-        for group in [crate::tools::Group::Repl, crate::tools::Group::Agents] {
-            assert_eq!(g.has_group(group), chat.grants().has_group(group));
-        }
-        assert!(g.list_only() && !chat.grants().list_only());
+        assert!(g.list_only());
         assert!(crate::tools::TOOLS.iter().all(|t| !g.allows(t.name)));
+        assert_eq!(g.tool_names().count(), 0);
+        assert!(!g.has_group(crate::tools::Group::Repl));
+        assert!(!g.has_group(crate::tools::Group::Agents));
         assert_ne!(
             g,
             crate::mcp::RunGrants::NONE,
             "PoC 토큰의 목록이 되지 않는다"
         );
         assert!(!crate::mcp::RunGrants::NONE.list_only());
-        // 사람 없는 실행 뒤: 실행 도구·내장 도구는 없고, 다른 에이전트가 있으면 그 도구만 보인다.
-        let mut bg = request("briefing-1");
-        bg.profile = RunProfile::Background;
-        bg.agents = true;
-        assert_eq!(
-            bg.shape(),
-            ToolShape {
-                native: false,
-                repl: false,
-                agents: true
-            }
-        );
-        let plain = RunProfile::Compact(ToolShape::default()).grants();
-        assert!(plain.list_only());
-        assert!(!plain.has_group(crate::tools::Group::Repl));
-        assert!(!plain.has_group(crate::tools::Group::Agents));
+        assert!(!RunProfile::Chat.grants().list_only());
     }
 
     fn request(run_id: &str) -> AgentRequest {

@@ -185,8 +185,6 @@ pub struct Engine<R, C> {
     agent_rooms: Option<crate::agents::RoomAccess>,
     /// 지금 도는 다른 에이전트의 차례(방 → 실행 ID). 방을 멈추면 이 실행을 끝낸다.
     active_agents: Mutex<std::collections::HashMap<String, String>>,
-    /// 상주 VM의 세션마다 마지막으로 돌린 실행의 도구 목록 꼴(세션 ID → 꼴). 세션 정리가 같은 목록으로 돈다(결정 0004).
-    last_shape: Mutex<std::collections::HashMap<String, crate::agent::ToolShape>>,
     /// 인증·속도 제한으로 이미 알린 에이전트(처음 한 번만 알린다).
     agent_alerted: Mutex<std::collections::HashSet<String>>,
     /// 스스로 만든 작업의 시간 한도(실행기와 같은 값, 알림 글에 쓴다).
@@ -1129,7 +1127,6 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             active_task: Mutex::new(None),
             agent_rooms: None,
             active_agents: Mutex::new(std::collections::HashMap::new()),
-            last_shape: Mutex::new(std::collections::HashMap::new()),
             agent_alerted: Mutex::new(std::collections::HashSet::new()),
             self_task_timeout: std::time::Duration::from_secs(crate::tasks::SELF_TASK_SECS),
             dev: None,
@@ -1656,7 +1653,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let run = async {
             let response = self
                 .runner
-                .run(self.shaped(AgentRequest {
+                .run(AgentRequest {
                     run_id: run_id.to_owned(),
                     session,
                     model: self.models.chat(),
@@ -1668,7 +1665,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     budget_usd: None,
                     code_mode,
                     agents: self.agents_on(),
-                }))
+                })
                 .await;
             done.notify_one();
             response
@@ -2286,34 +2283,6 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let _ = self.store().delete_setting(SEEN_KEY);
     }
 
-    /// 세션에 실행을 돌리기 전에 그 실행의 도구 목록 꼴을 적어 둔다(세션마다 마지막 것 하나). 세션 정리가 읽는다.
-    fn shaped(&self, request: AgentRequest) -> AgentRequest {
-        if request.target.is_none() {
-            let mut shapes = self.last_shape.lock().expect("shape lock");
-            // 작업 세션은 끝나면 다시 쓰지 않는다: 쌓이면 비운다(상주 세션의 꼴은 다음 실행이 다시 적는다).
-            if shapes.len() >= 64 {
-                shapes.clear();
-            }
-            shapes.insert(request.session.id().to_string(), request.shape());
-        }
-        request
-    }
-
-    /// 그 세션의 마지막 실행이 보인 도구 목록의 꼴. 모르면(다시 뜬 뒤, 다른 세션) 사람 없는 실행의 꼴로 본다.
-    fn shape_of(&self, session: &str) -> crate::agent::ToolShape {
-        let known = self
-            .last_shape
-            .lock()
-            .expect("shape lock")
-            .get(session)
-            .copied();
-        known.unwrap_or(crate::agent::ToolShape {
-            native: false,
-            repl: false,
-            agents: self.agents_on(),
-        })
-    }
-
     /// 지금 상주 세션을 compact해야 하는가(결정 0004). 마지막 compact 뒤에 실행이 없으면 하지 않는다
     /// (대화가 없는 날은 모델을 부르지 않는다).
     pub fn compaction_due(&self) -> Option<CompactReason> {
@@ -2385,8 +2354,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 prompt: format!("/compact {COMPACT_INSTRUCTIONS}"),
                 blocks: Vec::new(),
                 events: None,
-                // 그 세션의 마지막 실행과 같은 도구 목록으로 돈다(캐시를 읽게). 부를 수 있는 도구는 없다.
-                profile: RunProfile::Compact(self.shape_of(&current.id)),
+                // 목록만 보이고 아무 도구도 부르지 못한다(내장 도구 목록은 실행기가 모든 실행에 같게 둔다, 결정 0004).
+                profile: RunProfile::Compact,
                 target: None,
                 budget_usd: None,
                 code_mode: false,
@@ -2821,7 +2790,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let started = self.clock.now();
         let response = self
             .runner
-            .run(self.shaped(AgentRequest {
+            .run(AgentRequest {
                 run_id: run_id.to_owned(),
                 session,
                 model,
@@ -2833,7 +2802,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 budget_usd,
                 code_mode: false,
                 agents: self.agents_on(),
-            }))
+            })
             .await;
         let finished = self.clock.now();
         self.after_run(

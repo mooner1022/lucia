@@ -15,6 +15,7 @@
 ### 1. 상주 VM의 내장 도구
 
 - 사람이 대화 중인 실행(`RunProfile::Chat`)에 Claude Code의 **Bash, Read, Write, Edit, Glob, Grep**을 연다(설정 `[sandbox] native_tools`, 기본 켬).
+  - 고침(2026-12-09, 결정 0004 "정리 실행의 캐시"): 상주 VM의 다른 실행도 이 여섯을 도구 목록(`--tools`)에서는 본다. 내장 도구 목록이 실행마다 다르면 프롬프트 캐시가 맞지 않아서다. 부를 수 있는 것은 그대로 대화 실행뿐이다(허용 목록·훅에 알리는 이름·쉘 환경·통행증·승인 창구는 대화 실행에만 준다). 사람 없는 실행에서 막는 것은 VM 안의 통제(훅, 권한 물음 없음)이고, 호스트의 경계는 바뀌지 않았다.
   - 브리핑, 후속 조치, 루틴 깨우기, 작업 세션 같은 사람 없는 실행은 예전대로 웹 검색과 데몬 도구뿐이다.
   - 실행 조합은 그대로 `--restricted --tools … --allowedTools … --permission-prompts none`이다. `--restricted`라 VM 안의 사용자 설정(`~/.claude/settings.json`의 훅 등)은 읽지 않는다. Read·Write·Edit는 작업 디렉터리 안에서만 된다(Bash는 어디든).
   - WebFetch, 하위 에이전트, 할 일 도구는 열지 않았다. WebFetch는 Claude Code 자신의 연결이라 출구 프록시를 타지 않는다(쉘의 curl을 쓴다).
