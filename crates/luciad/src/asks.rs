@@ -12,6 +12,7 @@
 
 mod call;
 mod kind;
+pub mod wait;
 
 pub use call::{
     CALL, Call, REPLAY, Replay, Replayed, Replaying, askable, note_written, on_card, outcome,
@@ -475,12 +476,21 @@ pub fn task_waits(store: &Store, task: &str) -> bool {
 }
 
 /// "카드 기다림"인 작업을 이어 열 때인가: 기다리는 카드가 없고 알리지 않은 결과가 있다(알린 것으로 적지 않는다).
+/// 승인되어 데몬이 아직 실행하는 중인 카드가 있으면 그 결과가 적힐 때까지 기다린다.
 pub fn task_ready(store: &Store, task: &str) -> bool {
-    !task_waits(store, task)
-        && !store
-            .asks_unreported_in_scope(task)
-            .unwrap_or_default()
-            .is_empty()
+    if task_waits(store, task) {
+        return false;
+    }
+    let cards = store.asks_unreported_in_scope(task).unwrap_or_default();
+    let now = Utc::now();
+    !cards.is_empty()
+        && !cards.iter().any(|c| {
+            store
+                .approval(&c.approval_id)
+                .ok()
+                .flatten()
+                .is_some_and(|a| executing(&a, now))
+        })
 }
 
 fn queued() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
@@ -505,18 +515,29 @@ pub fn resume_taken(task: &str) {
     }
 }
 
-/// "카드 기다림"인 작업의 카드가 모두 정해졌으면 이어 열 요청 글(머리 [`RESUME_MARK`]). 알린 것으로 적는다(작업 줄이
-/// 이어 열 때 부른다).
-pub fn task_results(store: &Store, task: &str, now: DateTime<Utc>) -> Option<String> {
-    if task_waits(store, task) {
-        return None;
-    }
+/// 승인된 카드를 데몬이 아직 실행하는 중으로 보는 시간(승인 → 실행 → 결과 적기 사이). 이 안에는 결과를 알리지 않고
+/// 기다린다.
+const EXECUTING_SECS: i64 = 90;
+
+/// 답이 왔지만 데몬이 아직 실행하는 중인가(승인됨, 결과는 아직).
+pub(crate) fn executing(a: &Approval, now: DateTime<Utc>) -> bool {
+    a.status == lucia_store::ApprovalStatus::Approved
+        && a.decided_at
+            .is_some_and(|at| now - at < Duration::seconds(EXECUTING_SECS))
+}
+
+/// 이 작업이 올린 카드 가운데 답이 왔고 아직 알리지 않은 것의 결과 줄들. 알린 것으로 적는다. 데몬이 아직 실행하는
+/// 중인 것은 건너뛴다(다음에 알린다).
+pub(crate) fn result_lines(store: &Store, task: &str, now: DateTime<Utc>) -> Vec<String> {
     let cards = store.asks_unreported_in_scope(task).unwrap_or_default();
     let mut lines = Vec::new();
     for c in &cards {
         let Ok(Some(a)) = store.approval(&c.approval_id) else {
             continue;
         };
+        if executing(&a, now) {
+            continue;
+        }
         let result = crate::mask::global().mask(a.result.as_deref().unwrap_or(""));
         let line = match a.status {
             lucia_store::ApprovalStatus::Denied => format!("거절됐다(하지 않았다): {}", a.summary),
@@ -529,15 +550,55 @@ pub fn task_results(store: &Store, task: &str, now: DateTime<Utc>) -> Option<Str
         lines.push(format!("- {line}"));
         let _ = store.mark_ask_reported(&c.approval_id, now);
     }
+    lines
+}
+
+/// 작업의 실행이 끝났을 때: 실행 도중에 승인된 카드가 있는데 그 결과를 그 실행이 받지 못했는가(결정 0084). 그러면
+/// 완료 확인으로 넘기지 않고 그 결과로 같은 세션을 이어 연다. 거절·만료만 남았으면 이어 열 까닭이 없으니 알린 것으로
+/// 적고 `false`.
+pub fn task_missed_approval(store: &Store, task: &str, now: DateTime<Utc>) -> bool {
+    let cards = store.asks_unreported_in_scope(task).unwrap_or_default();
+    let approved = cards.iter().any(|c| {
+        store
+            .approval(&c.approval_id)
+            .ok()
+            .flatten()
+            .is_some_and(|a| {
+                matches!(
+                    a.status,
+                    lucia_store::ApprovalStatus::Approved
+                        | lucia_store::ApprovalStatus::Sent
+                        | lucia_store::ApprovalStatus::Failed
+                )
+            })
+    });
+    if !approved {
+        for c in &cards {
+            let _ = store.mark_ask_reported(&c.approval_id, now);
+        }
+    }
+    approved
+}
+
+/// "카드 기다림"인 작업의 카드가 모두 정해졌으면 이어 열 요청 글(머리 [`RESUME_MARK`]). 알린 것으로 적는다(작업 줄이
+/// 이어 열 때 부른다).
+pub fn task_results(store: &Store, task: &str, now: DateTime<Utc>) -> Option<String> {
+    if task_waits(store, task) {
+        return None;
+    }
+    let lines = result_lines(store, task, now);
     // 알릴 결과가 없으면 열지 않는다(이미 넣은 이어 열기를 주기 점검이 다시 넣지 않게).
     if lines.is_empty() {
         return None;
     }
     Some(format!(
-        "{RESUME_MARK}이 작업이 올린 카드에 답이 왔다. 승인된 것은 데몬이 이미 했다(다시 하지 않는다). 거절·만료된 것은 하지 않는다. 이 결과로 이어서 마무리하고 보고한다.\n{}",
+        "{RESUME_MARK}이 작업이 올린 카드에 답이 왔다. {RESULT_RULE} 이 결과로 이어서 마무리하고 보고한다.\n{}",
         lines.join("\n")
     ))
 }
+
+/// 카드 결과를 받은 실행이 할 일(이어 열 때와 도구 호출 안에서 기다렸을 때 같은 글).
+pub const RESULT_RULE: &str = "승인되어 데몬이 한 일(메일·글·일정·브라우저 동작 등)은 다시 하지 않는다. 허용만 받은 것(사이트 열기, 이 작업에만 허용)은 이제 통하니 막혔던 호출을 다시 한다. 거절·만료된 것은 하지 않는다.";
 
 // ---- 이미 있던 확인 카드 종류의 문지기(위임 밖 사이트, 보류한 쓰기, 캘린더, 감시 제안, 브라우저 동작) ----
 

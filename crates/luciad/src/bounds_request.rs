@@ -188,6 +188,7 @@ fn sort_needs(
     store: &Store,
     needs: &[Need],
     tainted: bool,
+    task_read: Option<Level>,
     now: DateTime<Utc>,
 ) -> (Vec<Wanted>, Vec<Dropped>) {
     let mut wanted: Vec<Wanted> = Vec::new();
@@ -233,6 +234,16 @@ fn sort_needs(
             Wanted::Site(host) => {
                 if crate::delegation::grant_for(store, host, now).is_some() {
                     Some("이미 위임한 사이트라 묻지 않고 읽는다".to_owned())
+                } else if task_read == Some(Level::Block) {
+                    Some(
+                        "틀에서 맡긴 작업의 위임하지 않은 사이트 읽기가 막음이라 열 수 없다"
+                            .to_owned(),
+                    )
+                } else if task_read.is_some_and(|l| l >= Level::Notify)
+                    && crate::asks::refused(store, Item::BrowseOther, host, now).is_none()
+                {
+                    // 맡긴 작업(결정 0084): 청하지 않아도 읽는다.
+                    Some("맡긴 작업이라 묻지 않고 읽는다(청하지 않아도 된다)".to_owned())
                 } else if browse_blocked {
                     Some("틀에서 위임하지 않은 사이트 읽기가 막음이라 열 수 없다".to_owned())
                 } else {
@@ -353,7 +364,11 @@ pub fn request(
         return "이 데몬에서는 카드를 올릴 길이 없어 청하지 않았다. 틀 안에서 할 수 있는 만큼 하고 막힌 것을 보고에 남긴다.".into();
     };
     let tainted = tainted(run, &task);
-    let (wanted, dropped) = sort_needs(store, &args.needs, tainted, now);
+    // 맡긴 작업(결정 0084)이면 위임하지 않은 사이트 읽기가 따르는 수준. 스스로 만든 작업은 예전대로다.
+    let task_read = (!crate::tasks::is_quiet(&task))
+        .then(|| crate::bounds::level(store, Item::BrowseTask))
+        .flatten();
+    let (wanted, dropped) = sort_needs(store, &args.needs, tainted, task_read, now);
     if wanted.is_empty() {
         return format!(
             "청할 것이 없어 카드를 올리지 않았다(한 번에 묻기는 아직 쓰지 않은 것으로 둔다).{}",

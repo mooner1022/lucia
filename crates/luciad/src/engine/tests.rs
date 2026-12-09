@@ -10853,6 +10853,118 @@ async fn a_task_waits_for_its_cards_and_resumes_the_same_session_with_the_result
     assert!(posts_rx.try_recv().is_ok(), "이제 완료 확인 카드");
 }
 
+/// 결정 0084: 실행 도중에 카드가 승인됐는데 그 실행이 결과를 받지 못하고 "못 했다"로 보고하면(2026-12-07 운영),
+/// 완료 확인으로 넘기지 않고 곧바로 같은 세션을 그 결과로 이어 연다. 거절만 남았으면 이어 열지 않는다.
+#[tokio::test]
+async fn an_approval_that_came_during_the_run_resumes_the_task_at_once() {
+    let (posts_tx, mut posts_rx) = mpsc::unbounded_channel();
+    let (jobs_tx, mut jobs_rx) = mpsc::unbounded_channel();
+    let mut w = world(kst(17, 10, 0));
+    w.engine = w.engine.with_approvals(posts_tx).with_task_jobs(jobs_tx);
+    let card = |w: &World, id: &str, run: &str, approve: bool| {
+        let store = w.store.lock().unwrap();
+        store
+            .create_approval(
+                &lucia_store::NewApproval {
+                    id: id.into(),
+                    kind: crate::delegation::KIND_SITE_EGRESS.into(),
+                    payload: serde_json::json!({"host": "shop.example.com", "resume": null}),
+                    summary: "사이트 열기 → shop.example.com".into(),
+                    run_id: Some(run.to_owned()),
+                    expires_at: w.clock.now() + chrono::Duration::hours(12),
+                },
+                w.clock.now(),
+            )
+            .unwrap();
+        crate::asks::tag(
+            &store,
+            id,
+            &crate::asks::Ask {
+                item: crate::bounds::Item::BrowseOther,
+                key: id,
+                tool: crate::delegation::KIND_SITE_EGRESS,
+                run,
+                tainted: false,
+            },
+            false,
+            w.clock.now(),
+        );
+        // 실행이 끝나기 전에 사용자가 답했다.
+        store.decide_approval(id, approve, w.clock.now()).unwrap();
+        if approve {
+            store
+                .finish_approval(id, true, "12시간 동안 열도록 했습니다.", w.clock.now())
+                .unwrap();
+        }
+    };
+    let id = new_task(&w, "쇼핑몰 조사");
+    card(&w, "late-ok", &crate::tasks::new_run_id(&id), true);
+    w.runner.then(FakeRunner::reply(
+        "사이트를 열 수 없어 조사하지 못했습니다.",
+    ));
+    w.engine
+        .run_task(crate::tasks::TaskJob {
+            id: id.clone(),
+            input: None,
+        })
+        .await
+        .unwrap();
+    let first = w.runner.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        w.store.lock().unwrap().task(&id).unwrap().unwrap().status,
+        lucia_core::TaskStatus::WaitingApproval
+    );
+    assert!(
+        posts_rx.try_recv().is_err(),
+        "완료 확인 카드를 올리지 않는다"
+    );
+    assert!(
+        sent_bodies(&w)
+            .iter()
+            .any(|b| b.contains("방금 승인된 카드의 결과로 이어서"))
+    );
+    let job = jobs_rx
+        .try_recv()
+        .expect("주기 점검을 기다리지 않고 곧바로 이어 연다");
+    assert_eq!(job.input.as_deref(), Some(crate::asks::RESUME_MARK));
+    w.runner
+        .then(FakeRunner::reply("열어서 조사를 마쳤습니다."));
+    w.engine.run_task(job).await.unwrap();
+    let again = w.runner.requests.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(again.session, SessionStart::Resume(first.session.id()));
+    assert!(
+        again
+            .prompt
+            .contains("승인되어 했다: 사이트 열기 → shop.example.com")
+            && again.prompt.contains("막혔던 호출을 다시 한다"),
+        "{}",
+        again.prompt
+    );
+    assert_eq!(
+        w.store.lock().unwrap().task(&id).unwrap().unwrap().status,
+        lucia_core::TaskStatus::Reported
+    );
+    assert!(posts_rx.try_recv().is_ok(), "이제 완료 확인 카드");
+
+    // 실행 도중에 거절만 온 작업은 이어 열지 않고 완료 확인으로 간다.
+    let id = new_task(&w, "다른 조사");
+    card(&w, "late-no", &crate::tasks::new_run_id(&id), false);
+    w.runner
+        .then(FakeRunner::reply("그 사이트 없이 마쳤습니다."));
+    w.engine
+        .run_task(crate::tasks::TaskJob {
+            id: id.clone(),
+            input: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        w.store.lock().unwrap().task(&id).unwrap().unwrap().status,
+        lucia_core::TaskStatus::Reported
+    );
+    assert!(jobs_rx.try_recv().is_err());
+}
+
 /// 자기 평가(결정 0079 B3-가): 통합 뒤에 `evaluate-` 실행(`RunProfile::DreamEval`, 주 모델)이 성적표·지금의 교훈을 보고,
 /// 그 id가 밤의 실행에 들어가며, 상한은 남은 밤 예산과 0.8달러 가운데 작은 것이다. 끝까지 돌면 평가한 때를 옮긴다. 볼 것이
 /// 없으면 모델을 부르지 않는다. 꿈의 실행에는 `<lessons>` 블록을 싣지 않는다.

@@ -29,6 +29,10 @@ pub struct Zone {
 
 /// 항목이 고를 수 있는 가장 넓은 수준(항목과 성질 둘 다 본다). 다른 설정이 정하는 항목은 `None`.
 pub fn widest(item: Item) -> Option<Level> {
+    // 맡긴 작업의 읽기(결정 0084)는 구역이 넓히는 것이 아니다: 구역 안의 실행은 사람이 맡긴 작업이 아니다.
+    if item == Item::BrowseTask {
+        return None;
+    }
     match item.spec().kind {
         Kind::Leveled { widest, .. } => Some(widest.min(item.spec().nature.widest())),
         Kind::Elsewhere(_) => None,

@@ -681,6 +681,7 @@ pub fn activity_label(kind: &str) -> &'static str {
         "memory_delete" => "기억 지움",
         "memory_restore" => "기억 되돌림",
         "site_granted" => "사이트 위임",
+        "task_site_read" => "작업의 사이트 읽기",
         "signal" => "신호 분류",
         "goal_create" => "목표 만듦",
         "notice_rule" => "알림 규칙",

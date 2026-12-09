@@ -283,6 +283,17 @@ impl Store {
         Ok(n as usize)
     }
 
+    /// 이 단위(작업)가 카드로 올리고 아직 답이 오지 않은 승인 id들(미룬 것은 빼고), 청한 때 순서로.
+    pub fn asks_open_ids_in_scope(&self, scope: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT c.approval_id FROM ask_cards c JOIN approvals a ON a.id = c.approval_id
+             WHERE c.scope = ?1 AND a.status = 'pending' AND c.asked_at IS NOT NULL
+             ORDER BY a.requested_at, a.rowid",
+        )?;
+        let rows = stmt.query_map([scope], |r| r.get::<_, String>(0))?;
+        rows.map(|r| Ok(r?)).collect()
+    }
+
     /// 이 단위(작업)가 올렸고 답(승인·거절·만료)이 왔지만 아직 그 작업에 알리지 않은 꼬리표, 청한 때 순서로.
     pub fn asks_unreported_in_scope(&self, scope: &str) -> Result<Vec<AskCard>> {
         let mut stmt = self.conn.prepare(&format!(

@@ -4291,6 +4291,44 @@
             "widest": "묻기"
           },
           {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
+          },
+          {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",
             "always": "",
             "area": "브라우저",
@@ -6236,6 +6274,44 @@
             "widest": "묻기"
           },
           {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
+          },
+          {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",
             "always": "",
             "area": "브라우저",
@@ -8176,6 +8252,44 @@
             "now": "카드",
             "tone": "info",
             "widest": "묻기"
+          },
+          {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
           },
           {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",
@@ -10120,6 +10234,44 @@
             "widest": "묻기"
           },
           {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
+          },
+          {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",
             "always": "",
             "area": "브라우저",
@@ -12060,6 +12212,44 @@
             "now": "카드",
             "tone": "info",
             "widest": "묻기"
+          },
+          {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
           },
           {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",
@@ -16281,6 +16471,44 @@
             "now": "카드",
             "tone": "info",
             "widest": "묻기"
+          },
+          {
+            "action": "맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "always": "",
+            "area": "브라우저",
+            "balanced": "조용히",
+            "choices": [
+              {
+                "id": "block",
+                "label": "막음",
+                "selected": false
+              },
+              {
+                "id": "ask",
+                "label": "묻기",
+                "selected": false
+              },
+              {
+                "id": "notify",
+                "label": "하고 알림",
+                "selected": false
+              },
+              {
+                "id": "quiet",
+                "label": "조용히",
+                "selected": true
+              }
+            ],
+            "elsewhere": false,
+            "id": "browse_task",
+            "label": "브라우저 맡긴 작업에서 위임하지 않은 사이트 읽기",
+            "level": "조용히",
+            "lowered": false,
+            "narrowed": null,
+            "nature": "읽기",
+            "now": "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
+            "tone": "ok",
+            "widest": "조용히"
           },
           {
             "action": "위임한 사이트의 동작(누르기·폼·다시 로그인)",

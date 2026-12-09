@@ -1159,6 +1159,14 @@ pub struct BrowserKey {
     pub key: String,
 }
 
+/// 맡긴 작업의 실행이 도구를 부르는 동안의 카드 기다림(결정 0084, [`crate::asks::wait`]).
+struct CardWait {
+    run: String,
+    task: String,
+    /// 호출 전에 이미 답을 기다리던 카드들.
+    before: Vec<String>,
+}
+
 /// `approval_request`가 답을 기다리는 시간(MCP 요청이 60초쯤에 끊기기 전에 답한다).
 const APPROVAL_TOOL_WAIT: Duration = Duration::from_secs(40);
 /// 훅이 한 번 물을 때 기다리는 시간(훅이 이어서 다시 묻는다).
@@ -1543,6 +1551,51 @@ impl LuciaMcp {
     /// 데몬의 시간대(저장소가 붙지 않은 시험에서는 UTC).
     fn tz(&self) -> chrono_tz::Tz {
         self.memory.as_ref().map_or(chrono_tz::UTC, |m| m.tz)
+    }
+
+    /// 맡긴 작업의 실행이 도구를 부르기 전(결정 0084): 그 실행·작업과 지금 답을 기다리는 카드들. 맡긴 작업의 실행이
+    /// 아니면 `None`. 보고(`report_result`)에는 붙이지 않는다: 보고 뒤에 온 결과는 실행이 끝날 때 이어 열어 준다.
+    fn card_wait_before(&self, tool: &str, run: Option<&str>, human: bool) -> Option<CardWait> {
+        if human || tool == "report_result" {
+            return None;
+        }
+        let run = run.filter(|r| !r.is_empty())?;
+        let store = self.memory.as_ref()?.store.lock().ok()?;
+        let task = crate::asks::wait::task_for(&store, run)?;
+        let before = crate::asks::wait::open_cards(&store, &task);
+        Some(CardWait {
+            run: run.to_owned(),
+            task,
+            before,
+        })
+    }
+
+    /// 도구 호출 뒤: 이 호출이 올린 카드의 답을 기다리고, 그 작업에 알리지 않은 카드 결과를 답 뒤에 붙인다.
+    async fn card_wait_after(
+        &self,
+        waiting: Option<CardWait>,
+        out: Result<rmcp::model::CallToolResponse, rmcp::ErrorData>,
+    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        let (Some(w), Some(memory)) = (waiting, self.memory.as_ref()) else {
+            return out;
+        };
+        // 결과를 붙일 수 있는 답일 때만 본다(붙이지 못하면 알린 것으로 적히지 않게).
+        let Ok(rmcp::model::CallToolResponse::Complete(mut result)) = out else {
+            return out;
+        };
+        if let Some(text) = crate::asks::wait::after_call(
+            &memory.store,
+            memory.tz,
+            &w.run,
+            &w.task,
+            &w.before,
+            crate::asks::wait::CARD_WAIT,
+        )
+        .await
+        {
+            result.content.push(ContentBlock::text(text));
+        }
+        Ok(rmcp::model::CallToolResponse::Complete(result))
     }
 
     /// 사람 없는 실행의 쓰기 하나를 틀로 판정한다(결정 0078 A2). 사람이 대화 중이면 `Free`. 저장소가 없거나 잠글 수
@@ -8106,6 +8159,9 @@ impl ServerHandler for LuciaMcp {
                 .unwrap_or(Value::Null),
             context.extensions.get::<Parts>(),
         );
+        // 맡긴 작업의 실행(결정 0084): 이 호출이 카드를 올리면 답을 기다렸다가 결과를 답 뒤에 붙인다. 호출 전에
+        // 기다리던 카드를 적어 둔다.
+        let waiting = self.card_wait_before(&name, actor.run.as_deref(), actor.human);
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         let out = crate::bounds::ACTOR
             .scope(
@@ -8113,6 +8169,7 @@ impl ServerHandler for LuciaMcp {
                 crate::asks::CALL.scope(ask_call, self.tool_router.call(tcc)),
             )
             .await;
+        let out = self.card_wait_after(waiting, out).await;
         // 비공개 자료를 읽은 결과는 출구 검사의 대조 자료로 모은다(결정 0029, 메모리에만).
         if PRIVATE_READS.contains(&name.as_str())
             && let Ok(rmcp::model::CallToolResponse::Complete(r)) = &out

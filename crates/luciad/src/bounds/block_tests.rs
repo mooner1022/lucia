@@ -272,3 +272,55 @@ fn a_block_under_the_limit_keeps_the_actions_and_shrinks_area_by_area() {
     assert!(wide.len() <= MAX_BYTES, "{wide}");
     assert!(wide.contains("남은 예산"), "{wide}");
 }
+
+/// 결정 0084: 맡긴 작업의 실행에서는 "위임하지 않은 사이트 읽기"가 맡긴 작업의 수준을 따라 알아서 하는 쪽에 보이고,
+/// 그 밖의 사람 없는 실행에서는 예전대로 카드다. 맡긴 작업의 항목 자체는 줄로 보이지 않는다. 틀을 묻기로 내리면
+/// 맡긴 작업에서도 카드다.
+#[test]
+fn delegated_task_runs_see_other_sites_as_theirs_to_read() {
+    let s = store();
+    let now = Utc::now();
+    s.create_task(
+        &lucia_store::NewTask {
+            id: "task-bk1",
+            title: "조사",
+            brief: "조사한다",
+            initiator: lucia_core::Initiator::Human,
+            source: "chat",
+            run_id: None,
+            cause: "",
+            tainted: false,
+        },
+        now,
+    )
+    .unwrap();
+    let grants = RunProfile::Task.grants();
+    let of = |run: &'static str| {
+        block(
+            &s,
+            TZ,
+            BlockFor {
+                run: Some(run),
+                grants: Some(&grants),
+                tainted: false,
+            },
+            now,
+        )
+    };
+    // 블록이 길면 영역 이름만 남으므로 영역으로 본다: 브라우저에서 카드인 것은 위임하지 않은 사이트 읽기뿐이다.
+    let task = of("task-bk1-r1");
+    assert!(has(row(&task, Bucket::Quiet), "브라우저"), "{task}");
+    assert!(!has(row(&task, Bucket::Card), "브라우저"), "{task}");
+    assert!(
+        !task.contains("맡긴 작업에서"),
+        "항목 자체는 줄이 아니다: {task}"
+    );
+    let other = of("followup-1");
+    assert!(has(row(&other, Bucket::Card), "브라우저"), "{other}");
+    assert!(!other.contains("맡긴 작업에서"), "{other}");
+    let mut b = super::super::load(&s);
+    b.set(Item::BrowseTask, Level::Ask).unwrap();
+    super::super::save(&s, &b, "시험", now).unwrap();
+    let task = of("task-bk1-r1");
+    assert!(has(row(&task, Bucket::Card), "브라우저"), "{task}");
+}

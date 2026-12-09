@@ -115,6 +115,7 @@ fn job(code: &str) -> ScriptJob {
         declared: None,
         fetch: false,
         fetch_hosts: None,
+        fetch_beyond: None,
         session_hosts: None,
         files: false,
         net: false,
@@ -865,6 +866,86 @@ async fn skill_scripts_run_with_declared_tools_and_keep_state() {
     assert!(plain.contains("스크립트가 없다"));
 }
 
+/// 결정 0084: 맡긴 작업의 실행이 돌리는 코드는 위임 밖 호스트도 가져온다(틀의 `browse_task`). 틀이 묻기면 그 작업에만
+/// 허용한 호스트(한 번에 묻기)만 가져온다. 사람이 대화 중인 실행, 스스로 만든 작업, 그 밖의 실행에는 이 문이 없다.
+#[test]
+fn delegated_task_code_fetches_beyond_site_grants() {
+    use crate::bounds::{Item, Level};
+    let store = Arc::new(Mutex::new(lucia_store::Store::open_in_memory().unwrap()));
+    let now = chrono::Utc::now();
+    for (id, initiator) in [
+        ("task-sf1", lucia_core::Initiator::Human),
+        ("task-sf2", lucia_core::Initiator::Autonomous),
+    ] {
+        store
+            .lock()
+            .unwrap()
+            .create_task(
+                &lucia_store::NewTask {
+                    id,
+                    title: "가격 조사",
+                    brief: "가격을 조사한다",
+                    initiator,
+                    source: "chat",
+                    run_id: None,
+                    cause: "",
+                    tainted: false,
+                },
+                now,
+            )
+            .unwrap();
+    }
+    let a = tools::ScriptAccess {
+        runner: None,
+        store: store.clone(),
+        posts: None,
+        tz: chrono_tz::Asia::Seoul,
+        chat_timeout: Duration::from_secs(20),
+        routine_timeout: Duration::from_secs(20),
+        packages: None,
+    };
+    let task = crate::agent::RunProfile::Task.grants();
+    let url = "https://shop.example.com/list?page=2";
+    let gate = a
+        .fetch_beyond("task-sf1-r1", task)
+        .expect("맡긴 작업의 실행");
+    assert_eq!((gate.0)("shop.example.com", url), Ok(()));
+    assert!(
+        a.fetch_beyond("chat-1", chat_grants()).is_none(),
+        "사람이 대화 중"
+    );
+    assert!(
+        a.fetch_beyond(
+            "task-sf2-r1",
+            crate::agent::RunProfile::TaskLimited.grants()
+        )
+        .is_none(),
+        "스스로 만든 작업"
+    );
+    assert!(a.fetch_beyond("followup-1", task).is_none());
+    // 틀을 묻기로 내리면 스크립트에서는 가져오지 않는다(카드는 브라우저 도구가 올린다). 그 작업에만 허용한 호스트는 된다.
+    {
+        let s = store.lock().unwrap();
+        let mut b = crate::bounds::load(&s);
+        b.set(Item::BrowseTask, Level::Ask).unwrap();
+        crate::bounds::save(&s, &b, "시험", now).unwrap();
+    }
+    let refused = (gate.0)("shop.example.com", url).unwrap_err();
+    assert!(refused.contains("browser_open으로 열면"), "{refused}");
+    store
+        .lock()
+        .unwrap()
+        .add_task_grant(
+            "task-sf1",
+            lucia_store::TASK_GRANT_SITE,
+            "example.com",
+            None,
+            now,
+        )
+        .unwrap();
+    assert_eq!((gate.0)("shop.example.com", url), Ok(()));
+}
+
 /// 목표 점검이 만든 루틴(결정 0032): 스크립트 도구는 점검이 쓸 수 있는 것만, 가져오기는 사이트 위임만.
 /// 사람이 만든 루틴은 예전대로(만들 때 정한 가져오기).
 #[tokio::test]
@@ -1073,6 +1154,17 @@ lucia.result({"id": fid, "len": len(data), "sha": hashlib.sha256(data).hexdigest
     let mut granted = open(get);
     granted.fetch_hosts = Some(vec!["example.com".into()]);
     assert!(r.run(granted).await.ok);
+    // 맡긴 작업의 실행(결정 0084): 위임 밖은 판정하는 문이 정한다.
+    let mut beyond = open(get);
+    beyond.fetch_hosts = Some(vec!["other.example".into()]);
+    beyond.fetch_beyond = Some(FetchBeyond(Arc::new(|_, _| Ok(()))));
+    assert!(r.run(beyond).await.ok);
+    let mut shut = open(get);
+    shut.fetch_hosts = Some(vec!["other.example".into()]);
+    shut.fetch_beyond = Some(FetchBeyond(Arc::new(|host, _| {
+        Err(format!("{host}는 틀이 막았다"))
+    })));
+    fails(&r.run(shut).await, "틀이 막았다");
     // 로그인 세션은 위임한 사이트만.
     let with_session = "lucia.download(lucia.input['url'], session=True, name='내 자료.zip')";
     fails(

@@ -991,3 +991,91 @@ fn malformed_calls_do_not_become_cards() {
         asks::POSTED_TEXT
     );
 }
+
+/// 결정 0084: 맡긴 작업의 실행이 부른 도구가 카드를 올리면 MCP 서버가 그 도구의 답을 돌려주기 전에 카드의 답을 기다렸다가
+/// 결과를 답 뒤에 붙인다. 보고(`report_result`), 사람이 대화 중인 실행, 작업이 아닌 실행에는 붙이지 않는다.
+#[tokio::test(start_paused = true)]
+async fn a_delegated_task_call_returns_with_the_answer_to_its_card() {
+    use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
+    let store = store();
+    let (mcp, _posted) = server(&store);
+    let now = Utc::now();
+    store
+        .lock()
+        .unwrap()
+        .create_task(
+            &lucia_store::NewTask {
+                id: "task-cw1",
+                title: "조사",
+                brief: "조사한다",
+                initiator: lucia_core::Initiator::Human,
+                source: "chat",
+                run_id: None,
+                cause: "",
+                tainted: false,
+            },
+            now,
+        )
+        .unwrap();
+    let run = "task-cw1-r1";
+    assert!(
+        mcp.card_wait_before("report_result", Some(run), false)
+            .is_none()
+    );
+    assert!(
+        mcp.card_wait_before("browser_open", Some(run), true)
+            .is_none()
+    );
+    assert!(
+        mcp.card_wait_before("browser_open", Some("followup-1"), false)
+            .is_none()
+    );
+    let waiting = mcp
+        .card_wait_before("browser_open", Some(run), false)
+        .expect("맡긴 작업의 실행");
+    // 도구가 도는 동안 올린 카드(위임 밖 사이트).
+    let (ptx, mut prx) = mpsc::unbounded_channel();
+    set_bound(&store, Item::BrowseTask, Level::Ask);
+    let said = crate::delegation::request_egress(
+        &store,
+        Some(&ptx),
+        TZ,
+        "shop.example.org",
+        "https://shop.example.org/list",
+        "Lucia가 열려던 주소",
+        run,
+    );
+    let card = prx.try_recv().expect("카드 한 장");
+    let answering = store.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        let s = answering.lock().unwrap();
+        s.decide_approval(&card, true, Utc::now()).unwrap();
+        s.finish_approval(&card, true, "12시간 동안 열도록 했습니다.", Utc::now())
+            .unwrap();
+    });
+    let started = tokio::time::Instant::now();
+    let out = mcp
+        .card_wait_after(
+            Some(waiting),
+            Ok(CallToolResult::success(vec![ContentBlock::text(said)]).into()),
+        )
+        .await
+        .unwrap();
+    assert!(started.elapsed() >= std::time::Duration::from_secs(20));
+    let CallToolResponse::Complete(result) = out else {
+        panic!("끝난 답이어야 한다");
+    };
+    let texts: Vec<String> = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts[0].contains("카드를 올렸다"), "{texts:?}");
+    assert!(
+        texts[1].starts_with("[카드 결과]")
+            && texts[1].contains("승인되어 했다: 사이트 열기 → shop.example.org"),
+        "{texts:?}"
+    );
+}

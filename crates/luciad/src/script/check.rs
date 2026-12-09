@@ -53,6 +53,7 @@ fn job(code: &str, timeout: Duration) -> ScriptJob {
         declared: None,
         fetch: false,
         fetch_hosts: None,
+        fetch_beyond: None,
         session_hosts: None,
         files: false,
         net: false,

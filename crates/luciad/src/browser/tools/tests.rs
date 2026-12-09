@@ -984,6 +984,88 @@ fn page_at(url: &str) -> PageView {
     }
 }
 
+/// 결정 0084: 사람이 맡긴 작업의 실행은 위임하지 않은 사이트도 카드 없이 열어 읽는다(파일 받기도). 승인이 필요한
+/// 동작(POST 제출)은 위임이 없으니 카드로 묻는다. 스스로 만든 작업은 예전대로 카드다.
+#[tokio::test]
+async fn delegated_task_runs_read_undelegated_sites_without_a_card() {
+    let mut s = setup(Duration::from_millis(50));
+    for (id, initiator) in [
+        ("task-bt1", lucia_core::Initiator::Human),
+        ("task-bt2", lucia_core::Initiator::Autonomous),
+    ] {
+        s.store
+            .lock()
+            .unwrap()
+            .create_task(
+                &lucia_store::NewTask {
+                    id,
+                    title: "게시판 조사",
+                    brief: "게시판을 읽고 정리한다",
+                    initiator,
+                    source: "chat",
+                    run_id: None,
+                    cause: "",
+                    tainted: false,
+                },
+                chrono::Utc::now(),
+            )
+            .unwrap();
+    }
+    let task = || crate::delegation::Caller {
+        run: "task-bt1-r1".into(),
+        human: false,
+    };
+    s.browser.pages.lock().unwrap().push_back(Ok(page_at(PAGE)));
+    let out = crate::delegation::CALLER
+        .scope(task(), s.tools.open(PAGE, Some("task-bt1-r1")))
+        .await;
+    assert!(matches!(out, Reply::Page(_)), "묻지 않고 연다: {out:?}");
+    assert!(s.posts.try_recv().is_err(), "카드 없음");
+    assert!(
+        s.store
+            .lock()
+            .unwrap()
+            .recent_activity(20)
+            .unwrap()
+            .iter()
+            .any(|a| a.kind == "task_site_read" && a.summary.contains("www.example.com")),
+        "처음 읽은 호스트를 활동 기록에 남긴다"
+    );
+    // 승인이 필요한 동작은 위임이 없으니 묻는다.
+    show(&s, vec![post_button()]).await;
+    let out = crate::delegation::CALLER
+        .scope(task(), s.tools.act(click("e4"), Some("task-bt1-r1")))
+        .await;
+    assert!(
+        !matches!(out, Reply::Page(_)),
+        "제출은 그냥 하지 않는다: {out:?}"
+    );
+    // 스스로 만든 조용한 작업은 예전대로 카드로 묻는다.
+    while s.posts.try_recv().is_ok() {}
+    let quiet = crate::delegation::Caller {
+        run: "task-bt2-r1".into(),
+        human: false,
+    };
+    let out = crate::delegation::CALLER
+        .scope(quiet, s.tools.open(PAGE, Some("task-bt2-r1")))
+        .await;
+    assert!(
+        matches!(&out, Reply::Note(t) if t.contains("위임한 사이트가 아니라")),
+        "{out:?}"
+    );
+    let card = s.posts.try_recv().unwrap();
+    assert_eq!(
+        s.store
+            .lock()
+            .unwrap()
+            .approval(&card)
+            .unwrap()
+            .unwrap()
+            .kind,
+        crate::delegation::KIND_SITE_EGRESS
+    );
+}
+
 /// 사람 없는 실행(결정 0028·0029): 위임 밖은 열지 않고 카드로 묻는다. 위임 안은 다시 묻지 않는다.
 /// 위임이 동작을 허용하면 POST 제출도 묻지 않지만, 금지 동작(로그아웃 등)은 그대로 못 한다(I3).
 /// 위임 밖으로 가는 링크는 누르지 않는다. 위임을 거두면 다음 호출부터 다시 막힌다.

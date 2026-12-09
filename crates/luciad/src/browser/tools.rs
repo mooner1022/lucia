@@ -1255,13 +1255,33 @@ impl BrowserTools {
         ) {
             return None;
         }
+        // 맡긴 작업의 실행(결정 0084): 위임하지 않은 사이트도 묻지 않고 읽는다. 주소에 사용자 자료가 실렸으면 카드로.
+        let read = crate::delegation::task_read(
+            &self.store.lock().expect("store lock"),
+            &c.run,
+            &host,
+            url,
+            Utc::now(),
+        );
+        let why = match read {
+            crate::delegation::TaskRead::Open => return None,
+            crate::delegation::TaskRead::Blocked(why) => {
+                return Some(format!(
+                    "{host}는 사용자가 위임한 사이트가 아니라 열지 않았다: {why}. 열지 못했다고 보고한다."
+                ));
+            }
+            crate::delegation::TaskRead::Flagged(leak) => {
+                format!("{why} · 주소에 사용자 자료로 보이는 글이 실려 있어 묻습니다({leak})")
+            }
+            crate::delegation::TaskRead::Ask => why.to_owned(),
+        };
         Some(crate::delegation::request_egress(
             &self.store,
             self.posts.as_ref(),
             self.cfg.tz,
             &host,
             url,
-            why,
+            &why,
             &c.run,
         ))
     }

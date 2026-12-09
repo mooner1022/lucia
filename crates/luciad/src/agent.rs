@@ -56,6 +56,12 @@ pub struct AgentRequest {
 }
 
 impl AgentRequest {
+    /// 도구 호출 안에서 카드의 답을 기다리는 실행인가(결정 0084): 사람이 맡긴 작업의 실행(개발 작업 포함).
+    /// 데몬 쪽의 같은 판정은 [`crate::asks::wait::task_for`]다.
+    pub fn waits_for_cards(&self) -> bool {
+        matches!(self.profile, RunProfile::Task | RunProfile::Dev)
+    }
+
     /// 이 실행의 범위: 실행 종류의 범위에, Code mode 세션의 대화면 실행 도구를 더한다.
     pub fn grants(&self) -> crate::mcp::RunGrants {
         let mut base = self.profile.grants();

@@ -96,6 +96,19 @@ pub fn never_from_script(name: &str) -> bool {
     NEVER.contains(&name)
 }
 
+/// 위임 밖 호스트의 가져오기를 판정하는 문: `(호스트, 주소)` → 되면 `Ok`, 아니면 모델에게 줄 까닭.
+#[derive(Clone)]
+pub struct FetchBeyond(pub std::sync::Arc<FetchBeyondFn>);
+
+/// [`FetchBeyond`]의 판정 함수.
+pub type FetchBeyondFn = dyn Fn(&str, &str) -> Result<(), String> + Send + Sync;
+
+impl std::fmt::Debug for FetchBeyond {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FetchBeyond")
+    }
+}
+
 /// 스크립트 하나.
 #[derive(Debug, Clone)]
 pub struct ScriptJob {
@@ -114,6 +127,8 @@ pub struct ScriptJob {
     pub fetch: bool,
     /// 가져올 수 있는 호스트(사람 없는 실행이면 사이트 위임, 결정 0029). `None`이면 출구 검사만.
     pub fetch_hosts: Option<Vec<String>>,
+    /// `fetch_hosts` 밖의 호스트를 가져와도 되는지 판정하는 문(맡긴 작업의 실행, 결정 0084). `None`이면 밖은 거절.
+    pub fetch_beyond: Option<FetchBeyond>,
     /// 로그인 세션으로 가져올 수 있는 호스트(`lucia.fetch(url, session=True)`, 결정 0036): 사이트 위임한 호스트.
     /// `None`이면 쓰지 못한다(루틴·스킬은 `fetch_session`을 선언해야 한다).
     pub session_hosts: Option<Vec<String>>,
@@ -548,9 +563,15 @@ impl ScriptRunner {
             return Err("이 데몬에는 페이지 가져오기가 없다".into());
         }
         if job.fetch_hosts.as_ref().is_some_and(|hosts| !covers(hosts)) {
-            return Err(format!(
-                "{host}는 사용자가 위임한 사이트가 아니라 사람 없는 실행에서는 가져오지 않는다"
-            ));
+            // 맡긴 작업의 실행은 위임 밖도 읽는다(결정 0084). 판정은 데몬 도구 쪽이 한다.
+            match &job.fetch_beyond {
+                Some(beyond) => (beyond.0)(&host, url)?,
+                None => {
+                    return Err(format!(
+                        "{host}는 사용자가 위임한 사이트가 아니라 사람 없는 실행에서는 가져오지 않는다"
+                    ));
+                }
+            }
         }
         Ok((host, crate::watch::Via::Plain))
     }

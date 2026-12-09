@@ -159,6 +159,9 @@ pub enum Item {
     Post,
     BrowseGranted,
     BrowseOther,
+    /// 사람이 맡긴 작업의 실행이 위임하지 않은 사이트를 읽는 것(결정 0084). 그 밖의 사람 없는 실행은
+    /// [`Item::BrowseOther`] 그대로다.
+    BrowseTask,
     BrowseAct,
     CodeRun,
     Files,
@@ -192,7 +195,7 @@ const fn leveled(current: Level, balanced: Level, widest: Level) -> Kind {
 }
 
 impl Item {
-    pub const ALL: [Item; 24] = [
+    pub const ALL: [Item; 25] = [
         Item::MemoryTopic,
         Item::MemorySelf,
         Item::MemoryArchive,
@@ -211,6 +214,7 @@ impl Item {
         Item::Post,
         Item::BrowseGranted,
         Item::BrowseOther,
+        Item::BrowseTask,
         Item::BrowseAct,
         Item::CodeRun,
         Item::Files,
@@ -371,6 +375,16 @@ impl Item {
                 Read,
                 "카드",
                 leveled(Ask, Ask, Ask),
+            ),
+            // 사람이 맡긴 작업(결정 0084): 대화에서 하던 읽기를 이어서 하는 것이라 묻지 않고 읽는다. 묻기로 내리면
+            // 예전처럼 카드(한 번에 묻기, 사이트 열기 카드)다.
+            Self::BrowseTask => (
+                "browse_task",
+                "브라우저",
+                "맡긴 작업에서 위임하지 않은 사이트 읽기",
+                Read,
+                "카드",
+                leveled(Ask, Quiet, Quiet),
             ),
             Self::BrowseAct => (
                 "browse_act",
@@ -1394,6 +1408,9 @@ pub fn how(item: Item, applied: Level) -> &'static str {
         (Item::Watches, Level::Ask) => "검토 카드",
         (Item::Watches, _) => "위임한 사이트는 바로 켬, 그 밖은 검토 카드",
         (Item::MemoryTopic | Item::MemorySelf | Item::CalendarOwn, Level::Ask) => "카드",
+        // 맡긴 작업의 위임 밖 읽기(결정 0084): 읽기라 알림 카드는 없다(활동 기록에 남는다).
+        (Item::BrowseTask, Level::Ask) => "카드(한 번에 묻기, 사이트 열기)",
+        (Item::BrowseTask, _) => "묻지 않고 읽음(주소에 읽은 비공개 자료가 실렸으면 카드)",
         (_, Level::Ask) => "묻기 카드(승인하면 데몬이 그대로 함)",
         (Item::Upkeep, Level::Notify) => "묻지 않고 하고 알림 카드(자기 것만)",
         (Item::Upkeep, _) => "묻지 않고 함(자기 것만)",

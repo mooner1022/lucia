@@ -106,6 +106,18 @@ pub fn task_of_run(run_id: &str) -> Option<&str> {
     (end > 0).then(|| &run_id[..5 + end])
 }
 
+/// 이 실행이 속한, 사람이 맡긴 끝나지 않은 작업(코드 다리 같은 자식 실행 포함). Lucia가 스스로 만든 조용한 작업과
+/// 다른 에이전트가 맡은 일의 차례(실행 ID가 다르다)는 아니다. 맡긴 작업만의 규칙(결정 0084: 위임하지 않은 사이트
+/// 읽기, 카드의 답 기다리기)이 이것으로 가른다.
+pub fn delegated_of_run(store: &Store, run: &str) -> Option<lucia_store::Task> {
+    let id = task_of_run(crate::runctx::parent(run))?;
+    store
+        .task(id)
+        .ok()
+        .flatten()
+        .filter(|t| !t.status.is_final() && !is_quiet(t))
+}
+
 /// 진행 알림을 작업의 대화로 보낸다(작업 줄과 따로 돈다).
 pub async fn run_notes<C: lucia_channel::ChannelAdapter>(
     store: Arc<Mutex<Store>>,

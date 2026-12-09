@@ -67,7 +67,7 @@ impl Bucket {
 fn open_in(grants: &Policy, item: Item) -> bool {
     let carrier = match item {
         Item::MemorySelf => Item::MemoryTopic,
-        Item::BrowseOther => Item::BrowseGranted,
+        Item::BrowseOther | Item::BrowseTask => Item::BrowseGranted,
         other => other,
     };
     crate::tools::TOOLS
@@ -195,11 +195,25 @@ pub fn block_in(
     let bounds = super::load(store);
     let strict = crate::security::strict(store);
     let usable = zone.is_some() && super::zones::usable(store, &bounds, strict);
+    // 맡긴 작업의 실행(결정 0084)에서는 "위임하지 않은 사이트 읽기"가 맡긴 작업의 수준(`browse_task`)을 따른다. 그
+    // 항목 자체는 줄로 보이지 않는다(실행 하나에는 둘 가운데 하나만 적용된다).
+    let task_read = at
+        .run
+        .filter(|r| crate::tasks::delegated_of_run(store, r).is_some())
+        .and_then(|_| bounds.level(Item::BrowseTask, strict));
     let rows: Vec<(Item, Bucket)> = Item::ALL
         .into_iter()
+        .filter(|item| *item != Item::BrowseTask)
         .map(|item| {
             let open = at.grants.is_none_or(|g| open_in(g, item));
-            let level = super::zones::level_in(&bounds, strict, usable, zone, item);
+            let mut level = super::zones::level_in(&bounds, strict, usable, zone, item);
+            if item == Item::BrowseOther {
+                level = match task_read {
+                    Some(Level::Block) => Some(Level::Block),
+                    Some(l) if l >= Level::Notify => Some(l),
+                    _ => level,
+                };
+            }
             (item, bucket(item, level, facts, open))
         })
         .collect();

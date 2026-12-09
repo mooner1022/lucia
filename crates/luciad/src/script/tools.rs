@@ -245,6 +245,7 @@ impl ScriptAccess {
                 // 바깥으로 나가는 가져오기는 브라우저를 쓸 수 있는 실행만. 사람 없는 실행은 위임한 사이트만(결정 0029).
                 fetch: grants.allows("browser_open"),
                 fetch_hosts: self.fetch_hosts(run, grants),
+                fetch_beyond: self.fetch_beyond(run, grants),
                 session_hosts: grants.allows("browser_open").then(|| self.granted_hosts()),
                 // 파일 읽기·만들기(결정 0047)는 파일을 만들 수 있는 실행만.
                 files: grants.allows("file_create"),
@@ -294,6 +295,40 @@ impl ScriptAccess {
                 })
                 .unwrap_or_default(),
         )
+    }
+
+    /// 맡긴 작업의 실행이면(결정 0084) 위임 밖 호스트의 가져오기를 판정하는 문: 그 작업에만 허용한 호스트(한 번에
+    /// 묻기)와, 틀이 연 맡긴 작업의 읽기([`crate::delegation::task_read`]). 스크립트 안에서는 카드를 올리지 않는다.
+    pub(super) fn fetch_beyond(&self, run: &str, grants: Policy) -> Option<super::FetchBeyond> {
+        if grants.human {
+            return None;
+        }
+        {
+            let s = self.store.lock().ok()?;
+            crate::tasks::delegated_of_run(&s, run)?;
+        }
+        let (store, run) = (self.store.clone(), run.to_owned());
+        Some(super::FetchBeyond(Arc::new(move |host, url| {
+            use crate::delegation::TaskRead;
+            let Ok(s) = store.lock() else {
+                return Err("저장소를 쓸 수 없어 가져오지 않았다".to_owned());
+            };
+            if crate::bounds_request::site_granted(&s, &run, host) {
+                return Ok(());
+            }
+            match crate::delegation::task_read(&s, &run, host, url, Utc::now()) {
+                TaskRead::Open => Ok(()),
+                TaskRead::Blocked(why) => Err(format!(
+                    "{host}는 사용자가 위임한 사이트가 아니라 가져오지 않았다: {why}"
+                )),
+                TaskRead::Flagged(why) => Err(format!(
+                    "주소에 사용자 자료로 보이는 글({why})이 실려 있어 {host}에서 가져오지 않았다. 사용자의 자료는 사용자가 그 사이트에 보내라고 한 것만 싣는다. 꼭 필요하면 browser_open으로 연다(데몬이 사용자에게 카드로 묻는다)"
+                )),
+                TaskRead::Ask => Err(format!(
+                    "{host}는 사용자가 위임한 사이트가 아니라 사람 없는 실행에서는 가져오지 않는다(browser_open으로 열면 데몬이 사용자에게 카드로 묻는다)"
+                )),
+            }
+        })))
     }
 
     /// `skill_run`: 스킬의 스크립트를 선언한 도구로 돌린다. 쓴 기록과 상태(`skill:<이름>`)를 남긴다.
@@ -361,6 +396,7 @@ impl ScriptAccess {
                 declared: Some(tools),
                 fetch,
                 fetch_hosts: self.fetch_hosts(run, grants),
+                fetch_beyond: self.fetch_beyond(run, grants),
                 session_hosts,
                 files: grants.allows("file_create"),
                 // 스킬 스크립트는 선언한 가져오기로만 나간다.
@@ -983,6 +1019,7 @@ impl ScriptAccess {
             // 사람이 만든 루틴은 만들 때 정한 가져오기를 그대로 쓴다(결정 0025의 승인 카드). 목표 점검이 만든 것은
             // 사이트 위임만(결정 0032).
             fetch_hosts,
+            fetch_beyond: None,
             // 루틴(사람 없음)은 파일을 읽거나 만들지 않는다.
             files: false,
             // 바깥으로 직접 나가지 못한다(결정 0058: 통행증은 사람이 대화 중인 실행만).

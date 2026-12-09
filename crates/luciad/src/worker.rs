@@ -21,6 +21,8 @@ use crate::scheduler::{self, Clock, DueJob};
 
 /// 유휴 compact를 확인하는 주기.
 const IDLE_CHECK: Duration = Duration::from_secs(300);
+/// "카드 기다림"으로 선 작업을 이어 열지 보는 주기(결정 0084). 답이 오면 곧 이어 가게 짧게 둔다(저장소 조회 하나).
+const CARD_RESUME_TICK: Duration = Duration::from_secs(5);
 /// 감시 타이머 주기(결정 0036). 감시마다 간격은 따로 본다.
 const WATCH_TICK: Duration = Duration::from_secs(60);
 /// 숙고 확인 주기(결정 0078 A2-라). 꺼져 있으면 설정 하나만 읽는다.
@@ -162,6 +164,19 @@ pub async fn run_worker<R, C, S, F>(
     // 유휴 compact 확인 주기(결정 0004). 작업 큐 안에서 하므로 채팅·루틴과 겹치지 않는다.
     let mut tick = tokio::time::interval(IDLE_CHECK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // 카드 기다림으로 선 작업의 이어 열기(결정 0084): 큐 밖 전용 타이머. 큐가 긴 대화를 돌리는 동안에도 답이 온
+    // 작업을 곧 작업 줄에 넣는다(넣기만 하고 실행은 작업 줄이 한다).
+    let card_resumer = {
+        let engine = engine.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(CARD_RESUME_TICK);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                engine.resume_card_waits();
+            }
+        })
+    };
     // 반복 루틴(결정 0025): 스크립트는 큐 밖에서 돌고, Lucia를 깨울 일만 이 통로로 큐에 들어온다.
     let (wake_tx, mut wake_rx) = mpsc::unbounded_channel::<RoutineWake>();
     // 신호 2단계(결정 0031)가 큐 밖에서 끝나면 "지금" 것을 넘기러 큐로 돌아온다.
@@ -406,6 +421,7 @@ pub async fn run_worker<R, C, S, F>(
             }
         }
     }
+    card_resumer.abort();
     if let Some(w) = watcher {
         w.abort();
     }

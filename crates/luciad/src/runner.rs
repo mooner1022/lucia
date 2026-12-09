@@ -158,6 +158,10 @@ pub type RunSandboxes = Arc<Mutex<HashMap<String, String>>>;
 /// 180초 + 요청 본문 32KB마다 1초, 설정하면 10초~30분. 긴 생각은 머리 뒤의 본문이라 이 시간과 상관없다.
 /// 상주 세션의 큰 요청(그림이 쌓인 수백 KB)도 머리가 늦지 않게 넉넉히 90초로 둔다.
 const FIRST_BYTE_TIMEOUT_MS: &str = "90000";
+/// 맡긴 작업의 실행에서 MCP 도구 호출 하나가 답할 때까지의 한도(밀리초, 결정 0084). 데몬은 카드의 답을
+/// [`crate::asks::wait::CARD_WAIT`]만큼만 기다리므로 그보다 넉넉하면 된다. 실측(2026-12-09, Claude Code 2.1.325): 이 값이
+/// 없으면 60초에 "The operation timed out", 있으면 150초 걸린 호출의 결과가 돌아왔고, 소식 없이 300초를 넘기면 끊겼다.
+const CARD_WAIT_TOOL_TIMEOUT_MS: &str = "300000";
 
 impl ClaudeAgentRunner {
     /// 이 실행에 내장 도구를 여는가: 사람이 대화 중인 상주 VM의 실행만(결정 0059).
@@ -235,6 +239,14 @@ impl ClaudeAgentRunner {
         .to_vec();
         // 훅이 통과시킬 내장 도구(결정 0059). 훅은 이 값이 없으면 WebSearch만 통과시킨다.
         env.push(("LUCIA_BUILTIN_TOOLS".to_owned(), builtin.join(",")));
+        // 맡긴 작업은 도구 호출 안에서 카드의 답을 기다린다(결정 0084). HTTP MCP 요청은 기본 60초에 끊기므로
+        // 그 실행에만 한도를 늘린다(공식 문서 MCP_TOOL_TIMEOUT. 소식 없는 호출은 그래도 300초에 끊긴다).
+        if request.waits_for_cards() {
+            env.push((
+                "MCP_TOOL_TIMEOUT".to_owned(),
+                CARD_WAIT_TOOL_TIMEOUT_MS.to_owned(),
+            ));
+        }
         if let Some(native) = native {
             if let Some(file) = &native.env_file {
                 env.push(("CLAUDE_ENV_FILE".to_owned(), file.clone()));
@@ -1386,7 +1398,18 @@ mod tests {
             runner.command(&task_req, "tok", None).timeout,
             Duration::from_secs(1800)
         );
+        // 결정 0084: 맡긴 작업의 실행만 도구 호출 안에서 카드의 답을 기다리므로, 그 실행에만 MCP 호출 한도를 늘린다.
+        let waits = |r: &AgentRequest| {
+            runner
+                .env_for(r, "tok", None)
+                .into_iter()
+                .find(|(k, _)| k == "MCP_TOOL_TIMEOUT")
+                .map(|(_, v)| v)
+        };
+        assert_eq!(waits(&task_req).as_deref(), Some("300000"));
+        assert_eq!(waits(&request), None, "그 밖의 실행은 60초 그대로다");
         task_req.profile = RunProfile::TaskLimited;
+        assert_eq!(waits(&task_req), None, "스스로 만든 작업은 기다리지 않는다");
         task_req.budget_usd = Some(0.5);
         let quiet = runner.command(&task_req, "tok", None);
         assert_eq!(quiet.timeout, Duration::from_secs(900));

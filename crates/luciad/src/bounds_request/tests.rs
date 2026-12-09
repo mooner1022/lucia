@@ -17,8 +17,12 @@ use crate::bounds::{Gate, Item, Level};
 
 const TZ: chrono_tz::Tz = chrono_tz::Asia::Seoul;
 
+/// 사이트를 카드로 청하는 길을 보는 저장소: 맡긴 작업의 위임 밖 읽기(결정 0084)를 묻기로 내려 둔다. 기본 수준은
+/// [`delegated_tasks_read_sites_without_asking`]이 본다.
 fn store() -> Arc<Mutex<Store>> {
-    Arc::new(Mutex::new(Store::open_in_memory().unwrap()))
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    set_bound(&store, Item::BrowseTask, Level::Ask);
+    store
 }
 
 fn task(store: &Mutex<Store>, id: &str, initiator: Initiator) {
@@ -461,4 +465,53 @@ fn items_parse_by_id_or_label() {
     assert_eq!(widest(Item::CalendarDelete), Some(Level::Ask));
     assert_eq!(widest(Item::MemorySelf), Some(Level::Notify));
     assert_eq!(widest(Item::Speak), None);
+}
+
+/// 맡긴 작업(결정 0084): 틀의 기본 수준에서는 위임하지 않은 사이트를 청하지 않아도 읽으므로 묶음에서 빠진다(카드도,
+/// 한 번에 묻기의 한 번도 쓰지 않는다). 스스로 만든 작업은 예전대로 청한다. 막음이면 열 수 없다고 답한다.
+#[tokio::test]
+async fn delegated_tasks_read_sites_without_asking() {
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    task(&store, "task-fr1", Initiator::Human);
+    task(&store, "task-fr2", Initiator::Autonomous);
+    let (posts, mut posted) = mpsc::unbounded_channel();
+    let run = crate::tasks::new_run_id("task-fr1");
+    let out = ask(&store, &posts, &run, &args(&[("site", "shop.example.com")]));
+    assert!(
+        out.starts_with("청할 것이 없어 카드를 올리지 않았다"),
+        "{out}"
+    );
+    assert!(out.contains("맡긴 작업이라 묻지 않고 읽는다"), "{out}");
+    assert!(posted.try_recv().is_err(), "카드 없음");
+    // 틀 항목은 그대로 청한다(사이트만 빠진다).
+    set_bound(&store, Item::Notes, Level::Ask);
+    let out = ask(
+        &store,
+        &posts,
+        &run,
+        &args(&[("site", "shop.example.com"), ("item", "notes")]),
+    );
+    assert!(out.starts_with("카드 한 장으로 청했다"), "{out}");
+    assert!(!out.contains("① shop.example.com"), "{out}");
+    assert!(posted.try_recv().is_ok());
+    // 스스로 만든 조용한 작업은 예전대로 사이트를 카드로 청한다.
+    let quiet = crate::tasks::new_run_id("task-fr2");
+    let out = ask(
+        &store,
+        &posts,
+        &quiet,
+        &args(&[("site", "shop.example.com")]),
+    );
+    assert!(out.contains("① shop.example.com 읽기"), "{out}");
+    // 막음이면 청하지도 열지도 못한다.
+    task(&store, "task-fr3", Initiator::Human);
+    set_bound(&store, Item::BrowseTask, Level::Block);
+    let run = crate::tasks::new_run_id("task-fr3");
+    let out = ask(
+        &store,
+        &posts,
+        &run,
+        &args(&[("site", "other.example.com")]),
+    );
+    assert!(out.contains("막음이라 열 수 없다"), "{out}");
 }
