@@ -145,7 +145,6 @@
       {@render children?.()}
       <div class="footer">
         <span class="bud" aria-hidden="true"></span>
-        <p class="motto">구름처럼, 조용히 흐르고 달빛처럼, 은은히 비추며…</p>
         <p>{data.name} · 관리 페이지</p>
       </div>
     </main>
@@ -541,7 +540,7 @@
   .close:hover {
     background: var(--surface-3);
   }
-  /* 맺음: 꽃 한 송이와 양옆의 금선, 캐릭터 시트의 글귀. */
+  /* 맺음: 꽃 한 송이와 양옆의 금선. */
   .footer {
     display: flex;
     flex-direction: column;
@@ -561,11 +560,6 @@
     opacity: 0.55;
     -webkit-mask: url('./motif/blossom.svg') center / contain no-repeat;
     mask: url('./motif/blossom.svg') center / contain no-repeat;
-  }
-  .motto {
-    font-family: var(--font-display);
-    font-size: var(--fs-sm);
-    letter-spacing: 0.02em;
   }
   .bottom {
     position: fixed;

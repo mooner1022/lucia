@@ -18,7 +18,6 @@
     <div class="brand">
       <span class="mark"><Icon name="blossom" size="xl" /></span>
       <span class="name">{siteName()}</span>
-      <span class="motto">구름처럼, 조용히 흐르고<br />달빛처럼, 은은히 비추며…</span>
     </div>
     <h1 class={tone ?? ''}>{title}</h1>
     {@render children?.()}
@@ -93,12 +92,6 @@
     font-size: var(--fs-2xl);
     font-weight: 700;
     line-height: 1.2;
-    letter-spacing: 0.02em;
-  }
-  .motto {
-    color: var(--text-3);
-    font-family: var(--font-display);
-    font-size: var(--fs-sm);
     letter-spacing: 0.02em;
   }
   h1 {
