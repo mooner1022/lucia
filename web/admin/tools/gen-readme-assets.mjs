@@ -122,7 +122,6 @@ function banner(t, avatar) {
     .band { position: relative; padding: 11px 26px 11px 24px; border-radius: 999px; color: #fff; font-weight: 600; font-size: 22px;
       background: linear-gradient(120deg, ${t.band}, ${t.band2}); box-shadow: 0 8px 22px rgba(47, 63, 150, 0.28); }
     .band::after { content: ''; position: absolute; inset: 4px; border-radius: inherit; border: 1px solid ${t.line}; opacity: 0.55; }
-    .motto { font: 400 21px/1.5 'Gowun Batang', serif; color: ${t.text2}; letter-spacing: 0.01em; }
     .rule { display: flex; align-items: center; gap: 10px; width: 420px; }
     .rule svg { width: 18px; height: 18px; flex: none; }
     .rule i { flex: 1; height: 1px; background: linear-gradient(90deg, ${t.gold}, transparent); }
@@ -134,7 +133,6 @@ function banner(t, avatar) {
       <h1>Lucia</h1>
       <div class="rule"><svg viewBox="-12 -12 24 24">${blossom(t === THEMES.light ? t.band : '#a3b4ff')}</svg><i></i></div>
       <div class="band">홈서버에서 늘 켜 두는 한 사람용 개인 비서 에이전트</div>
-      <p class="motto">구름처럼, 조용히 흐르고 달빛처럼, 은은히 비추며…</p>
     </div>
   </div>`;
 }
