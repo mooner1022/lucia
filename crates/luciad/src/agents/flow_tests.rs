@@ -78,6 +78,11 @@ struct World {
 }
 
 fn world_with(runner: FakeRunner, agents: bool) -> World {
+    world_built(runner, agents, None)
+}
+
+/// `files_dir`을 주면 그 디렉터리에 파일 저장소를 붙인다(긴 보고를 파일로 남기는 길).
+fn world_built(runner: FakeRunner, agents: bool, files_dir: Option<std::path::PathBuf>) -> World {
     let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
     if agents {
         let s = store.lock().unwrap();
@@ -92,7 +97,7 @@ fn world_with(runner: FakeRunner, agents: bool) -> World {
     let clock = Arc::new(ManualClock::new(at()));
     let (task_tx, tasks) = mpsc::unbounded_channel();
     let (card_tx, cards) = mpsc::unbounded_channel();
-    let engine = Engine::new(
+    let mut engine = Engine::new(
         EngineConfig::for_tests(),
         store.clone(),
         runner.clone(),
@@ -103,6 +108,13 @@ fn world_with(runner: FakeRunner, agents: bool) -> World {
     .with_approvals(card_tx)
     .with_task_jobs(task_tx)
     .with_agent_rooms(Some(access.clone()));
+    if let Some(dir) = files_dir {
+        engine = engine.with_files(Arc::new(crate::files::FileStore::new(
+            dir,
+            reqwest::Client::new(),
+            store.clone(),
+        )));
+    }
     World {
         engine: Arc::new(engine),
         runner,
@@ -294,6 +306,88 @@ fn without_other_agents_nothing_changes() {
         block.contains("스카우트") && block.contains("scout"),
         "{block}"
     );
+}
+
+/// 긴 보고(2026-12-09: 8KB에서 잘리던 것): 예전 상한을 넘어도 상한 안이면 그대로 남는다. 상한을 넘으면 전체 글을
+/// 파일로 붙이고 본문은 앞부분과 그 파일을 알리는 끝 글이다. 파일 저장소가 없으면 저장소가 끝을 자른다.
+#[tokio::test]
+async fn a_long_report_stays_whole_or_spills_into_a_file() {
+    use lucia_store::{AGENT_MESSAGE_MAX_BYTES, AGENT_MESSAGE_TRUNCATED};
+    let dir = std::env::temp_dir().join(format!("lucia-rooms-files-{}", uuid::Uuid::new_v4()));
+    let w = world_built(FakeRunner::default(), true, Some(dir.clone()));
+
+    // 한글 5,000자(15KB): 그대로.
+    let (id, _) = open(&w, "scout", "assign", "human_chat", "resident");
+    let whole = "가".repeat(5000);
+    w.runner.then_agent(said(&whole, ReportStatus::Done));
+    w.engine.run_agent_job(&id).await.unwrap();
+    let m = last(&w, &id);
+    assert_eq!(
+        (m.kind.as_str(), m.body.as_str()),
+        ("report", whole.as_str())
+    );
+    assert!(m.files.is_empty());
+
+    // 상한을 넘는 글: 전체는 파일에, 본문은 앞부분 + 안내.
+    let (id, _) = open(&w, "scout", "assign", "human_chat", "resident");
+    let long = format!("{}끝", "나".repeat(AGENT_MESSAGE_MAX_BYTES / 3 + 10));
+    let mut out = said(&long, ReportStatus::Done);
+    out.response.reports[0].attachments = vec!["f_made".into()];
+    w.runner.then_agent(out);
+    w.engine.run_agent_job(&id).await.unwrap();
+    let m = last(&w, &id);
+    assert_eq!(m.files.len(), 2, "에이전트가 붙인 파일 뒤에 전체 글");
+    assert_eq!(m.files[0], "f_made");
+    let tail = format!("\n…(잘림: 전체 글은 붙인 파일 {}에 있다)", m.files[1]);
+    assert!(m.body.len() <= AGENT_MESSAGE_MAX_BYTES && m.body.ends_with(&tail));
+    assert!(m.body.starts_with("나나"));
+    let files = w.engine.files().unwrap();
+    let f = files.get(&m.files[1]).expect("전체 글 파일");
+    assert_eq!(f.name, format!("보고-{id}-01.md"));
+    assert_eq!(String::from_utf8(files.read(&f).unwrap()).unwrap(), long);
+    // Lucia를 깨우는 글에 그 파일이 보인다.
+    let r = room(&w, &id);
+    let wrapped = rooms::wrap(&w.store.lock().unwrap(), &r, &m);
+    assert!(wrapped.contains(&format!("파일: f_made, {}", m.files[1])));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // 파일 저장소가 없으면 예전처럼 끝을 자른다.
+    let w = world();
+    let (id, _) = open(&w, "scout", "assign", "human_chat", "resident");
+    w.runner.then_agent(said(&long, ReportStatus::Done));
+    w.engine.run_agent_job(&id).await.unwrap();
+    let m = last(&w, &id);
+    assert!(m.files.is_empty() && m.body.ends_with(AGENT_MESSAGE_TRUNCATED));
+    assert!(m.body.len() <= AGENT_MESSAGE_MAX_BYTES);
+}
+
+/// 에이전트에게 가는 새 말은 줄이지 않는다: 4,000자를 넘는 맡긴 글도 끝(끝났다고 볼 기준)까지 간다.
+#[tokio::test]
+async fn a_long_instruction_reaches_the_agent_whole() {
+    let w = world();
+    let (id, _) = open(&w, "scout", "assign", "human_chat", "resident");
+    let extra = format!("{}\n\n끝났다고 볼 기준: 표 하나", "조".repeat(4200));
+    w.store
+        .lock()
+        .unwrap()
+        .add_agent_message(
+            &NewAgentMessage {
+                room: &id,
+                sender: "lucia",
+                recipient: Some("scout"),
+                kind: "message",
+                body: &extra,
+                files: &[],
+                run_id: Some("chat-1"),
+                external: false,
+            },
+            w.clock.now(),
+        )
+        .unwrap();
+    w.runner.then_agent(said("했다", ReportStatus::Done));
+    w.engine.run_agent_job(&id).await.unwrap();
+    let reqs = w.runner.agent_requests.lock().unwrap().clone();
+    assert!(reqs[0].0.prompt.contains("끝났다고 볼 기준: 표 하나"));
 }
 
 /// 맡긴 일: 차례 한 번 → 보고 → 상주로 깨움 → Lucia가 사용자에게 전함 → 작업 "보고함" + 완료 확인 카드, 방 닫힘.

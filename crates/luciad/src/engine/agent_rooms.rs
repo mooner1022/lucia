@@ -11,8 +11,8 @@ use chrono::{DateTime, Duration, Utc};
 use lucia_core::{ConversationId, TaskStatus};
 use lucia_runner::FailKind;
 use lucia_store::{
-    AgentRoom, EpisodeKind, MAIN_AGENT, NewAgentMessage, NewEpisode, Origin, Schedule,
-    ScheduleKind, Store,
+    AGENT_MESSAGE_MAX_BYTES, AgentRoom, EpisodeKind, MAIN_AGENT, NewAgentMessage, NewEpisode,
+    Origin, Schedule, ScheduleKind, Store, clip_agent_message_to,
 };
 use uuid::Uuid;
 
@@ -312,6 +312,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             body.push_str(d);
         }
         let body = crate::mask::global().mask(&body);
+        let mut files = report.attachments.clone();
+        let body = self.spill_long_report(body, &mut files, &last_run, finished);
         let msg = {
             let store = self.store();
             let id = store.add_agent_message(
@@ -321,7 +323,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     recipient: Some(MAIN_AGENT),
                     kind,
                     body: &body,
-                    files: &report.attachments,
+                    files: &files,
                     run_id: Some(&last_run),
                     external: true,
                 },
@@ -389,6 +391,36 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let room = self.store().agent_room(room_id)?.unwrap_or(room);
         self.wake_lucia(&room, msg).await;
         Ok(())
+    }
+
+    /// 본문 상한을 넘는 보고는 전체 글을 파일로 남겨 말에 붙이고, 본문은 앞부분과 그 파일을 알리는 끝 글로 줄인다
+    /// (계획서 4.8 "넘는 것은 파일로 붙인다"). 파일을 만들 수 없으면(파일 저장소 없음, 1 MB 넘음) 그대로 돌려주고
+    /// 저장소가 끝을 자른다.
+    fn spill_long_report(
+        &self,
+        body: String,
+        files: &mut Vec<String>,
+        run_id: &str,
+        now: DateTime<Utc>,
+    ) -> String {
+        if body.len() <= AGENT_MESSAGE_MAX_BYTES {
+            return body;
+        }
+        let Some(store) = self.files() else {
+            return body;
+        };
+        let name = format!("보고-{}.md", run_id.trim_start_matches("agent-"));
+        match store.create(&name, &body, Some(run_id), now) {
+            Ok(file) => {
+                let tail = format!("\n…(잘림: 전체 글은 붙인 파일 {}에 있다)", file.id);
+                files.push(file.id);
+                clip_agent_message_to(&body, &tail)
+            }
+            Err(err) => {
+                tracing::warn!(%err, run = run_id, bytes = body.len(), "긴 보고를 파일로 남기지 못해 끝을 자른다");
+                body
+            }
+        }
     }
 
     /// 상대 에이전트를 한 번 돌리고 원장에 남긴다. 도는 동안은 멈출 수 있게 적어 둔다.

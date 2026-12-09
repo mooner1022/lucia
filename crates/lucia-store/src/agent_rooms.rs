@@ -9,7 +9,11 @@ use rusqlite::{OptionalExtension as _, params};
 use crate::{Result, Store, StoreError, parse_opt_ts, parse_ts, ts};
 
 /// 말 본문의 상한(바이트). 넘으면 잘라 끝에 [`TRUNCATED`]를 붙인다.
-pub const AGENT_MESSAGE_MAX_BYTES: usize = 8 * 1024;
+///
+/// 8KB였다(마이그레이션 0055의 주석). 한글은 글자당 3바이트라 2,700자쯤에서 에이전트의 보고가 잘려 32KB로 올렸다
+/// (2026-12-09). 본문은 도구 결과로도 Lucia에게 가므로(`agent_ask`·`agent_result`) 더 올릴 때는 하네스의 도구
+/// 결과 상한을 본다. 이것을 넘는 에이전트의 보고는 데몬이 전체 글을 파일로 붙인다([`clip_agent_message_to`]).
+pub const AGENT_MESSAGE_MAX_BYTES: usize = 32 * 1024;
 /// 잘린 본문 끝에 붙는 글.
 pub const TRUNCATED: &str = "…(잘림)";
 /// 끝난 방의 상태. 끝난 방은 다시 열지 않는다.
@@ -172,14 +176,20 @@ fn message_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Result<AgentMessa
 
 /// 본문을 상한 안으로 자른다(글자 경계에서).
 pub fn clip_agent_message(body: &str) -> String {
+    clip_agent_message_to(body, TRUNCATED)
+}
+
+/// 상한을 넘는 본문을 잘라 끝에 `tail`을 붙인다(합쳐서 상한 안). 넘지 않으면 그대로다. 데몬이 전체 글을 파일로
+/// 남겼을 때 그 파일을 알리는 끝 글을 붙이는 데 쓴다.
+pub fn clip_agent_message_to(body: &str, tail: &str) -> String {
     if body.len() <= AGENT_MESSAGE_MAX_BYTES {
         return body.to_owned();
     }
-    let mut end = AGENT_MESSAGE_MAX_BYTES - TRUNCATED.len();
+    let mut end = AGENT_MESSAGE_MAX_BYTES.saturating_sub(tail.len());
     while !body.is_char_boundary(end) {
         end -= 1;
     }
-    format!("{}{TRUNCATED}", &body[..end])
+    format!("{}{tail}", &body[..end])
 }
 
 impl Store {
@@ -804,7 +814,7 @@ mod tests {
                 at(9, 1),
             )
             .unwrap();
-        let long = "가".repeat(5000);
+        let long = "가".repeat(AGENT_MESSAGE_MAX_BYTES / 3 + 1);
         let second = store
             .add_agent_message(&say("r1", "scout", "report", &long), at(9, 2))
             .unwrap();
@@ -847,6 +857,15 @@ mod tests {
             at(9, 3)
         );
         assert_eq!(clip_agent_message("짧다"), "짧다");
+        // 예전 상한(8KB)을 넘는 글(한글 5,000자 = 15KB)은 그대로 남는다.
+        let whole = "가".repeat(5000);
+        assert_eq!(clip_agent_message(&whole), whole);
+        // 끝 글을 골라 자르기: 글자 경계에서 자르고, 합쳐서 상한 안이다. 넘지 않는 글에는 붙이지 않는다.
+        let tail = "…(잘림: 전체 글은 붙인 파일 f_1에 있다)";
+        let clipped = clip_agent_message_to(&long, tail);
+        assert!(clipped.len() <= AGENT_MESSAGE_MAX_BYTES && clipped.ends_with(tail));
+        assert!(clipped.len() > AGENT_MESSAGE_MAX_BYTES - 3);
+        assert_eq!(clip_agent_message_to(&whole, tail), whole);
     }
 
     #[test]

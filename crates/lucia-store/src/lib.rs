@@ -65,7 +65,7 @@ pub use agenda::{
 };
 pub use agent_rooms::{
     AGENT_MESSAGE_MAX_BYTES, AgentMessage, AgentRoom, NewAgentMessage, NewAgentRoom, ROOM_FINAL,
-    ROOM_OPEN, TRUNCATED as AGENT_MESSAGE_TRUNCATED, clip_agent_message,
+    ROOM_OPEN, TRUNCATED as AGENT_MESSAGE_TRUNCATED, clip_agent_message, clip_agent_message_to,
 };
 pub use agents::{AgentError, AgentIntro, AgentRow, MAIN_AGENT, MAX_AGENTS};
 pub use approvals::{Activity, Approval, ApprovalStatus, Decided, NewApproval};

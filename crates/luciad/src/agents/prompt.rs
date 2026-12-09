@@ -94,7 +94,9 @@ pub fn turn_prompt(store: &Store, room: &AgentRoom, rank: Rank, lost: bool) -> (
     };
     let _ = writeln!(out, "새 말:");
     for m in fresh.iter().filter(|m| m.sender != room.agent) {
-        let _ = writeln!(out, "{}", line(store, m, 4000));
+        // 새 말은 줄이지 않는다(저장소의 본문 상한 안이다). 맡긴 글은 제목 + brief(4,000자) + 끝났다고 볼 기준이라
+        // 4,000자에서 자르면 끝의 기준이 소리 없이 빠진다.
+        let _ = writeln!(out, "{}", line(store, m, usize::MAX));
     }
     out.push_str("</room>\n");
     let ask = match (room.kind.as_str(), rank) {
