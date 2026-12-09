@@ -284,6 +284,8 @@ pub struct DueState {
     pub asleep: bool,
     /// 사용자가 자리에 온 때(지금 Available일 때만).
     pub present_since: Option<DateTime<Utc>>,
+    /// 밤([`chat_night`]): 대화가 조용해진 깨움만으로는 턴을 돌지 않는다.
+    pub night: bool,
 }
 
 /// "지금 깰까"의 답.
@@ -326,10 +328,13 @@ pub fn due(now: DateTime<Utc>, p: &Params, s: &DueState, waiting: &[PonderWake])
     }
     // 대화가 조용해진 깨움(`chat`)은 혼자면 180분 모은다(셋·자리에 옴으로 당기지 않는다). 다른 깨움이 있으면 그
     // 깨움의 모으는 시간을 따르고, 대화는 같은 턴에 함께 실린다(셋에는 센다).
-    if waiting
-        .iter()
-        .filter(|w| w.kind == CHAT_KIND)
-        .any(|w| now - w.at >= Duration::minutes(CHAT_ALONE_MINUTES))
+    // 밤에는 대화만으로 돌지 않는다: 밤 대화 뒤 180분은 새벽이라 그 턴이 할 일이 없었다(운영 2026-12-03~09: 네 턴
+    // 모두 빈손). 아침의 마디나 다른 깨움의 턴에 함께 실린다.
+    if !s.night
+        && waiting
+            .iter()
+            .filter(|w| w.kind == CHAT_KIND)
+            .any(|w| now - w.at >= Duration::minutes(CHAT_ALONE_MINUTES))
     {
         return Due::Run;
     }
@@ -339,7 +344,11 @@ pub fn due(now: DateTime<Utc>, p: &Params, s: &DueState, waiting: &[PonderWake])
         .map(|w| w.at)
         .min()
     else {
-        return Due::Wait("대화만 기다린다(180분 모은다)");
+        return Due::Wait(if s.night {
+            "밤에는 대화만으로 깨지 않는다(아침의 마디와 함께)"
+        } else {
+            "대화만 기다린다(180분 모은다)"
+        });
     };
     if now - oldest >= batch_window(p.batch_minutes, s.streak)
         || waiting.len() >= BATCH_COUNT
@@ -907,6 +916,15 @@ pub fn morning_fallback_due(local: NaiveTime) -> bool {
     local >= from && local < until
 }
 
+/// 대화가 조용해진 깨움에게 밤인가(현지 시각): 날이 바뀐 뒤 아침의 마디가 돌기 전. 아침의 마디가 돌지 않는
+/// 날(브리핑도 데몬도 꺼져 있었다)에는 그 마디가 늦어도 돌았을 09:30에 끝난다. 사용자가 정한 방해 금지 시간과는
+/// 따로다(그 시간에는 급한 것 말고 모든 턴이 선다).
+pub fn chat_night(local: NaiveTime, morning_done: bool) -> bool {
+    let until = NaiveTime::from_hms_opt(MORNING_FALLBACK, MORNING_FALLBACK_MINUTES, 0)
+        .unwrap_or(NaiveTime::MIN);
+    !morning_done && local < until
+}
+
 /// 오늘 돈 마디(`ponder.nodes`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Nodes {
@@ -1140,6 +1158,25 @@ mod tests {
             due(now, &on(), &came, &[chat(30)]),
             Due::Wait("대화만 기다린다(180분 모은다)")
         );
+        // 밤에는 180분이 지나도 대화만으로 돌지 않는다. 다른 깨움(아침의 마디)이 오면 함께 간다.
+        let night = DueState {
+            night: true,
+            ..DueState::default()
+        };
+        assert_eq!(
+            due(now, &on(), &night, &[chat(400), chat(200)]),
+            Due::Wait("밤에는 대화만으로 깨지 않는다(아침의 마디와 함께)")
+        );
+        let with_node = [chat(400), w("node", now, false)];
+        assert_eq!(due(now, &on(), &night, &with_node), Due::Run);
+        // 밤: 날이 바뀐 뒤 아침의 마디가 돌기 전, 늦어도 09:30까지.
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert!(chat_night(t(0, 0), false));
+        assert!(chat_night(t(4, 45), false));
+        assert!(chat_night(t(9, 29), false));
+        assert!(!chat_night(t(9, 30), false));
+        assert!(!chat_night(t(7, 40), true));
+        assert!(!chat_night(t(23, 59), false));
         // 다른 깨움이 있으면 그 깨움의 15분을 따르고 대화는 함께 간다.
         let with_gate = [chat(100), w("gate", now - Duration::minutes(14), false)];
         assert_eq!(due(now, &on(), &s, &with_gate), Due::Wait("모으는 중"));

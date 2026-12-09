@@ -1972,6 +1972,9 @@ fn agent_files(files: Option<Vec<String>>) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+/// 목록만 보이는 실행이 도구를 불렀을 때의 답.
+pub const LIST_ONLY_REFUSAL: &str = "이 실행은 세션 정리라 도구를 부르지 못한다.";
+
 fn grants_of(parts: &Parts) -> RunGrants {
     parts
         .extensions
@@ -8059,6 +8062,14 @@ impl ServerHandler for LuciaMcp {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        // 목록만 보이는 실행(세션 정리, 결정 0004)은 아무것도 부르지 못한다: 도구마다의 범위 검사에 닿기 전에 막는다.
+        if context
+            .extensions
+            .get::<Parts>()
+            .is_some_and(|p| grants_of(p).list_only())
+        {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(LIST_ONLY_REFUSAL)]).into());
+        }
         let request = if request.name == crate::tools::CALL_TOOL {
             match self.resolve_call(context.extensions.get::<Parts>(), request) {
                 Ok(r) => r,
@@ -10334,6 +10345,61 @@ mod tests {
         assert!(out.contains("조용한 작업을 만들었다"), "{out}");
         let id = job_rx.try_recv().unwrap().id;
         assert!(store.lock().unwrap().task(&id).unwrap().unwrap().tainted);
+    }
+
+    /// 세션 정리(결정 0004 "정리 실행의 캐시"): 앞 실행과 같은 도구 목록을 보되(이름·설명·순서까지) 찾기로도 아무것도
+    /// 열리지 않는다. 호출은 [`LuciaMcp::call_tool`]의 맨 앞에서 거절한다.
+    #[test]
+    fn compact_runs_list_the_same_tools_as_the_run_before_and_open_none() {
+        use crate::agent::ToolShape;
+        use crate::tools::Group;
+        let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+        let (mcp, _jobs, _notes, _stops) = quiet_server(&store);
+        let listed = |g: &RunGrants| serde_json::to_string(&mcp.listed_tools_for(g)).unwrap();
+        let chat = RunProfile::Chat.grants();
+        for (before, shape) in [
+            // Code mode 대화에 다른 에이전트가 있을 때.
+            (
+                chat.with(Group::Repl).with(Group::Agents),
+                ToolShape {
+                    native: true,
+                    repl: true,
+                    agents: true,
+                },
+            ),
+            // Code mode가 꺼진 대화.
+            (
+                chat,
+                ToolShape {
+                    native: true,
+                    repl: false,
+                    agents: false,
+                },
+            ),
+            // 사람 없는 실행(브리핑·후속 조치)에 다른 에이전트가 있을 때.
+            (
+                RunProfile::Background.grants().with(Group::Agents),
+                ToolShape {
+                    native: false,
+                    repl: false,
+                    agents: true,
+                },
+            ),
+        ] {
+            let compact = RunProfile::Compact(shape).grants();
+            assert_eq!(listed(&compact), listed(&before), "{shape:?}");
+            assert!(compact.list_only());
+            let found = crate::toolsearch::search(
+                &mcp.tool_router.list_all(),
+                &compact,
+                Some("메일"),
+                None,
+            );
+            assert!(
+                found.starts_with("이 실행에서 쓸 수 있는 맞는 도구가 없다"),
+                "찾기로도 열리지 않는다: {found}"
+            );
+        }
     }
 
     /// 숙고(결정 0078 A2-라): 숙고 실행만 ponder_next를 바로 보고 부른다. 브라우저·코드 같은 도구는 없다. 다른 실행의

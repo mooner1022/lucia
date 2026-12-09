@@ -43,9 +43,10 @@ briefing = "sonnet"
 # 상주 세션은 교대 대신 compact로 줄인다(결정 0004). 실행 뒤 컨텍스트가 compact_context_tokens를 넘거나,
 # idle_compact_minutes 동안 조용하고 idle_compact_min_tokens를 넘으면 /compact 한다.
 # 창은 100만 토큰이지만, 1시간 넘게 쉬면 캐시가 사라져 첫 메시지가 컨텍스트 전체를 다시 쓴다(결정 0004 "기준값 조정").
+# idle_compact_minutes는 캐시 유지 시간(1시간)보다 짧게 둔다: 정리 요청이 캐시를 읽는다(결정 0004 "정리 실행의 캐시").
 compaction = true
 compact_context_tokens = 200000
-idle_compact_minutes = 60
+idle_compact_minutes = 50
 idle_compact_min_tokens = 100000
 # compact가 듣지 않을 때의 안전 상한(넘으면 새 세션). compact_context_tokens보다 커야 한다(아니면 설정 거부).
 # rotate_after_days는 compaction = false일 때만 쓴다.

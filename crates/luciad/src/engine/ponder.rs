@@ -540,6 +540,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         } else {
             None
         };
+        let morning_done = pd::nodes(&store, &today)
+            .done
+            .iter()
+            .any(|n| n == pd::NODE_MORNING);
         DueState {
             blocked,
             last_end,
@@ -547,6 +551,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             turns_today: pd::day(&store, &today).turns,
             asleep,
             present_since,
+            night: pd::chat_night(now.with_timezone(&tz).time(), morning_done),
         }
     }
 

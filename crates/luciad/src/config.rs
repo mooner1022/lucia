@@ -546,8 +546,10 @@ fn default_compact_tokens() -> u64 {
     200_000
 }
 
+/// 캐시 유지 시간(1시간)보다 짧게 둔다: 정리 요청이 캐시를 읽게(60분이면 캐시가 사라진 직후에 맥락 전체를 캐시
+/// 없이 읽었다, 결정 0004 "정리 실행의 캐시"). 작업자가 5분마다 보므로 50~55분에 돈다.
 fn default_idle_compact_minutes() -> i64 {
-    60
+    50
 }
 
 fn default_idle_compact_min_tokens() -> u64 {

@@ -179,8 +179,25 @@ impl ClaudeAgentRunner {
         } else {
             Vec::new()
         };
-        if self.native_for(request).is_some() {
+        if self.native_for(request).is_some() || self.lists_native(request) {
             builtin.extend(CHAT_TOOLS.iter().map(|t| (*t).to_owned()));
+        }
+        builtin
+    }
+
+    /// 세션 정리(결정 0004)가 대화 실행 뒤에 돈다: 내장 도구를 목록(`--tools`)에만 둔다. 허용 목록과 훅이 통과시킬
+    /// 이름(`LUCIA_BUILTIN_TOOLS`)에는 넣지 않아 부르지 못한다.
+    fn lists_native(&self, request: &AgentRequest) -> bool {
+        self.native.is_some()
+            && request.target.is_none()
+            && matches!(request.profile, RunProfile::Compact(shape) if shape.native)
+    }
+
+    /// 이 실행이 부를 수 있는 내장 도구(훅에 알리는 이름): 목록에만 둔 것([`Self::lists_native`])은 뺀다.
+    fn callable_builtin(&self, request: &AgentRequest) -> Vec<String> {
+        let mut builtin = self.builtin_for(request);
+        if self.lists_native(request) {
+            builtin.retain(|t| !CHAT_TOOLS.contains(&t.as_str()));
         }
         builtin
     }
@@ -193,7 +210,7 @@ impl ClaudeAgentRunner {
         proxy: Option<&str>,
     ) -> Vec<(String, String)> {
         let native = self.native_for(request);
-        let builtin = self.builtin_for(request);
+        let builtin = self.callable_builtin(request);
         let mut env: Vec<(String, String)> = [
             ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
             // 2분 넘은 MCP 호출이 백그라운드로 넘어가 -p에서 결과를 잃지 않게(문서, PoC P6).
@@ -252,8 +269,8 @@ impl ClaudeAgentRunner {
         cmd.restricted = true;
         cmd.tools = Some(builtin);
         cmd.allowed_tools = allowed_tools_for(&request.grants(), self.web_search);
-        // Code mode 세션의 대화(결정 0070): 실행 도구와 이어 기다리기.
-        if request.grants().has_group(crate::tools::Group::Repl) {
+        // Code mode 세션의 대화(결정 0070): 실행 도구와 이어 기다리기. 세션 정리는 목록만 같고 허용하지 않는다.
+        if request.grants().has_group(crate::tools::Group::Repl) && !request.grants().list_only() {
             for t in [crate::repl::TOOL, crate::repl::WAIT_TOOL] {
                 cmd.allowed_tools
                     .push(format!("mcp__{MCP_SERVER_NAME}__{t}"));
@@ -384,7 +401,8 @@ impl AgentRunner for ClaudeAgentRunner {
         let proxy = pass.as_ref().map(|(p, daemon)| p.proxy_url(daemon));
         let mut cmd = self.command(&request, &token, proxy.as_deref());
         // Code mode 세션의 대화(결정 0070): 프로그램의 셸·훅이 이 실행과 같은 환경으로 돌게 맥락을 적는다.
-        let code_mode = request.grants().has_group(crate::tools::Group::Repl);
+        let code_mode =
+            request.grants().has_group(crate::tools::Group::Repl) && !request.grants().list_only();
         if let (Some(repl), true) = (&self.repl, code_mode) {
             repl.register_run(
                 &request.run_id,
@@ -1405,6 +1423,44 @@ mod tests {
             !chat_joined.contains("HTTPS_PROXY") && !chat_joined.contains("WebFetch"),
             "claude 자신의 프록시는 건드리지 않는다"
         );
+        // 결정 0004(정리 실행의 캐시): 대화 뒤의 세션 정리는 대화와 같은 내장 도구 목록을 보이되(요청의 맨 앞이 같게),
+        // 허용 목록·훅·쉘 환경·통행증에는 아무것도 주지 않는다.
+        let mut compact_req = request.clone();
+        compact_req.profile = RunProfile::Compact(crate::agent::ToolShape {
+            native: true,
+            repl: true,
+            agents: true,
+        });
+        let compact = runner.command(
+            &compact_req,
+            "tok",
+            Some("http://lucia:pass@host.docker.internal:47812"),
+        );
+        assert_eq!(compact.timeout, Duration::from_secs(30));
+        let compact_args = compact.args();
+        let compact_joined = compact_args.join(" ");
+        let i = compact_args.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(
+            compact_args[i + 1],
+            "WebSearch,Bash,Read,Edit,Write,Glob,Grep",
+            "목록은 대화와 같다"
+        );
+        assert!(
+            !compact_args.iter().any(|a| a == "--allowedTools"),
+            "허용한 도구가 없다: {compact_joined}"
+        );
+        assert!(
+            compact_joined.contains("-e LUCIA_BUILTIN_TOOLS=WebSearch ")
+                && !compact_joined.contains("CLAUDE_ENV_FILE")
+                && !compact_joined.contains("LUCIA_PROXY")
+                && !compact_joined.contains("LUCIA_RUN_TOKEN"),
+            "훅은 쉘·파일 도구를 통과시키지 않고, 쉘 환경·통행증·승인 창구도 없다: {compact_joined}"
+        );
+        // 사람 없는 실행 뒤의 정리는 그 실행과 같은 목록이다.
+        compact_req.profile = RunProfile::Compact(crate::agent::ToolShape::default());
+        let plain = runner.command(&compact_req, "tok", None).args();
+        let i = plain.iter().position(|a| a == "--tools").unwrap();
+        assert_eq!(plain[i + 1], "WebSearch");
         // 통행증이 없으면(끔, 엄격, 나가는 글 막기) 쉘은 열리되 바깥에 나가지 못한다.
         assert!(
             !runner

@@ -1286,11 +1286,21 @@ async fn big_context_is_compacted_in_place_and_summary_is_kept() {
     let req = w.runner.requests.lock().unwrap().last().cloned().unwrap();
     assert!(req.prompt.starts_with("/compact "), "{}", req.prompt);
     assert!(req.prompt.contains("외부 자료"), "출처 지시");
-    assert_eq!(
-        req.profile,
-        RunProfile::Background,
-        "compact는 발송 요청을 못 한다"
+    // 정리는 앞 실행(대화)과 같은 도구 목록을 보이되(캐시를 읽게, 결정 0004) 아무 도구도 부르지 못한다.
+    let chat = {
+        let all = w.runner.requests.lock().unwrap();
+        all[all.len() - 2].clone()
+    };
+    assert_eq!(chat.profile, RunProfile::Chat);
+    assert_eq!(req.profile, RunProfile::Compact(chat.shape()));
+    assert!(chat.shape().native, "대화의 내장 도구가 목록에 있다");
+    let g = req.grants();
+    assert!(g.list_only());
+    assert!(
+        crate::tools::TOOLS.iter().all(|t| !g.allows(t.name)),
+        "compact는 발송 요청도, 다른 어떤 도구도 못 쓴다"
     );
+    assert_eq!(g.tool_names().count(), 0);
     assert_eq!(
         req.session,
         SessionStart::Resume(before.id.parse().unwrap())
