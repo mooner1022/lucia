@@ -304,6 +304,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 crate::ponder::Etiquette::Wait(why) => {
                     waiting.get_or_insert(why);
                 }
+                // 보내기 직전에 앞서 오간 말과 맞춰 본다(결정 0085). 어긋나면 보내지 않고 다음 숙고 턴을 깨운다.
+                crate::ponder::Etiquette::Send if self.gate_speech(&t).await => {}
                 crate::ponder::Etiquette::Send => match self.say_speech(&t).await {
                     // 메신저가 없으면 다른 말도 못 보낸다.
                     Ok(Delivered::Waiting(why)) => {

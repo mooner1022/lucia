@@ -342,22 +342,32 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         } else {
             RunProfile::Followup
         };
-        let prompt = {
+        // 저장소 잠금을 쥐기 전에 읽는다(`notify_target`도 저장소를 잠근다).
+        let owner_room = self.notify_target();
+        let (prompt, handoff) = {
             let store = self.store();
             let memories = store.memories()?;
             let skills = store.skills(&[])?;
             let open = store.open_followups()?;
             let memo = rules::wake_memo(&r, tz, now);
+            // 숙고가 먼저 건 말(결정 0085): 1:1 대화로 갈 때만.
+            let (spoken, handoff) =
+                if crate::said::private_room(&store, &notify, owner_room.as_ref()) {
+                    crate::said::report_spoken(&store, tz, now)
+                } else {
+                    (String::new(), None)
+                };
             let data = rules::wake_data(&w.note, &w.data)
                 .map(|d| format!("{d}\n\n"))
                 .unwrap_or_default();
-            ContextBuilder::new(tz, self.cfg.budget, now)
+            let prompt = ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
                 .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::agenda::context_block(&store, tz, now).unwrap_or_default())
                 .skills(&skills)
                 .block(&crate::delegation::context_block(&store, now))
                 .block(&crate::goals::context_block(&store, now, tz))
+                .block(&spoken)
                 .block(&super::bounds_block(&store, tz, None, profile, false, now))
                 .block(&crate::lessons::block_for(
                     &store,
@@ -372,7 +382,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     &memo,
                     &data,
                     &super::agenda_guide(&store, ROUTINE_INSTRUCTIONS),
-                )
+                );
+            (prompt, handoff)
         };
         let first_id = format!("routine-{}", Uuid::new_v4().simple());
         crate::runctx::register(
@@ -428,6 +439,17 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .await?;
             (run_id, response, finished) = (nudge_id, resp, fin);
         }
+        // 보내기 전에 앞서 오간 말과 맞춰 본다(결정 0085).
+        (run_id, response, finished) = self
+            .gate_report(
+                "routine",
+                session.id(),
+                run_id,
+                response,
+                finished,
+                self.models.chat(),
+            )
+            .await;
         let Some(report) = response.single_report() else {
             let why = failure_reason(&response);
             let _ = self.store().record_routine_wake(
@@ -456,6 +478,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 finished,
                 tz,
             );
+        }
+        // 조용히 끝나도 세션은 `<spoken>`을 보았다.
+        if let Some(h) = &handoff {
+            crate::ponder::mark_handed(&self.store(), h, finished);
         }
         if summary.is_empty() || summary == "-" {
             let _ = self

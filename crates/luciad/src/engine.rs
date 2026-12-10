@@ -695,10 +695,10 @@ struct SessionSeen {
     blocks: crate::context::Seen,
     /// (지침 전체의 지문, 그 뒤로 핵심만 실은 턴 수).
     instructions: Option<(u64, u32)>,
-    /// 이번 요청의 `<spoken>`에 실은 마지막 말(결정 0078 A2-라). 저장하지 않는다: 실행이 성공하면
-    /// `ponder.handed`로 옮긴다.
+    /// 이번 요청의 `<spoken>`에 실은 것(결정 0078 A2-라·0085). 저장하지 않는다: 실행이 성공하면
+    /// `ponder.handed`·`ponder.reacted`로 옮긴다.
     #[serde(skip)]
-    spoken: Option<crate::ponder::SpokenMark>,
+    spoken: Option<crate::ponder::Handoff>,
 }
 
 const SEEN_KEY: &str = "context.seen";
@@ -1451,8 +1451,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             Some(report) => {
                 // 대화가 <spoken>의 말을 보았다(결정 0078 A2-라): 넘긴 것으로 적는다. 실패한 실행은 적지 않아 다음 요청에
                 // 다시 실린다.
-                if let Some(last) = seen.spoken {
-                    crate::ponder::mark_handed(&self.store(), last, finished);
+                if let Some(handoff) = &seen.spoken {
+                    crate::ponder::mark_handed(&self.store(), handoff, finished);
                 }
                 // 세션이 이번 턴의 블록과 지침을 보았다(결정 0049). 실행 중에 압축됐으면 적지 않는다.
                 if response.compaction.is_none() {
@@ -2204,8 +2204,13 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         // 대화 밖에서 먼저 건 말(결정 0078 A2-라): 사용자가 그 말에 답하는 것일 수 있다. 아직 넘기지 않은 것만
         // 이 턴 요청에 싣고, 실행이 성공하면 넘긴 것으로 적는다. 공개 채널의 대화에는 싣지 않는다.
         let (spoken, handed) = if msg.venue.is_none() {
-            crate::ponder::spoken_block(&store, self.cfg.timezone, now)
-                .map_or((String::new(), None), |(block, last)| (block, Some(last)))
+            crate::ponder::spoken_block(
+                &store,
+                self.cfg.timezone,
+                now,
+                crate::ponder::SpokenFor::Chat,
+            )
+            .map_or((String::new(), None), |(block, last)| (block, Some(last)))
         } else {
             (String::new(), None)
         };
@@ -2600,6 +2605,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             return Ok(BriefingOutcome::Failed(why));
         }
         let mut included: Vec<i64> = Vec::new();
+        // 숙고가 먼저 건 말(결정 0085): 받은 것을 브리핑이 되풀이하지 않게.
+        let (spoken, handoff) = crate::said::report_spoken(&self.store(), self.cfg.timezone, now);
         let prompt = {
             let store = self.store();
             let memories = store.memories()?;
@@ -2628,6 +2635,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .block(&crate::goals::context_block(&store, now, self.cfg.timezone))
                 .block(&crate::attention::context_block(&store, self.cfg.timezone))
                 .block(&crate::reports::evening_block(&store, now))
+                .block(&spoken)
                 .block(&prepared)
                 .block(&autonomy)
                 .block(&dream.block)
@@ -2695,6 +2703,17 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .await?;
             (run_id, response, finished) = (nudge_id, r, f);
         }
+        // 보내기 전에 앞서 오간 말과 맞춰 본다(결정 0085).
+        (run_id, response, finished) = self
+            .gate_report(
+                "morning_briefing",
+                session.id(),
+                run_id,
+                response,
+                finished,
+                self.models.briefing(),
+            )
+            .await;
 
         match response.single_report() {
             Some(report) => {
@@ -2717,6 +2736,9 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     body: text,
                 })?;
                 delivered.record(&store, id, &notify, finished);
+                if let Some(h) = &handoff {
+                    crate::ponder::mark_handed(&store, h, finished);
+                }
                 // 프롬프트에 실제로 들어간 변화만 소비한다.
                 store.consume_source_changes(&included, finished)?;
                 // 브리핑이 다룬 변화는 신호로 다시 알리지 않는다(결정 0031).
@@ -3067,7 +3089,9 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         } else {
             RunProfile::FollowupLimited
         };
-        let prompt = {
+        // 저장소 잠금을 쥐기 전에 읽는다(`notify_target`도 저장소를 잠근다).
+        let owner_room = self.notify_target();
+        let (prompt, handoff) = {
             let store = self.store();
             let memories = store.memories()?;
             let others: Vec<_> = store
@@ -3088,7 +3112,15 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 }
             );
             let skills = store.skills(&[])?;
-            ContextBuilder::new(tz, self.cfg.budget, now)
+            // 이미 보낸 말(결정 0085): 다시 건 사슬의 앞선 보고와, 1:1 대화로 가면 숙고가 먼저 건 말.
+            let chain = crate::said::chain_block(&store, &f, tz);
+            let (spoken, handoff) =
+                if crate::said::private_room(&store, &notify, owner_room.as_ref()) {
+                    crate::said::report_spoken(&store, tz, now)
+                } else {
+                    (String::new(), None)
+                };
+            let prompt = ContextBuilder::new(tz, self.cfg.budget, now)
                 .memory_index(&memories)
                 .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::agenda::context_block(&store, tz, now).unwrap_or_default())
@@ -3098,6 +3130,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .block(&crate::delegation::context_block(&store, now))
                 .progress(&others)
                 .block(&crate::goals::context_block(&store, now, tz))
+                .block(&chain)
+                .block(&spoken)
                 .block(&bounds_block(&store, tz, None, profile, false, now))
                 .block(&crate::lessons::block_for(
                     &store, "followup", &memo, tz, now,
@@ -3106,7 +3140,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     "followup",
                     &memo,
                     &agenda_guide(&store, &followup_instructions(browser)),
-                )
+                );
+            (prompt, handoff)
         };
         let first_id = format!("followup-{}", Uuid::new_v4().simple());
         // 위임 전에 만든 후속 조치는 예전처럼 어디든 열고(결정 0029), 승인 카드가 닫히면 같은 사슬로 이어 맡긴다(결정 0030).
@@ -3177,6 +3212,17 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .await?;
             (run_id, response, finished) = (nudge_id, r, fin);
         }
+        // 보내기 전에 앞서 오간 말과 맞춰 본다(결정 0085).
+        (run_id, response, finished) = self
+            .gate_report(
+                "followup",
+                session.id(),
+                run_id,
+                response,
+                finished,
+                self.models.chat(),
+            )
+            .await;
         match response.single_report() {
             Some(report) => {
                 let mut parts = crate::segments::split(&report.summary);
@@ -3198,6 +3244,9 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                     body: format!("[후속 조치: {}] {text}", f.task),
                 })?;
                 delivered.record(&store, id, &notify, finished);
+                if let Some(h) = &handoff {
+                    crate::ponder::mark_handed(&store, h, finished);
+                }
                 let result: String = report.summary.chars().take(300).collect();
                 store.close_followup(
                     &f.id,
@@ -3636,6 +3685,7 @@ mod agent_rooms;
 mod asks;
 pub mod attention;
 mod check;
+pub mod coherence;
 pub mod consistency;
 pub mod continuity;
 pub mod dream;

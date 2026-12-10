@@ -114,6 +114,8 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             Some(t) if self.channel.ready() => t,
             _ => return Ok(ReportOutcome::Skipped("메신저가 연결되지 않았다".into())),
         };
+        // 숙고가 먼저 건 말(결정 0085): 12/10 20:41에 건 말을 21:00 미리보기가 몰라 되풀이했다.
+        let (spoken, handoff) = crate::said::report_spoken(&self.store(), tz, now);
         let prompt = {
             let store = self.store();
             let memories = store.memories()?;
@@ -122,6 +124,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .memory_index(&memories)
                 .block(&crate::situation::context_block(&store, tz))
                 .block(&crate::agenda::context_block(&store, tz, now).unwrap_or_default())
+                .block(&spoken)
                 .progress(&open)
                 .finish_with(purpose, request, block, instructions)
         };
@@ -161,6 +164,17 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
                 .await?;
             (run_id, response, finished) = (nudge_id, r, f);
         }
+        // 보내기 전에 앞서 오간 말과 맞춰 본다(결정 0085).
+        (run_id, response, finished) = self
+            .gate_report(
+                purpose,
+                session.id(),
+                run_id,
+                response,
+                finished,
+                self.models.briefing(),
+            )
+            .await;
         let Some(report) = response.single_report() else {
             let why = failure_reason(&response);
             self.alert(format!("{request}을(를) 만들지 못했습니다: {why}"))
@@ -177,6 +191,10 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         } else {
             (text.trim().to_owned(), Vec::new())
         };
+        // 조용히 끝나도 세션은 `<spoken>`을 보았다.
+        if let Some(h) = &handoff {
+            crate::ponder::mark_handed(&self.store(), h, finished);
+        }
         if body.is_empty() || body == "-" {
             return Ok(ReportOutcome::Quiet);
         }

@@ -169,6 +169,23 @@ impl Store {
         Ok(n as usize)
     }
 
+    /// 그 때에 끝난(`done`) 후속 조치. 후속 조치 실행은 보고 에피소드와 같은 때로 닫으므로, 다시 건 사슬을
+    /// 거슬러 갈 때 쓴다(결정 0085).
+    pub fn followup_done_at(&self, at: DateTime<Utc>) -> Result<Option<Followup>> {
+        let c = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM followups WHERE status = 'done' AND closed_at = ?1
+                     ORDER BY id LIMIT 1"
+                ),
+                [ts(at)],
+                row,
+            )
+            .optional()?;
+        c.map(from_row).transpose()
+    }
+
     /// 열린 것만 닫는다. 닫았으면 `true`(이미 닫혔으면 `false`).
     pub fn close_followup(
         &self,

@@ -3,7 +3,8 @@
 //! - 무엇을 위해 돌았나: 발사한 후속 조치, 깨운 반복 루틴(자기 것만 줄일 수 있다, 결정 0028 I2).
 //! - 이어 하기 정보: 승인 카드가 닫힌 뒤 같은 사슬로 다시 걸 후속 조치의 메모·출처·대화(결정 0030).
 //! - 메모리에만 둔다. 카드에는 만들 때 이어 하기 정보를 복사해 넣으므로 재시작해도 이어 하기는 남는다.
-//! - 코드 다리(`-code`·`-skill`·`-routine`)와 다시 청하기(`-report`·`-retry`)의 실행 ID는 부모 실행으로 찾는다.
+//! - 코드 다리(`-code`·`-skill`·`-routine`)와 다시 청하기(`-report`·`-retry`), 앞뒤 맞추기로 고치기(`-fix`)의 실행 ID는
+//!   부모 실행으로 찾는다.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -80,7 +81,10 @@ pub fn register(run_id: &str, ctx: RunCtx) {
 /// 부모 실행 ID(코드 다리·다시 청하기의 꼬리를 뗀다).
 pub fn parent(run_id: &str) -> &str {
     let mut id = run_id;
-    for tail in ["-code", "-skill", "-routine", "-repl", "-report", "-retry"] {
+    // `-fix`(앞뒤 맞추기로 고쳐 달라는 실행, 결정 0085)는 `-report` 뒤에 붙으므로 먼저 뗀다.
+    for tail in [
+        "-fix", "-code", "-skill", "-routine", "-repl", "-report", "-retry",
+    ] {
         if let Some(p) = id.strip_suffix(tail) {
             id = p;
         }
@@ -111,6 +115,8 @@ mod tests {
             "followup-abc-code",
             "followup-abc-retry",
             "followup-abc-report",
+            "followup-abc-fix",
+            "followup-abc-report-fix",
         ] {
             assert_eq!(
                 get(id).and_then(|c| c.followup).as_deref(),

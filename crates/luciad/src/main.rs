@@ -27,6 +27,7 @@ mod browser;
 mod calendar;
 mod character;
 mod check;
+mod coherence;
 mod config;
 mod consistency;
 mod consolidate;
@@ -72,6 +73,7 @@ mod risk;
 mod routines;
 mod runctx;
 mod runner;
+mod said;
 mod scheduler;
 mod scorecard;
 mod script;
@@ -217,7 +219,7 @@ enum Command {
     },
     /// 개발용: 아침 브리핑 한 번(바뀐 게 없으면 모델 없이 끝난다).
     Briefing(ConfigArg),
-    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, dream, compact, periodic_check, retro, signals:sample, think, think:sample, pickup, pickup:sample, idle_prep, ponder, goal:<목표 ID>). 결과를 출력한다.
+    /// 개발용: 내장 루틴 하나를 지금 돌린다(daily_wrapup, dream, compact, periodic_check, retro, signals:sample, think, think:sample, pickup, pickup:sample, idle_prep, ponder, coherence, goal:<목표 ID>). 결과를 출력한다.
     Routine {
         #[command(flatten)]
         config: ConfigArg,
@@ -933,6 +935,18 @@ async fn async_main() -> anyhow::Result<()> {
                             println!("말 전달: {out:?}");
                         }
                         Err(why) => println!("돌지 않음: {why}"),
+                    }
+                }
+                // 보내기 전 앞뒤 맞추기(결정 0085)의 앞 말 찾기와 판정기를 실제 모델로 본다. 사례 파일(JSON 배열,
+                // 레포 밖)은 LUCIA_COHERENCE_CASES. 저장소는 설정의 것이다: 운영 기록으로 보려면 운영 저장소의 사본을
+                // 가리키는 개발 설정으로 돈다(운영 경로를 가리키는 설정으로 돌리지 않는다).
+                "coherence" => {
+                    let path = std::env::var("LUCIA_COHERENCE_CASES")
+                        .map_err(|_| anyhow::anyhow!("LUCIA_COHERENCE_CASES(사례 파일)가 없다"))?;
+                    let cases: Vec<engine::coherence::DevCase> =
+                        serde_json::from_str(&std::fs::read_to_string(path)?)?;
+                    for line in runtime.engine.coherence_devcheck(cases).await {
+                        println!("{line}");
                     }
                 }
                 worker::actions::PERIODIC_CHECK => {

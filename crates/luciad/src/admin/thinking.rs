@@ -272,6 +272,7 @@ pub(super) fn delivery_label(d: Option<&str>) -> &'static str {
         Some("quiet") => "확인해 보니 말하지 않음",
         Some("briefed") => "브리핑에 넣었음",
         Some("dropped") => "버림",
+        Some("superseded") => "앞서 보낸 말과 어긋나 보내지 않음",
         Some("failed") => "실패",
         Some("running") => "하는 중",
         Some("done") => "해 둠",

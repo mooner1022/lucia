@@ -105,7 +105,9 @@ cargo run -p luciad -- briefing --config <개발용 설정>
 # 개발용: 내장 루틴 하나를 지금(daily_wrapup, periodic_check, retro, task:<작업 ID>, push:<작업 ID>, dev_cleanup,
 # routine:<루틴 ID> — 반복 루틴 하나를 스크립트부터, 깨우면 Lucia까지, 결정 0025, ponder — 숙고 한 턴, 결정 0078 A2-라:
 # 직접 깨움 하나를 넣고(글은 LUCIA_PONDER_WAKE) 모드·모으기를 건너뛰어 돌린 뒤 그 턴의 기록을 찍는다, dream — 꿈 한 밤,
-# 결정 0079: "지금 꾸기"와 같이 모든 단계(되새김은 모델 사용)를 돌고 단계별 결과·비용·걸린 시간을 찍는다)
+# 결정 0079: "지금 꾸기"와 같이 모든 단계(되새김은 모델 사용)를 돌고 단계별 결과·비용·걸린 시간을 찍는다, coherence — 보내기 전
+# 앞뒤 맞추기, 결정 0085: 사례 파일(JSON, 레포 밖, LUCIA_COHERENCE_CASES)의 사례마다 설정의 저장소에서 앞의 말을 찾고 판정기를
+# 한 번 부른다(모델 사용). 운영 기록으로 볼 때는 운영 저장소를 sqlite3 -readonly로 떠 둔 사본을 가리키는 설정으로)
 cargo run -p luciad -- routine --config <개발용 설정> daily_wrapup
 
 # 실행 계층 확인: 같은 세션에 요청 두 번 + report_result 수신. 실제 모델을 부르므로 구독 사용량이 든다.

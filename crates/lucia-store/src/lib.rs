@@ -19,6 +19,7 @@ mod autonomy;
 mod calendar;
 mod character;
 mod clients;
+mod coherence;
 mod dreams;
 mod episodes;
 mod expressions;
@@ -75,6 +76,7 @@ pub use clients::{
     Client, OWNER_SENDER_MAX, OutboxFrame, RESERVED_PLATFORMS, check_bridge_platform,
     check_owner_sender,
 };
+pub use coherence::{CoherenceCheck, NewCoherenceCheck};
 pub use dreams::{
     Dream, DreamOp, DreamSave, MemoryUsage, NewDreamOp, PruneBefore, ReviewBefore, ReviewItem,
 };
@@ -205,6 +207,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0053_task_grants.sql"),
     include_str!("../migrations/0054_agents.sql"),
     include_str!("../migrations/0055_agent_rooms.sql"),
+    include_str!("../migrations/0056_coherence_checks.sql"),
 ];
 
 #[derive(Debug, thiserror::Error)]

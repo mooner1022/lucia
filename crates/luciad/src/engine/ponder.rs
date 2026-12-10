@@ -58,6 +58,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "node" => "하루의 마디",
         "manual" => "직접 깨움",
         "agent" => "에이전트의 말",
+        "coherence" => "보내지 않은 말",
         _ => "깨움",
     }
 }
@@ -159,6 +160,7 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         let max = match kind {
             "chat" => pd::CHAT_TEXT_MAX,
             "task" => pd::TASK_TEXT_MAX,
+            pd::COHERENCE_KIND => pd::COHERENCE_TEXT_MAX,
             _ => pd::WAKE_TEXT_MAX,
         };
         let text = pd::clip(&crate::mask::global().mask(text), max);
@@ -995,6 +997,16 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
         // 틀(결정 0078 A3-나): 이 턴은 외부 글에 닿은 실행으로 다룬다.
         let bounds_block =
             super::bounds_block(&store, tz, Some(run_id), RunProfile::Ponder, true, now);
+        // 이미 보낸 말(결정 0085): 다른 실행이 대화 밖에서 보낸 말(턴마다 새 세션이라 기간으로), 깨운 글·메모와
+        // 닿는 지난 기록, 곧 나갈 정기 보고.
+        let (said, said_ids) = crate::said::said_block(&store, tz, now);
+        let related = crate::context::related(
+            |w| store.search_episodes(w, 10).unwrap_or_default(),
+            &format!("{lines} {note}"),
+            &said_ids,
+            self.cfg.budget.episode_count,
+        );
+        let upcoming = crate::said::upcoming_block(&store, tz, now);
         let memories = store.memories()?;
         let open = store.open_followups()?;
         let prompt = ContextBuilder::new(tz, self.cfg.budget, now)
@@ -1005,6 +1017,9 @@ impl<R: AgentRunner, C: ChannelAdapter> Engine<R, C> {
             .block(&crate::delegation::context_block(&store, now))
             .block(&crate::goals::context_block(&store, now, tz))
             .block(&crate::attention::context_block(&store, tz))
+            .block(&said)
+            .related_episodes(&related)
+            .block(&upcoming)
             .block(&bounds_block)
             // 다른 에이전트(결정 0077 단계 3): 있을 때만.
             .block(&self.agents_block(&store))

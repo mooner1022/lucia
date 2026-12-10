@@ -1,7 +1,7 @@
 //! 에피소드 기억: 대화, 보고, 브리핑. trigram 전문 검색.
 
 use chrono::{DateTime, Utc};
-use rusqlite::{ToSql, params};
+use rusqlite::{OptionalExtension as _, ToSql, params};
 
 use crate::{Result, Store, StoreError, parse_ts, ts};
 
@@ -298,6 +298,25 @@ impl Store {
         rows.map(|r| finish(r?)).collect()
     }
 
+    /// 실행 하나(보고를 다시 청한 `-report`까지)가 남긴 후속 조치 보고(`[후속 조치: …]`, 결정 0085). 앞뒤 맞추기로
+    /// 고친 보고도 처음 실행의 ID로 남는다.
+    pub fn followup_report_of_run(&self, run_id: &str) -> Result<Option<Episode>> {
+        let e = self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM episodes
+                     WHERE origin = 'agent' AND body LIKE '[후속 조치:%'
+                       AND (run_id = ?1 OR run_id = ?1 || '-report')
+                     ORDER BY id DESC LIMIT 1"
+                ),
+                [run_id],
+                row_to_episode,
+            )
+            .optional()?;
+        e.map(finish).transpose()
+    }
+
     /// `since` 이후(포함하지 않음)의 에피소드. `origin`이 있으면 그 출처만.
     pub fn episodes_since(
         &self,
@@ -315,6 +334,37 @@ impl Store {
             row_to_episode,
         )?;
         rows.map(|r| finish(r?)).collect()
+    }
+
+    /// 에피소드 하나.
+    pub fn episode(&self, id: i64) -> Result<Option<Episode>> {
+        self.conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM episodes WHERE id = ?1"),
+                params![id],
+                row_to_episode,
+            )
+            .optional()?
+            .map(finish)
+            .transpose()
+    }
+
+    /// `since` 뒤(포함하지 않음)부터 `until`까지(포함)의 에피소드 가운데 최근 것 `limit`개(돌려줄 때는 오래된 것부터).
+    /// 많으면 오래된 쪽이 빠진다(보내기 전 앞뒤 맞추기, 결정 0085).
+    pub fn latest_episodes_between(
+        &self,
+        since: DateTime<Utc>,
+        until: DateTime<Utc>,
+        limit: usize,
+    ) -> Result<Vec<Episode>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM episodes WHERE at > ?1 AND at <= ?2
+             ORDER BY at DESC, id DESC LIMIT ?3"
+        ))?;
+        let rows = stmt.query_map(params![ts(since), ts(until), limit as i64], row_to_episode)?;
+        let mut list: Vec<Episode> = rows.map(|r| finish(r?)).collect::<Result<_>>()?;
+        list.reverse();
+        Ok(list)
     }
 
     /// 대화 하나의 최근 에피소드 `limit`개(오래된 것부터). 세션 교대 직후 직전 대화를 잇는 데 쓴다.
@@ -423,6 +473,34 @@ mod tests {
         assert_eq!(left.len(), 1, "검색 색인에서도 빠진다");
         assert_eq!(left[0].body, "새 말 사과");
         assert_eq!(store.episodes_since(at(0, 0), None, 10).unwrap().len(), 2);
+    }
+
+    /// 기간 안에서 최근 것부터 자르고, 돌려줄 때는 오래된 것부터. 끝 시각은 포함한다.
+    #[test]
+    fn latest_between_keeps_the_newest_in_the_window() {
+        let store = Store::open_in_memory().unwrap();
+        for h in 8..13 {
+            store
+                .add_episode(&NewEpisode::user("c", &format!("{h}시 말"), at(h, 0)))
+                .unwrap();
+        }
+        let bodies = |v: Vec<Episode>| v.into_iter().map(|e| e.body).collect::<Vec<_>>();
+        assert_eq!(
+            bodies(
+                store
+                    .latest_episodes_between(at(8, 0), at(11, 0), 2)
+                    .unwrap()
+            ),
+            vec!["10시 말", "11시 말"]
+        );
+        assert_eq!(
+            bodies(
+                store
+                    .latest_episodes_between(at(8, 0), at(12, 0), 10)
+                    .unwrap()
+            ),
+            vec!["9시 말", "10시 말", "11시 말", "12시 말"]
+        );
     }
 
     #[test]

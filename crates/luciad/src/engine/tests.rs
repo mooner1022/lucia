@@ -11144,3 +11144,7 @@ async fn bounds_block_goes_to_unattended_runs_and_never_to_chat() {
 /// 꿈의 내일 준비와 꿈 끝의 압축(결정 0079 B4).
 #[path = "tests_b4.rs"]
 mod b4;
+
+/// 이미 보낸 말 넘기기와 보내기 전 앞뒤 맞추기(결정 0085).
+#[path = "tests_said.rs"]
+mod said;
